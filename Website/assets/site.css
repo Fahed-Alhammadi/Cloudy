@@ -172,6 +172,8 @@ section .lead { color: var(--ink-2); font-size: var(--t-lg); line-height: 1.55; 
 .shots img { width: 200px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); }
 .shots.tablet li { flex-basis: 280px; }
 .shots.tablet img { width: 280px; }
+.shots.desk li { flex: 0 0 auto; }
+.shots.desk img { width: auto; height: 360px; max-width: none; }
 .shots span { display: block; margin-top: 8px; color: var(--ink-3); font-size: var(--t-sm); }
 .shots:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: var(--r-sm); }
 
