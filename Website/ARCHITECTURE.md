@@ -137,9 +137,10 @@ products were split (1.1.0–1.10.0, server and Android together) carry both a `
 - **Android and iPhone:** updated by Google Play and the App Store (TestFlight during the beta). The apps have no
   updater of their own.
 - **Desktop:** each version is a GitHub release with every package and electron-updater's `latest*.yml` files. The
-  app asks the GitHub API for the newest release (`desktop-X.Y.Z`; apps up to 1.2.0 can't see these and are updated by hand once),
-  points electron-updater at that release, downloads in the background (SHA-512 checked) and installs on restart or
-  quit. macOS builds are signed with a Developer ID and notarized.
+  app reads the newest version from `releases/latest/download/latest.yml` (a plain download, no GitHub API and so no
+  hourly request limit; apps before 1.8.0 asked the API, and apps up to 1.2.0 are updated by hand once), points
+  electron-updater at that release (`desktop-X.Y.Z`), downloads in the background (SHA-512 checked) and installs on
+  restart or quit. The daily check has a switch in Settings; *Check for updates* always works. macOS builds are signed with a Developer ID and notarized.
 
 ## 7. Security notes
 
