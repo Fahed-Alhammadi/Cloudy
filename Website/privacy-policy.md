@@ -89,8 +89,8 @@ The desktop app (macOS, Windows, Linux) only syncs files; it has no photo backup
 
 The Android and iPhone apps are updated by Google Play and the App Store; they do not check for or download updates themselves. Google's and Apple's privacy policies apply to their stores.
 
-The desktop app checks for a new version once a day (and when you click *Check for updates*) by asking GitHub for the list of
-Cloudy releases, and downloads new versions from GitHub. These requests carry no account or file information; like any website,
+The desktop app checks for a new version once a day (and when you click *Check for updates*) by reading the newest Cloudy
+release on GitHub, and downloads new versions from GitHub. You can switch the daily check off in the app's Settings. These requests carry no account or file information; like any website,
 GitHub sees your IP address and the app's name and version ([GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)).
 
 ## Sharing of information
