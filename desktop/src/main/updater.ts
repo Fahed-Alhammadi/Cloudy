@@ -1,15 +1,16 @@
 // Updates from GitHub releases. Only the desktop app has releases, tagged desktop-X.Y.Z (titled vX.Y.Z). The newest one
-// is looked up first and electron-updater reads its latest*.yml from that release (generic provider).
+// is read from releases/latest/download/latest.yml (a plain download: no GitHub API, so no hourly request limit),
+// then electron-updater reads the latest*.yml of that release (generic provider).
 // macOS (zip), Windows (NSIS installer) and Linux (AppImage, .deb) download in the background, check the SHA-512 and
 // install on restart or quit. Windows and Linux downloads must also match the release's signed update-signatures.json
 // (updateSignature.ts); macOS updates are checked by Squirrel against the Developer ID. Development builds only report.
 import { existsSync, rmSync } from 'node:fs';
 import { app, net } from 'electron';
 import type { AppUpdater } from 'electron-updater';
+import { versionFromLatestYml } from './latestVersion.ts';
 import { verifyUpdate } from './updateSignature.ts';
 
 export const REPO = 'Fahed-Alhammadi/Cloudy';
-const TAG = /^desktop-(\d+\.\d+\.\d+)$/;
 const DAY = 24 * 3600 * 1000;
 
 export type UpdateState =
@@ -28,25 +29,21 @@ function newer(a: string, b: string): boolean {
   return false;
 }
 
-/** Newest published desktop release, or null. */
+/** Newest published desktop release (the one GitHub marks as Latest), or null when there is none yet. */
 export async function latestRelease(): Promise<{ tag: string; version: string; url: string } | null> {
-  const res = await net.fetch(`https://api.github.com/repos/${REPO}/releases?per_page=50`, {
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Cloudy Desktop' },
-  });
+  const res = await net.fetch(`https://github.com/${REPO}/releases/latest/download/latest.yml`, { cache: 'no-store' });
+  if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub: HTTP ${res.status}`);
-  const list = (await res.json()) as { tag_name: string; draft: boolean; prerelease: boolean; html_url: string }[];
-  const versions = list
-    .filter((r) => !r.draft && !r.prerelease && TAG.test(r.tag_name))
-    .map((r) => ({ tag: r.tag_name, version: TAG.exec(r.tag_name)![1], url: r.html_url }))
-    .sort((a, b) => (newer(a.version, b.version) ? -1 : 1));
-  return versions[0] ?? null;
+  const version = versionFromLatestYml(await res.text());
+  if (!version) throw new Error('GitHub: the release has no readable latest.yml');
+  return { tag: `desktop-${version}`, version, url: `https://github.com/${REPO}/releases/tag/desktop-${version}` };
 }
 
 export class Updater {
   state: UpdateState = { state: 'idle' };
   private onChange: (s: UpdateState) => void;
   private busy = false;
-  /** last GitHub answer, reused for repeated manual checks (unauthenticated API: 60 requests per hour) */
+  /** last GitHub answer, reused for 30 s so repeated clicks on "Check" don't each ask again */
   private last: { at: number; rel: Awaited<ReturnType<typeof latestRelease>> } | null = null;
 
   /** electron-updater, loaded only when there is something to download (~17 ms and ~2.5 MB less at start-up). */
