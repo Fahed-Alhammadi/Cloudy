@@ -49,8 +49,12 @@ export class Updater {
   /** electron-updater, loaded only when there is something to download (~17 ms and ~2.5 MB less at start-up). */
   private updater: AppUpdater | null = null;
 
-  constructor(onChange: (s: UpdateState) => void) {
+  /** Is the daily check switched on? (Settings; a check the user asks for always runs.) */
+  private automatic: () => boolean;
+
+  constructor(onChange: (s: UpdateState) => void, automatic: () => boolean = () => true) {
     this.onChange = onChange;
+    this.automatic = automatic;
   }
 
   private async autoUpdater(): Promise<AppUpdater> {
@@ -71,10 +75,13 @@ export class Updater {
     this.onChange(s);
   }
 
-  /** Checks now, then once a day. */
+  /** Checks a minute after the start, then once a day, while automatic updates are switched on. */
   start(): void {
-    setTimeout(() => void this.check(), 60_000);
-    setInterval(() => void this.check(), DAY);
+    const tick = () => {
+      if (this.automatic()) void this.check();
+    };
+    setTimeout(tick, 60_000);
+    setInterval(tick, DAY);
   }
 
   /** Can this build replace itself? (packaged, and not a .tar.gz or a dev run) */

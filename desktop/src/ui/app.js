@@ -562,7 +562,7 @@ function generalParts() {
   });
 
   const u = state.update ?? { state: 'idle' };
-  const updates = part('g-update', [JSON.stringify(u), state.version], () => {
+  const updates = part('g-update', [JSON.stringify(u), state.version, state.autoUpdate], () => {
     const updateText = {
       checking: t('Checking for updates…'),
       none: t('Cloudy is up to date. Checked at {time}.', { time: new Date(u.checkedAt).toLocaleTimeString('en', { timeStyle: 'short' }) }),
@@ -577,7 +577,10 @@ function generalParts() {
         h('div', {}, h('div', {}, t('Version {version}', { version: state.version })), updateText && h('div', { class: 'muted small' }, updateText)),
         u.state === 'ready' ? h('button', { class: 'primary', 'data-key': 'update', onclick: () => cloudy.call('installUpdate') }, t('Restart and update'))
           : u.state === 'available' ? h('button', { 'data-key': 'update', onclick: () => cloudy.call('openRelease') }, t('Download'))
-            : h('button', { 'data-key': 'update', onclick: () => cloudy.call('checkUpdates'), disabled: ['checking', 'downloading'].includes(u.state) }, t('Check for updates'))));
+            : h('button', { 'data-key': 'update', onclick: () => cloudy.call('checkUpdates'), disabled: ['checking', 'downloading'].includes(u.state) }, t('Check for updates'))),
+      h('label', { class: 'check' },
+        h('input', { type: 'checkbox', 'data-key': 'auto-update', checked: state.autoUpdate !== false, onchange: (e) => cloudy.call('setAutoUpdate', e.target.checked) }),
+        h('span', {}, t('Look for a new version once a day and download it'))));
   });
 
   const about = part('g-about', [state.version], () => {
