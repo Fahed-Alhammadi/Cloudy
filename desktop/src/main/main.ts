@@ -571,6 +571,7 @@ function snapshot() {
   return {
     accounts: settings.accounts.map(accountSnapshot),
     openAtLogin: settings.openAtLogin,
+    autoUpdate: settings.autoUpdate !== false,
     home: process.platform === 'win32' ? null : home, // the window shows paths in it as "~/…"
     // The Settings switch: which file manager, and whether it is on (null: no badges in this copy).
     badges: badgeState === 'on' || badgeState === 'off' || badgeState === 'unset'
@@ -762,6 +763,14 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     settings.openAtLogin = on;
     await saveSettings(settings);
     await applyOpenAtLogin();
+  },
+
+  async setAutoUpdate(on: unknown) {
+    if (typeof on !== 'boolean') throw new Error('bad argument');
+    if (on) delete settings.autoUpdate;
+    else settings.autoUpdate = false;
+    await saveSettings(settings);
+    refresh();
   },
 
   pause: (id: unknown) => setPaused(account(id), true),
@@ -1045,7 +1054,7 @@ app.whenReady().then(async () => {
     if (s.state === 'ready') notify(t('Cloudy {version} is ready', { version: s.version }),
       process.platform === 'darwin' ? t('It is installed when you restart or quit Cloudy.') : t('Choose "Restart to update" in the menu to install it.'));
     refresh();
-  });
+  }, () => settings.autoUpdate !== false);
   tray = new Tray(trayIcon());
   tray.on('click', () => { if (process.platform !== 'darwin') showWindow(); });
   buildMenu();

@@ -32,6 +32,8 @@ export interface Settings {
   /** Windows and Linux: the user's choice for the file manager badges (missing: Linux on, Windows off; macOS keeps
    * the choice itself). */
   badges?: boolean;
+  /** Look for a new version once a day and download it (missing: on). Off: only when the user asks. */
+  autoUpdate?: boolean;
 }
 
 /** The id the account from a one-account settings file gets (its state file was sync-state.json). */
@@ -47,7 +49,11 @@ export function parseSettings(raw: unknown): Settings {
   if (o.version === 2 && Array.isArray(o.accounts)) {
     const accounts = o.accounts.filter((a: any) => a && typeof a.id === 'string' && typeof a.server === 'string' && typeof a.user === 'string')
       .map((a: any): Account => ({ ...a, excluded: Array.isArray(a.excluded) ? a.excluded : [], paused: !!a.paused }));
-    return { version: 2, accounts, openAtLogin, ...(typeof o.badges === 'boolean' ? { badges: o.badges } : {}) };
+    return {
+      version: 2, accounts, openAtLogin,
+      ...(typeof o.badges === 'boolean' ? { badges: o.badges } : {}),
+      ...(o.autoUpdate === false ? { autoUpdate: false } : {}),
+    };
   }
   const accounts: Account[] = [];
   if (typeof o.server === 'string' && typeof o.user === 'string' && (o.folder || o.token)) {
