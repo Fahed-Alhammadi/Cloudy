@@ -47,6 +47,12 @@ Password change without typing: `SIMCTL_CHILD_CLOUDY_SCRIPT='1:route:password'` 
 `SIMCTL_CHILD_CLOUDY_PASSWORD_TEST=[go:]<current>:<new>[:<repeat>]` fills it in (`go:` also submits; it really changes it).
 Profile picture without the photo picker (it can't be scripted): `SIMCTL_CHILD_CLOUDY_PICTURE_TEST=<file>` (with `CLOUDY_TAB=3`)
 opens *New profile picture* with that file from the Mac, `go:<file>` also saves it, `remove` removes the current picture.
+Many uploads without the photo picker: `SIMCTL_CHILD_CLOUDY_UPLOAD_TEST=[single:]<count>x<bytes>[,<count>x<bytes>…]` (with
+`CLOUDY_TAB=0`) uploads generated files into Files (each starts with its own name) and logs
+`CLOUDY_UPLOAD_TEST done: … s` (read it with `xcrun simctl launch --console-pty …`); `single:` sends each file on its own,
+as with a server before 2.3 (small files otherwise go in batches, `POST /api/uploads/batch`);
+`SIMCTL_CHILD_CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second later. `SIMCTL_CHILD_CLOUDY_SHARE_TEST=<n>` opens
+the share sheet with n small text files (1 without a number).
 Login screen without typing: `SIMCTL_CHILD_CLOUDY_LOGIN_TEST=<user>:<password>` fills in the form;
 `SIMCTL_CHILD_CLOUDY_PASSWORD_VISIBLE=1` starts password fields shown (eye toggled on).
 

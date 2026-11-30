@@ -28,6 +28,49 @@ enum Screenshots {
         }
     }
 
+    /// `CLOUDY_UPLOAD_TEST=[single:]<count>x<bytes>[,<count>x<bytes>…]`: uploads that many generated files of that size
+    /// into the first folder shown (the photo picker and file importer can't be scripted); `single:` sends each on its
+    /// own, as with a server before 2.3. Each file starts with its own name. Logs "CLOUDY_UPLOAD_TEST done: … s" once
+    /// none is left running. `CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second after the start.
+    @MainActor static func uploadTest(into folder: Int64, _ uploads: Uploads) {
+        guard folder != 0, let spec = env["CLOUDY_UPLOAD_TEST"], !uploadTestStarted else { return }
+        uploadTestStarted = true
+        let single = spec.hasPrefix("single:")
+        let sizes = spec.dropFirst(single ? 7 : 0).split(separator: ",").flatMap { group -> [Int] in
+            let p = group.split(separator: "x")
+            guard p.count == 2, let count = Int(p[0]), let size = Int(p[1]), count > 0, size >= 0 else { return [] }
+            return Array(repeating: size, count: count)
+        }
+        guard !sizes.isEmpty else { return }
+        if single { API.shared.batchUnavailable = true }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let files = sizes.enumerated().map { i, size in
+            let name = "test-\(stamp)-\(i + 1).bin"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("upload-" + name)
+            var bytes = Data(count: size)
+            if size > 0 { bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, size) } }
+            let head = Data(name.utf8)
+            bytes.replaceSubrange(0..<min(head.count, size), with: head.prefix(size))
+            try? bytes.write(to: url)
+            return (url, name)
+        }
+        let started = Date()
+        for (url, name) in files { uploads.start(url, name: name, parentId: folder) }
+        // `CLOUDY_UPLOAD_DISMISS=<n>`: taps ✕ on the n-th file's row a second later.
+        if let n = env["CLOUDY_UPLOAD_DISMISS"].flatMap(Int.init), n >= 1, n <= files.count {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                if let job = uploads.jobs.first(where: { $0.name == files[n - 1].1 }) { uploads.dismiss(job.id) }
+            }
+        }
+        Task { @MainActor in
+            while uploads.jobs.contains(where: { $0.error == nil }) { try? await Task.sleep(for: .milliseconds(20)) }
+            NSLog("CLOUDY_UPLOAD_TEST done: %d files, %lld bytes in %.2f s, %d failed%@", sizes.count, Int64(sizes.reduce(0, +)),
+                  Date().timeIntervalSince(started), uploads.jobs.count, single ? " (one by one)" : "")
+        }
+    }
+    private static var uploadTestStarted = false
+
     static var lock: Bool { env["CLOUDY_LOCK"] != nil }
     static var icons: Bool { env["CLOUDY_ICONS"] != nil }
     static var loginError: String? { env["CLOUDY_LOGIN_ERROR"] }
@@ -55,17 +98,20 @@ enum Screenshots {
     }
 
     /// `CLOUDY_SHARE_TEST=1`: opens the system share sheet with a small text file, to check that the "Cloudy"
-    /// share extension is offered and works (simulator testing).
+    /// share extension is offered and works (simulator testing); `CLOUDY_SHARE_TEST=<n>` shares n such files.
     @MainActor static func shareTest() {
-        guard env["CLOUDY_SHARE_TEST"] != nil else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("share-test.txt")
-        try? "hello from the share sheet".write(to: url, atomically: true, encoding: .utf8)
+        guard let spec = env["CLOUDY_SHARE_TEST"] else { return }
+        let urls = (1...max(Int(spec) ?? 1, 1)).map { i in
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(i == 1 ? "share-test.txt" : "share-test-\(i).txt")
+            try? "hello from the share sheet \(i)".write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
             guard let root = scene?.keyWindow?.rootViewController else { return }
             var top = root
             while let p = top.presentedViewController { top = p }
-            top.present(UIActivityViewController(activityItems: [url], applicationActivities: nil), animated: true)
+            top.present(UIActivityViewController(activityItems: urls, applicationActivities: nil), animated: true)
         }
     }
 
