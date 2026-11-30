@@ -646,6 +646,10 @@ dialog.modal footer { display: flex; justify-content: flex-end; gap: 8px; paddin
 .upload-panel.folded header { cursor: pointer; border-bottom: none; }
 .upload-panel li.up-dest { display: flex; gap: 8px; align-items: center; color: var(--muted); background: var(--bg-soft); font-size: var(--fs-sm); padding-block: 7px; }
 .upload-panel li.up-dest .icon { width: 14px; height: 14px; }
+/* A big drop: one summary line (count, bytes, cancel, bar), then the files that failed, by name with the reason below. */
+.upload-panel li.up-summary .up-name { font-weight: 600; }
+.upload-panel li .up-why { grid-column: 1 / -1; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.upload-panel li.up-more { display: block; font-size: var(--fs-sm); }
 .conflict-list li { padding: 6px 0; }
 
 /* ---------------------------------------------------------------- viewer */

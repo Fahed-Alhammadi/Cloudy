@@ -1,7 +1,9 @@
-// Resumable chunked uploads with a progress panel. Works for logged-in users and public links.
+// Uploads with a progress panel. Works for logged-in users and public links.
+// Small files go up many to a request (POST /api/uploads/batch) when the server offers it; every other file is a
+// resumable chunked upload (POST /api/uploads, then PUT /api/uploads/<id>). Several requests run at once.
 import { api, xhrPut, ApiError } from './api.js';
 import { h, icon, formatSize, toast, modal } from './ui.js';
-import { t } from './i18n.js';
+import { t, locale } from './i18n.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let panel = null;
@@ -11,6 +13,26 @@ let totals = { done: 0, all: 0 };
 // Bumped when uploads are stopped at sign-out: the batches that were running then end without a closing message.
 let generation = 0;
 
+/** Running uploadAll() calls: "Cancel all" and signing out stop each of them. */
+const jobs = new Set();
+
+/**
+ * Set once a batch was answered 404: a server from before batches (the page was loaded from a newer one). From then on
+ * every file goes up on its own.
+ */
+let batchMissing = false;
+
+const FOLDERS_AT_ONCE = 6;
+const BATCHES_AT_ONCE = 2;
+const SINGLES_BESIDE_BATCHES = 3;
+const SINGLES_ALONE = 4;
+/** Drops with more files than this show one summary line instead of a row per file (14,000 rows froze the page). */
+const SUMMARY_FROM = 200;
+/** A summary lists at most this many failed files by name; the rest are counted. */
+const FAILED_ROWS = 100;
+/** The server takes a manifest of 512 KiB; names are counted as UTF-8, with room to spare. */
+const MANIFEST_MAX = 480 * 1024;
+
 // Closing or reloading the tab ends running uploads: the browser asks first.
 window.addEventListener('beforeunload', (e) => { if (active > 0) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -19,31 +41,44 @@ export const uploadsRunning = () => active > 0;
 
 /** Signing out: every running upload stops, and the panel goes (it stayed on the sign-in page). */
 export function stopAllUploads() {
-  if (!panel) return;
   generation++;
-  panel.querySelectorAll('.up-cancel').forEach((b) => b.click());
+  for (const job of [...jobs]) job.cancel();
+  if (!panel) return;
   panel.remove();
   panel = null;
 }
 
+const count = (n) => n.toLocaleString(locale());
+
+/** Redraws counts and summaries at most every 150 ms: thousands of small files finish within a few seconds. */
+let paintTimer = 0;
+function paint() {
+  if (paintTimer) return;
+  paintTimer = setTimeout(() => {
+    paintTimer = 0;
+    for (const job of jobs) job.draw();
+    if (panel?.isConnected) panel.updateCount();
+  }, 150);
+}
+
 /**
- * The panel: one row per file in the order they go up (the running one is kept in view), a line saying where they
+ * The panel: one row per file in the order they go up (or one summary line for a big drop), a line saying where they
  * go, and a header with the overall count. "Hide" folds it into a small bar that opens it again (it used to remove
  * the panel, and with it every way to see or cancel the running uploads). It goes away once nothing is left in it.
  */
 function getPanel() {
   if (panel?.isConnected) return panel;
-  const count = h('span', { class: 'up-count' });
+  const counter = h('span', { class: 'up-count' });
   const list = h('ul', {});
   const fold = h('button', { class: 'icon-btn', 'aria-label': t('Hide'), 'aria-expanded': 'true', onclick: () => setFolded(!panel.classList.contains('folded')) }, icon('down'));
-  const cancelAll = h('button', { class: 'btn ghost small-btn', hidden: true, onclick: () => panel.querySelectorAll('li:not(.done):not(.failed):not(.cancelled) .up-cancel').forEach((b) => b.click()) }, t('Cancel all'));
+  const cancelAll = h('button', { class: 'btn ghost small-btn', hidden: true, onclick: () => { for (const job of [...jobs]) job.cancel(); } }, t('Cancel all'));
   panel = h('section', { class: 'upload-panel', 'aria-label': t('Uploads') },
     h('header', { onclick: (e) => { if (panel.classList.contains('folded') && !e.target.closest('button')) setFolded(false); } },
-      h('strong', {}, t('Uploads')), count, h('div', { class: 'grow' }), cancelAll, fold,
+      h('strong', {}, t('Uploads')), counter, h('div', { class: 'grow' }), cancelAll, fold,
       h('button', { class: 'icon-btn', 'aria-label': t('Close'), onclick: () => { if (active) setFolded(true); else panel.remove(); } }, icon('x'))),
     list);
   panel.updateCount = () => {
-    count.textContent = active ? t('{done} of {all}', { done: totals.done, all: totals.all }) : t('Done');
+    counter.textContent = active ? t('{done} of {all}', { done: count(totals.done), all: count(totals.all) }) : t('Done');
     cancelAll.hidden = !active;
   };
   const setFolded = (folded) => {
@@ -126,10 +161,137 @@ function freeName(name, names) {
   for (let i = 2; ; i++) if (!names.has(`${base} (${i})${ext}`)) return `${base} (${i})${ext}`;
 }
 
+/** Runs fn over list, at most n at a time. */
+async function each(list, n, fn) {
+  let next = 0;
+  const worker = async () => { while (next < list.length) await fn(list[next++]); };
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
+}
+
+const keyOf = (path) => path.join('/');
+
+/**
+ * The dropped folder tree, created level by level, several folders at a time. Existing folders are merged (each one
+ * listed once); folders made here are known to be empty and are not listed. Returns the folder ids by path, and the
+ * error of each folder that could not be made (a file in the way…), which then belongs to every file inside it.
+ */
+async function makeFolders(paths, target, topListing, stopped) {
+  const ids = new Map([['', target.parentId]]);
+  const errors = new Map();
+  const fresh = new Set();
+  const listings = new Map();
+  if (topListing) listings.set(target.parentId, Promise.resolve(topListing));
+  const listing = (id) => {
+    if (!listings.has(id)) listings.set(id, target.listChildren(id));
+    return listings.get(id);
+  };
+  const levels = [];
+  for (const path of paths.values()) (levels[path.length - 1] ??= []).push(path);
+  for (const level of levels) {
+    if (!level || stopped()) continue;
+    await each(level, FOLDERS_AT_ONCE, async (path) => {
+      if (stopped()) return;
+      const key = keyOf(path);
+      const parentKey = keyOf(path.slice(0, -1));
+      if (errors.has(parentKey)) return void errors.set(key, errors.get(parentKey));
+      const parent = ids.get(parentKey);
+      const name = path[path.length - 1];
+      try {
+        let id;
+        if (!fresh.has(parent)) {
+          const found = (await listing(parent)).find((c) => c.name === name);
+          // A file has the folder's name: the server would refuse the folder; say so for the files that go in it (it
+          // used to fail with "Cannot read properties of undefined").
+          if (found && !found.isDir) throw new ApiError(409, t('A file named "{name}" is in the way', { name }));
+          id = found?.id;
+        }
+        if (!id) {
+          try {
+            id = (await target.mkdir(parent, name)).id;
+            fresh.add(id);
+          } catch (e) {
+            if (e.status !== 409) throw e;
+            const again = (await target.listChildren(parent)).find((c) => c.isDir && c.name === name);
+            if (!again) throw e;
+            id = again.id;
+          }
+        }
+        ids.set(key, id);
+      } catch (e) {
+        errors.set(key, e);
+      }
+    });
+  }
+  return { ids, errors };
+}
+
+/** POST of a Blob with upload progress, abortable through req.xhr; req.sent turns true once every byte is out. */
+function xhrPost(url, blob, req, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    req.xhr = xhr;
+    xhr.open('POST', url);
+    xhr.setRequestHeader('X-Cloudy-Request', '1');
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (e) => {
+      onProgress(e.loaded);
+      // Every byte is out: from now on the server may store all of it, so a cancel must not call the batch back (its
+      // files would be sent again). Noted at once, not only when upload.onload fires a moment later.
+      if (e.loaded >= blob.size && !req.sent) { req.sent = true; req.onSent?.(); }
+    };
+    xhr.upload.onload = () => { onProgress(blob.size); if (!req.sent) { req.sent = true; req.onSent?.(); } };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* not json */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new ApiError(xhr.status, (data && data.error) || xhr.statusText, data));
+    };
+    xhr.onerror = () => reject(new ApiError(0, 'Network error'));
+    xhr.onabort = () => reject(new ApiError(-1, 'Cancelled'));
+    xhr.send(blob);
+  });
+}
+
+const encoder = new TextEncoder();
+
+/** A random id for a batch. crypto.randomUUID exists only on HTTPS pages (and localhost); a plain-HTTP LAN address has
+ * crypto.getRandomValues only. */
+function batchId() {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Small files in the order they go up, packed into batches: at most `limits.files` files and `limits.bytes` bytes
+ * each, and a manifest the server takes.
+ */
+function packBatches(rows, limits) {
+  const batches = [];
+  let cur = [];
+  let bytes = 0;
+  let manifest = 0;
+  for (const row of rows) {
+    const size = row.file.size;
+    // parentId, size, keepBoth and the JSON around them fit in 80 bytes.
+    const entry = encoder.encode(JSON.stringify(row.name)).length + 80;
+    if (cur.length && (cur.length >= limits.files || bytes + size > limits.bytes || manifest + entry > MANIFEST_MAX)) {
+      batches.push(cur);
+      cur = [];
+      bytes = 0;
+      manifest = 0;
+    }
+    cur.push(row);
+    bytes += size;
+    manifest += entry;
+  }
+  if (cur.length) batches.push(cur);
+  return batches;
+}
+
 /**
  * target = {
  *   parentId,
  *   startUrl: '/api/uploads' | '/api/public/<token>/uploads',
+ *   batch: { url: '/api/uploads/batch', files, bytes } when the server takes many small files in one request,
  *   listChildren(id) -> [{id,name,isDir}],
  *   mkdir(parentId, name) -> {id},
  *   askConflicts: false for public links (their uploads never replace anything)
@@ -142,16 +304,17 @@ export async function uploadAll(items, target, onFinished, info = {}) {
   items = items.map((it) => ({ ...it, path: it.path.map(nfc), name: it.file ? nfc(it.file.name) : undefined }));
   // Same names: ask once (signed-in uploads only; public-link visitors' files are always renamed by the server).
   let onConflict = 'replace';
-  const renameTop = new Map();
+  let existing = null;
   if (target.askConflicts !== false) {
-    const existing = await target.listChildren(target.parentId).catch(() => []);
-    const choice = await askConflicts(items, existing);
+    existing = await target.listChildren(target.parentId).catch(() => null);
+    const choice = await askConflicts(items, existing ?? []);
     if (!choice) return;
     onConflict = choice;
-    const names = new Set(existing.map((c) => c.name));
+    const names = new Set((existing ?? []).map((c) => c.name));
     if (choice === 'skip') items = items.filter((it) => !names.has(it.path[0] ?? it.name));
     if (choice === 'keep') {
       // Dropped folders whose name is taken go into a new "Folder (2)"; files get renamed by the server.
+      const renameTop = new Map();
       for (const it of items) {
         const top = it.path[0];
         if (top !== undefined && names.has(top) && !renameTop.has(top)) {
@@ -166,95 +329,273 @@ export async function uploadAll(items, target, onFinished, info = {}) {
   }
   const p = getPanel();
   const ul = p.querySelector('ul');
-  const folderCache = new Map();
   const gen = generation;
 
-  const folderFor = async (path) => {
-    let parent = target.parentId;
-    for (let i = 0; i < path.length; i++) {
-      const cacheKey = `${parent}/${path[i]}`;
-      if (!folderCache.has(cacheKey)) {
-        const found = (await target.listChildren(parent)).find((c) => c.name === path[i]);
-        let id = found?.isDir ? found.id : undefined;
-        // A file has the folder's name: the server would refuse the folder; say so in that row (it used to fail with
-        // "Cannot read properties of undefined").
-        if (found && !found.isDir) throw new ApiError(409, t('A file named "{name}" is in the way', { name: path[i] }));
-        if (!id) {
-          try {
-            id = (await target.mkdir(parent, path[i])).id;
-          } catch (e) {
-            if (e.status !== 409) throw e;
-            const again = (await target.listChildren(parent)).find((c) => c.isDir && c.name === path[i]);
-            if (!again) throw e;
-            id = again.id;
-          }
-        }
-        folderCache.set(cacheKey, id);
-      }
-      parent = folderCache.get(cacheKey);
-    }
-    return parent;
+  // Keep both: only the top level asked; files inside a dropped folder that is merged are replaced as usual.
+  const uploads = items.filter((it) => !it.folder).map((it) => ({
+    file: it.file, name: it.name, path: it.path, keepBoth: onConflict === 'keep' && it.path.length === 0,
+    state: 'queued', sent: 0, parentId: undefined, batch: null, cancelled: false, current: null,
+  }));
+  const summary = uploads.length > SUMMARY_FROM;
+  const job = {
+    cancelled: false,
+    done: 0, failures: 0, cancelledCount: 0,
+    total: uploads.reduce((a, r) => a + r.file.size, 0), finishedBytes: 0, sending: 0,
+    draw: () => {},
+    cancel: () => {
+      job.cancelled = true;
+      for (const row of uploads) cancelRow(row);
+    },
   };
+  jobs.add(job);
 
   if (info.dest) ul.append(h('li', { class: 'up-dest' }, icon('folder'), h('span', { dir: 'auto' }, t('To {folder}', { folder: info.dest.name }))));
-  const rows = items.map((item) => {
-    if (item.folder) return { ...item, folderOnly: true };
-    const { file, path, name } = item;
-    const bar = h('progress', { max: 100, value: 0 });
-    const status = h('span', { class: 'muted' }, formatSize(file.size));
-    const cancel = h('button', { class: 'icon-btn up-cancel', 'aria-label': t('Cancel upload of {name}', { name }) }, icon('x'));
-    bar.setAttribute('aria-label', name);
-    const li = h('li', {}, h('div', { class: 'up-name', title: [...path, name].join('/'), dir: 'auto' }, name), status, cancel, bar);
-    ul.append(li);
-    return { file, name, path, li, bar, status, cancel, cancelled: false, current: null };
-  });
-  const uploads = rows.filter((r) => !r.folderOnly);
+
+  // ---- rows: one per file for a small drop; for a big one a summary, and rows only for files that failed
+  let anchor = null; // failed files of a big drop are listed under its summary
+  let failedRows = 0;
+  let moreFailed = null;
+  if (summary) {
+    const line = h('span', { class: 'up-name' });
+    const sizes = h('span', { class: 'muted' });
+    const bar = h('progress', { max: 1, value: 0, 'aria-label': t('Uploading {n} files', { n: count(uploads.length) }) });
+    const stop = h('button', { class: 'icon-btn up-cancel', 'aria-label': t('Cancel these uploads'), onclick: () => job.cancel() }, icon('x'));
+    const summaryLi = h('li', { class: 'up-summary' }, line, sizes, stop, bar);
+    ul.append(summaryLi);
+    anchor = summaryLi;
+    job.draw = () => {
+      const settled = job.done + job.failures + job.cancelledCount;
+      const sent = Math.min(job.total, job.finishedBytes + job.sending);
+      const over = settled === uploads.length;
+      line.textContent = over
+        ? t('{done} of {all} files uploaded', { done: count(job.done), all: count(uploads.length) })
+        : t('{done} of {all} files', { done: count(settled), all: count(uploads.length) });
+      sizes.textContent = over
+        ? (job.failures ? t('{n} failed', { n: count(job.failures) }) : job.cancelledCount ? t('Cancelled') : t('Done'))
+        : `${formatSize(sent)} / ${formatSize(job.total)}`;
+      bar.value = job.total ? sent / job.total : (uploads.length ? settled / uploads.length : 1);
+      if (over) {
+        stop.remove();
+        if (!job.failures) summaryLi.classList.add('done');
+      }
+    };
+    job.draw();
+  } else {
+    for (const row of uploads) {
+      const { file, path, name } = row;
+      row.bar = h('progress', { max: 100, value: 0 });
+      row.status = h('span', { class: 'muted' }, formatSize(file.size));
+      row.cancelBtn = h('button', { class: 'icon-btn up-cancel', 'aria-label': t('Cancel upload of {name}', { name }), onclick: () => cancelRow(row) }, icon('x'));
+      row.bar.setAttribute('aria-label', name);
+      row.li = h('li', {}, h('div', { class: 'up-name', title: [...path, name].join('/'), dir: 'auto' }, name), row.status, row.cancelBtn, row.bar);
+      ul.append(row.li);
+    }
+  }
+
+  /** How much of a file is out: the row's bar, and the summary's byte count. */
+  const sentTo = (row, n) => {
+    job.sending += n - row.sent;
+    row.sent = n;
+    if (row.li && row.state !== 'settled') {
+      row.bar.value = row.file.size ? (n / row.file.size) * 100 : 0;
+      row.status.textContent = `${formatSize(n)} / ${formatSize(row.file.size)}`;
+    }
+    if (summary) paint();
+  };
+  for (const row of uploads) {
+    row.sentTo = (n) => sentTo(row, n);
+    row.note = (text) => { if (row.status) row.status.textContent = text; };
+  }
+
+  const settle = (row, outcome, message) => {
+    if (row.state === 'settled') return;
+    job.sending -= row.sent;
+    row.sent = 0;
+    row.state = 'settled';
+    job.finishedBytes += row.file.size;
+    if (outcome === 'done') job.done++;
+    else if (outcome === 'cancelled') job.cancelledCount++;
+    else job.failures++;
+    active--;
+    totals.done++;
+    if (row.li) {
+      if (outcome === 'done') {
+        row.bar.value = 100;
+        row.status.textContent = t('Done');
+        row.li.classList.add('done');
+      } else if (outcome === 'cancelled') {
+        row.li.classList.add('cancelled');
+        row.status.textContent = t('Cancelled');
+      } else {
+        row.li.classList.add('failed');
+        row.status.textContent = t(message);
+      }
+      row.cancelBtn.remove();
+    } else if (outcome === 'failed') {
+      if (failedRows < FAILED_ROWS) {
+        failedRows++;
+        const li = h('li', { class: 'failed' },
+          h('div', { class: 'up-name', title: [...row.path, row.name].join('/'), dir: 'auto' }, [...row.path, row.name].join('/')), h('span', { class: 'up-why' }, t(message)));
+        anchor.after(li);
+        anchor = li;
+      } else {
+        if (!moreFailed) {
+          moreFailed = h('li', { class: 'failed up-more' });
+          anchor.after(moreFailed);
+        }
+        moreFailed.textContent = t('and {n} more failed', { n: count(job.failures - failedRows) });
+      }
+    }
+    paint();
+  };
+
+  /** Cancel one file. A file whose batch is already sent cannot be taken back: it gets the batch's answer. */
+  function cancelRow(row) {
+    if (row.state === 'settled' || row.batch?.sent) return;
+    row.cancelled = true;
+    if (row.state === 'queued') settle(row, 'cancelled');
+    else if (row.batch) row.batch.xhr?.abort();
+    else row.current?._xhr?.abort();
+  }
 
   active += uploads.length;
   totals.all += uploads.length;
   p.updateCount();
-  let failures = 0;
-  let cancelled = 0;
-  for (const row of uploads) {
-    row.cancel.onclick = () => {
-      row.cancelled = true;
-      row.current?._xhr?.abort();
-    };
-  }
-  // Empty folders from a drop.
-  for (const row of rows.filter((r) => r.folderOnly)) await folderFor(row.path).catch(() => {});
-  for (const row of uploads) {
-    row.li.scrollIntoView({ block: 'nearest' });
-    try {
-      if (row.cancelled) throw new ApiError(-1, 'Cancelled');
-      const parentId = await folderFor(row.path);
-      // Keep both: only the top level asked; files inside a dropped folder that is merged are replaced as usual.
-      const conflict = onConflict === 'keep' && row.path.length === 0 ? 'rename' : undefined;
-      await uploadOne(row, target.startUrl, parentId, target.listChildren, conflict);
-      row.bar.value = 100;
-      row.status.textContent = t('Done');
-      row.li.classList.add('done');
-      row.cancel.remove();
-    } catch (e) {
-      if (row.cancelled) {
-        cancelled++;
-        row.li.classList.add('cancelled');
-        row.status.textContent = t('Cancelled');
-      } else {
-        failures++;
-        row.li.classList.add('failed');
-        row.status.textContent = t(e.message);
-      }
-      row.cancel.remove();
+
+  // ---- folders first: the whole dropped tree, level by level (empty dropped folders included)
+  const paths = new Map();
+  for (const it of items) {
+    for (let i = 1; i <= it.path.length; i++) {
+      const sub = it.path.slice(0, i);
+      paths.set(keyOf(sub), sub);
     }
-    active--;
-    totals.done++;
-    p.updateCount();
   }
+  const folders = paths.size
+    ? await makeFolders(paths, target, existing, () => job.cancelled)
+    : { ids: new Map([['', target.parentId]]), errors: new Map() };
+  const ready = [];
+  for (const row of uploads) {
+    if (row.state === 'settled') continue;
+    const key = keyOf(row.path);
+    if (job.cancelled) settle(row, 'cancelled');
+    else if (folders.errors.has(key)) settle(row, 'failed', folders.errors.get(key).message);
+    else {
+      row.parentId = folders.ids.get(key);
+      ready.push(row);
+    }
+  }
+
+  // ---- files: small ones in batches (two requests at a time), the others on their own beside them
+  const batching = () => !!target.batch && !batchMissing;
+  const batchQueue = [];
+  const singleQueue = [];
+  if (batching()) {
+    batchQueue.push(...packBatches(ready.filter((r) => r.file.size <= target.batch.bytes), target.batch));
+    singleQueue.push(...ready.filter((r) => r.file.size > target.batch.bytes));
+  } else {
+    singleQueue.push(...ready);
+  }
+  let runningBatches = 0;
+  let runningSingles = 0;
+  let finish;
+  const finished = new Promise((resolve) => { finish = resolve; });
+
+  const sendBatch = async (rows) => {
+    const entries = rows.map((r) => ({ parentId: r.parentId, name: r.name, size: r.file.size, ...(r.keepBoth ? { keepBoth: true } : {}) }));
+    // The batch's id: an answer lost on the way back is asked for again with the same batch, and a server that stored
+    // it already answers with what it stored (sending the files one by one instead made a second copy of each).
+    const head = `${JSON.stringify({ batch: batchId(), files: entries })}\n`;
+    const starts = [];
+    let at = encoder.encode(head).length;
+    for (const r of rows) { starts.push(at); at += r.file.size; }
+    const req = { xhr: null, sent: false };
+    // Once every byte is out the files cannot be called back: their cancel buttons go.
+    req.onSent = () => rows.forEach((r) => r.cancelBtn?.remove());
+    for (const r of rows) { r.state = 'sending'; r.batch = req; }
+    rows[0].li?.scrollIntoView({ block: 'nearest' });
+    try {
+      const body = new Blob([head, ...rows.map((r) => r.file)]);
+      let answer;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          answer = await xhrPost(target.batch.url, body, req,
+            (loaded) => rows.forEach((r, i) => r.sentTo(Math.max(0, Math.min(r.file.size, loaded - starts[i])))));
+          break;
+        } catch (e) {
+          // No answer, or a busy or failing server: the same batch again, twice, before the files go one by one.
+          const again = e.status === 0 || e.status === 429 || (e.status >= 500 && e.status !== 507);
+          if (!again || attempt >= 2) throw e;
+          await sleep(1000 * 2 ** attempt);
+          if (rows.some((r) => r.cancelled)) throw new ApiError(-1, 'Cancelled');
+          // req.sent stays as it was: once a try got every byte out, the server may hold the batch, and the files must
+          // not be called back (the next try with the same id only fetches that answer).
+        }
+      }
+      const results = answer?.results;
+      if (!Array.isArray(results) || results.length !== rows.length) throw new ApiError(500, 'Unexpected answer from the server');
+      results.forEach((res, i) => (res?.node ? settle(rows[i], 'done') : settle(rows[i], 'failed', res?.error || 'Upload failed')));
+    } catch (e) {
+      const left = [];
+      for (const r of rows) {
+        r.batch = null;
+        if (r.state === 'settled') continue;
+        r.sentTo(0);
+        r.state = 'queued';
+        if (e.status === -1 && r.cancelled) settle(r, 'cancelled');
+        else left.push(r);
+      }
+      if (!left.length) return;
+      // Cancelled files are out; the others of that batch go again together.
+      if (e.status === -1) return void batchQueue.unshift(left);
+      // An older server (404), or a failure of the whole request (no answer, busy, full…): each file is tried on its
+      // own, which retries and resumes, so nothing is lost and a refusal is reported for the file it concerns.
+      if (e.status === 404) batchMissing = true;
+      singleQueue.unshift(...left);
+    }
+  };
+
+  const sendSingle = async (row) => {
+    row.state = 'sending';
+    row.li?.scrollIntoView({ block: 'nearest' });
+    try {
+      await uploadOne(row, target.startUrl, row.parentId, target.listChildren, row.keepBoth ? 'rename' : undefined);
+      settle(row, 'done');
+    } catch (e) {
+      settle(row, row.cancelled ? 'cancelled' : 'failed', e.message);
+    }
+  };
+
+  const pump = () => {
+    while (runningBatches < BATCHES_AT_ONCE && batchQueue.length) {
+      const rows = batchQueue.shift().filter((r) => r.state === 'queued');
+      if (!rows.length) continue;
+      if (!batching()) { singleQueue.push(...rows); continue; }
+      runningBatches++;
+      // A batch that fails in a way sendBatch did not expect still never strands its files: they go one by one.
+      sendBatch(rows)
+        .catch(() => { for (const r of rows) if (r.state !== 'settled') { r.state = 'queued'; r.batch = null; singleQueue.push(r); } })
+        .finally(() => { runningBatches--; pump(); });
+    }
+    const most = batching() ? SINGLES_BESIDE_BATCHES : SINGLES_ALONE;
+    while (runningSingles < most && singleQueue.length) {
+      const row = singleQueue.shift();
+      if (row.state !== 'queued') continue;
+      runningSingles++;
+      sendSingle(row).finally(() => { runningSingles--; pump(); });
+    }
+    if (!runningBatches && !runningSingles && !batchQueue.length && !singleQueue.length) finish();
+  };
+  pump();
+  await finished;
+
+  jobs.delete(job);
+  job.draw();
+  if (panel?.isConnected) panel.updateCount();
   if (!active) totals = { done: 0, all: 0 };
   if (gen !== generation) return; // stopped at sign-out
   // Cancelled uploads are what the user asked for, not failures.
-  const uploaded = uploads.length - failures - cancelled;
+  const failures = job.failures;
+  const uploaded = job.done;
   if (failures) toast(t('{n} upload(s) failed', { n: failures }), 'error');
   else if (uploaded) {
     toast(info.dest ? t('Uploaded {n} file(s) to {folder}', { n: uploaded, folder: info.dest.name }) : t('Uploaded {n} file(s)', { n: uploaded }), 'info',
@@ -286,11 +627,7 @@ async function uploadOne(row, startUrl, parentId, listChildren, onConflict) {
     row.current = chunk;
     let r;
     try {
-      r = await xhrPut(`/api/uploads/${session.id}`, chunk, { 'Upload-Offset': String(offset) }, (loaded) => {
-        const pct = file.size ? ((offset + loaded) / file.size) * 100 : 100;
-        row.bar.value = pct;
-        row.status.textContent = `${formatSize(offset + loaded)} / ${formatSize(file.size)}`;
-      });
+      r = await xhrPut(`/api/uploads/${session.id}`, chunk, { 'Upload-Offset': String(offset) }, (loaded) => row.sentTo(offset + loaded));
     } catch (e) {
       if (row.cancelled) continue;
       // Final answers from Cloudy end the upload (a deleted folder, a full quota, a name taken by a folder…); only a
@@ -299,7 +636,7 @@ async function uploadOne(row, startUrl, parentId, listChildren, onConflict) {
       const final = e.status === 507 || (e.status >= 400 && e.status < 500 && e.status !== 408 && !resumable);
       if (final || ++errors > 6) throw e;
       const noAnswer = [0, 408, 502, 503, 504].includes(e.status);
-      row.status.textContent = t('Retrying…');
+      row.note(t('Retrying…'));
       await sleep(1000 * 2 ** errors);
       // Still offline? That is one more failed attempt, not the end of the upload.
       try {
