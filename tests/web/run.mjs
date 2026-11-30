@@ -652,6 +652,176 @@ console.log('== invitations');
   await admin('DELETE', `/api/admin/users/${invited}`, { adminPassword: ADMIN_PW }); // if the dialog did not
 }
 
+console.log('== many small files: batches, folders, a refused file');
+{
+  // A folder of 300 small files over a few levels, plus an empty folder. In the destination the dropped folder already
+  // exists (merged on "Replace") and holds a FOLDER named like one of the files: only that file is refused.
+  const bulk = path.join(dir, 'Bulk');
+  const want = new Map(); // relative path -> content
+  for (let i = 0; i < 300; i++) {
+    const rel = i % 5 === 0 ? ['a', 'b'] : i % 3 === 0 ? ['a'] : i % 7 === 0 ? ['c'] : [];
+    mkdirSync(path.join(bulk, ...rel), { recursive: true });
+    const content = `file ${i} `.repeat(1 + (i % 40));
+    writeFileSync(path.join(bulk, ...rel, `f${i}.txt`), content);
+    want.set([...rel, `f${i}.txt`].join('/'), content);
+  }
+  writeFileSync(path.join(bulk, 'clash.txt'), 'refused');
+  mkdirSync(path.join(bulk, 'empty'));
+  const dest = await mk(me.rootId, 'BulkDest');
+  const there = await mk(dest.id, 'Bulk');
+  await mk(there.id, 'clash.txt');
+
+  const seen = { batch: 0, single: 0 };
+  const count = (r) => {
+    const u = new URL(r.url());
+    if (r.method() === 'POST' && u.pathname === '/api/uploads/batch') seen.batch++;
+    if (r.method() === 'POST' && u.pathname === '/api/uploads') seen.single++;
+  };
+  page.on('request', count);
+  await page.goto(`${BASE}/files/${dest.id}`); await page.waitForSelector('.files-view');
+  const side = await page.locator('.sidebar').boundingBox();
+  await dropFiles([bulk], side.x + side.width / 2, side.y + side.height - 150);
+  const dlg = page.locator('dialog[open]');
+  await dlg.waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Replace' }).click();
+  const summary = page.locator('.upload-panel li.up-summary');
+  await summary.waitFor({ timeout: 10000 });
+  const rows = await page.locator('.upload-panel li').count();
+  check('a big drop shows one summary line, not a row per file', rows < 10, rows);
+  await page.waitForFunction(() => /uploaded/.test(document.querySelector('.upload-panel li.up-summary')?.textContent ?? ''), null, { timeout: 60000 });
+  const text = await page.locator('.upload-panel').innerText();
+  check('the summary counts the uploaded files', /300 of 301 files uploaded/.test(text) && /1 failed/.test(text), text);
+  check('the refused file is listed with its reason', /clash\.txt/.test(text) && /folder with that name exists/i.test(text), text);
+  check('small files went up in batches (few requests, none on their own)', seen.batch >= 1 && seen.batch <= 3 && seen.single === 0, seen);
+  // Every file on the server, with its bytes.
+  const stored = new Map();
+  const walk = async (id, rel) => {
+    for (const c of await children(id)) {
+      if (c.isDir) await walk(c.id, [...rel, c.name]);
+      else stored.set([...rel, c.name].join('/'), c);
+    }
+  };
+  await walk(there.id, []);
+  const wrong = [...want].filter(([rel, content]) => stored.get(rel)?.size !== Buffer.byteLength(content));
+  check('all 300 files are stored with their sizes', wrong.length === 0 && stored.size === 300, { wrong: wrong.slice(0, 5), stored: stored.size });
+  const cookie = await cookieOf(USER, PW);
+  let same = 0;
+  for (const rel of ['f1.txt', 'a/b/f5.txt', 'a/f3.txt', 'c/f7.txt', 'f299.txt']) {
+    const body = await (await fetch(`${BASE}/api/nodes/${stored.get(rel)?.id}/download`, { headers: { cookie } })).text();
+    if (body === want.get(rel)) same++;
+  }
+  check('their content arrived unchanged', same === 5, same);
+  check('the empty folder is created too', (await children(there.id)).some((c) => c.isDir && c.name === 'empty'));
+  page.off('request', count);
+}
+{
+  // An older server without the batch route (404): every file goes up on its own, and nothing is lost.
+  const old = path.join(dir, 'Older');
+  mkdirSync(path.join(old, 'inner'), { recursive: true });
+  for (let i = 0; i < 12; i++) writeFileSync(path.join(old, i % 2 ? 'inner' : '', `o${i}.txt`), `older ${i}`);
+  const dest = await mk(me.rootId, 'OlderDest');
+  const seen = { batch: 0, single: 0 };
+  const count = (r) => {
+    const u = new URL(r.url());
+    if (r.method() === 'POST' && u.pathname === '/api/uploads/batch') seen.batch++;
+    if (r.method() === 'POST' && u.pathname === '/api/uploads') seen.single++;
+  };
+  page.on('request', count);
+  await page.route('**/api/uploads/batch', (r) => r.fulfill({ status: 404, json: { error: 'Not found' } }));
+  await page.goto(`${BASE}/files/${dest.id}`); await page.waitForSelector('.files-view');
+  const side = await page.locator('.sidebar').boundingBox();
+  await dropFiles([old], side.x + side.width / 2, side.y + side.height - 150);
+  await page.waitForFunction(() => document.querySelector('.upload-panel .up-count')?.textContent === 'Done', null, { timeout: 30000 });
+  const top = (await children(dest.id)).find((c) => c.name === 'Older');
+  const names = top ? [...(await children(top.id)).map((c) => c.name), ...(await children((await children(top.id)).find((c) => c.name === 'inner').id)).map((c) => c.name)] : [];
+  check('without the batch route every file still arrives', names.filter((n) => /^o\d+\.txt$/.test(n)).length === 12, names);
+  check('after a 404 the files went on their own (one batch tried)', seen.batch === 1 && seen.single === 12, seen);
+  check('a small drop keeps a row per file', (await page.locator('.upload-panel li.done:not(.up-dest)').count()) === 12);
+  await page.unroute('**/api/uploads/batch');
+  page.off('request', count);
+}
+const dropFolder = async (name, n, prefix) => {
+  const folder = path.join(dir, name);
+  mkdirSync(folder);
+  for (let i = 0; i < n; i++) writeFileSync(path.join(folder, `${prefix}${i}.txt`), `${prefix} ${i} ok`);
+  const dest = await mk(me.rootId, `${name}Dest`);
+  await page.goto(`${BASE}/files/${dest.id}`); await page.waitForSelector('.files-view');
+  return { folder, dest };
+};
+const dropAndWait = async (folder) => {
+  const side = await page.locator('.sidebar').boundingBox();
+  await dropFiles([folder], side.x + side.width / 2, side.y + side.height - 150);
+  await page.waitForFunction(() => document.querySelector('.upload-panel .up-count')?.textContent === 'Done', null, { timeout: 60000 });
+};
+const arrived = async (dest, name) => {
+  const top = (await children(dest.id)).find((c) => c.name === name);
+  return top ? await children(top.id) : [];
+};
+{
+  // The server busy once (503): the same batch goes again and is stored, no file sent on its own.
+  const { folder, dest } = await dropFolder('Busy', 8, 'b');
+  let refused = 0;
+  let singles = 0;
+  const single = (r) => { if (r.url().endsWith('/api/uploads') && r.method() === 'POST') singles++; };
+  page.on('request', single);
+  await page.route('**/api/uploads/batch', (r) => (refused++ ? r.continue() : r.fulfill({ status: 503, json: { error: 'The server is busy' } })));
+  await dropAndWait(folder);
+  const got = (await arrived(dest, 'Busy')).filter((c) => c.size === 6).length;
+  check('a batch the busy server refused once is sent again as a batch', got === 8 && refused === 2 && singles === 0, { got, refused, singles });
+  check('no failures shown after that retry', (await page.locator('.upload-panel li.failed').count()) === 0);
+  await page.unroute('**/api/uploads/batch');
+  page.off('request', single);
+}
+{
+  // Still refused after three tries: its files go one by one, and all arrive.
+  const { folder, dest } = await dropFolder('Down', 6, 'd');
+  let refused = 0;
+  await page.route('**/api/uploads/batch', (r) => { refused++; return r.fulfill({ status: 503, json: { error: 'The server is busy' } }); });
+  await dropAndWait(folder);
+  const got = (await arrived(dest, 'Down')).filter((c) => c.size === 6).length;
+  check('a batch refused three times is sent file by file', got === 6 && refused === 3, { got, refused });
+  await page.unroute('**/api/uploads/batch');
+}
+{
+  // The answer lost after the server stored the batch: asked again with the same batch id, the server answers with what
+  // it stored. No file twice ("name (2)"), and no new versions.
+  const { folder, dest } = await dropFolder('Lost', 5, 'l');
+  let tries = 0;
+  await page.route('**/api/uploads/batch', async (r) => {
+    if (tries++) return r.continue();
+    await r.fetch(); // the server stores it…
+    await r.abort('connectionreset'); // …and the answer never arrives
+  });
+  await dropAndWait(folder);
+  const list = await arrived(dest, 'Lost');
+  const versions = await Promise.all(list.map(async (c) => (await api('GET', `/api/nodes/${c.id}/versions`)).body.length));
+  check('a lost batch answer makes no copies and no versions', tries === 2 && list.length === 5 && versions.every((v) => v === 0)
+    && (await page.locator('.upload-panel li.failed').count()) === 0, { tries, names: list.map((c) => c.name), versions });
+  await page.unroute('**/api/uploads/batch');
+}
+{
+  // Cancel all during a big drop: the panel says so, nothing keeps going, and the page is not stuck.
+  const many = path.join(dir, 'Cancelled');
+  mkdirSync(many);
+  for (let i = 0; i < 400; i++) writeFileSync(path.join(many, `c${i}.txt`), 'x'.repeat(100));
+  const dest = await mk(me.rootId, 'CancelDest');
+  await page.goto(`${BASE}/files/${dest.id}`); await page.waitForSelector('.files-view');
+  // Batches answer slowly here, so there is time to cancel.
+  await page.route('**/api/uploads/batch', async (r) => { await sleep(1500); await r.continue().catch(() => {}); });
+  const side = await page.locator('.sidebar').boundingBox();
+  await dropFiles([many], side.x + side.width / 2, side.y + side.height - 150);
+  await page.locator('.upload-panel li.up-summary').waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Cancel all' }).click();
+  await page.waitForFunction(() => document.querySelector('.upload-panel .up-count')?.textContent === 'Done', null, { timeout: 20000 });
+  const text = await page.locator('.upload-panel').innerText().catch(() => '');
+  await sleep(2000); // a request the route was still holding would land now
+  const folder = (await children(dest.id)).find((c) => c.name === 'Cancelled');
+  const landed = folder ? (await children(folder.id)).length : 0;
+  check('cancel all stops a big drop (nothing sent, nothing failed)', landed === 0 && /0 of 400 files uploaded/.test(text) && !/failed/.test(text), { landed, text });
+  await page.unroute('**/api/uploads/batch');
+  await page.goto(`${BASE}/`); await page.waitForSelector('.file-row');
+}
+
 console.log('== log out');
 {
   // Logging out leaves the folder's address: the sign-in page is at "/", and signing in starts at the files.

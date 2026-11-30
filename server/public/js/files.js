@@ -13,10 +13,12 @@ import { t, locale } from './i18n.js';
 
 const nodeUrl = (node, inline) => `/api/nodes/${node.id}/download${inline ? '?inline' : ''}`;
 
-export function userUploadTarget(parentId) {
+export function userUploadTarget(parentId, me) {
   return {
     parentId,
     startUrl: '/api/uploads',
+    // Many small files in one request (server 2.3+; older servers do not announce it).
+    batch: me?.uploadBatch ? { url: '/api/uploads/batch', files: me.uploadBatch.files, bytes: me.uploadBatch.bytes } : null,
     listChildren: async (id) => (await get(`/api/nodes/${id}`)).children,
     mkdir: (id, name) => post(`/api/nodes/${id}/folders`, { name }),
   };
@@ -764,7 +766,7 @@ export async function renderFolder(main, id, ctx) {
   // Every upload says where it went; when that folder is not the one on screen, the message offers to show it.
   // An upload that ends while items are ticked waits until the selection is done with (redrawing wiped it).
   const afterUpload = () => (list?.isConnected && list.hasSelection?.() ? ctx.refreshWhenFree?.() : reload());
-  const uploadTo = (dest, items) => uploadAll(items, userUploadTarget(dest.id), afterUpload, {
+  const uploadTo = (dest, items) => uploadAll(items, userUploadTarget(dest.id, ctx.me), afterUpload, {
     dest,
     isOnScreen: () => isOpen(dest.id),
     onShow: () => navigate(`/files/${dest.id}`),
