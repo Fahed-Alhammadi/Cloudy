@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -284,6 +285,208 @@ final class API: @unchecked Sendable {
             let id = s.id
             Task.detached { try? await API.shared.send("DELETE", "/api/uploads/\(id)") }
             throw error
+        }
+    }
+
+    // MARK: many small files in one request (server 2.3+)
+
+    /// One file of a batch: `file` is read, never changed or deleted here.
+    struct BatchFile {
+        let parentId: Int64
+        let name: String
+        let file: URL
+    }
+
+    /// The server's answer for one file of a batch: stored (its id), refused on its own (as its single upload would
+    /// be), or unknown (the answer was lost and the file isn't in its folder): send it on its own.
+    enum BatchResult {
+        case stored(Int64)
+        case failed(APIError)
+        case resend
+    }
+
+    /// The server answered 404 to a batch (older server, or a proxy that only lets the old routes through): from now on
+    /// every file goes on its own. Kept until the extension or app ends.
+    var batchUnavailable: Bool {
+        get { lock.withLock { _batchUnavailable } }
+        set { lock.withLock { _batchUnavailable = newValue } }
+    }
+    private var _batchUnavailable = false
+
+    /// Tells whether a batch's body has gone out in full (by any of its tries), read at the moment it is asked: from then
+    /// on the server may store it, so the batch must not be cancelled (its files arrive, like a single upload's last chunk).
+    final class BatchControl: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionTask?
+        private var sent = false
+
+        var everythingSent: Bool {
+            lock.withLock {
+                if !sent, let task, task.countOfBytesExpectedToSend > 0, task.countOfBytesSent >= task.countOfBytesExpectedToSend {
+                    sent = true
+                }
+                return sent
+            }
+        }
+        fileprivate func began(_ task: URLSessionTask) { lock.withLock { self.task = task } }
+        fileprivate func markSent() { lock.withLock { sent = true } }
+    }
+
+    /// The batch limits to use, or nil when files must go one by one (`limits` from `/api/me`, absent on servers before 2.3).
+    func batchLimits(_ limits: UploadBatch?) -> UploadBatch? {
+        guard let limits, limits.files > 1, limits.bytes > 0, !batchUnavailable else { return nil }
+        return limits
+    }
+
+    /// Sends `files` in one `POST /api/uploads/batch`: a JSON manifest, a newline, then the files' bytes back to back,
+    /// written to a temporary file first and streamed from it (no copy of the files in memory; the extensions have
+    /// little). Returns one result per file, in order. Throws when the request as a whole failed (none of it was stored):
+    /// the caller then sends the files on their own. A 404 also sets `batchUnavailable`.
+    /// `keepBoth`: as in `upload` (a file of that name stays, the new one becomes "name (2)").
+    func uploadBatch(_ files: [BatchFile], keepBoth: Bool = false, control: BatchControl? = nil,
+                     progress: @escaping (Int64, Int64) -> Void) async throws -> [BatchResult] {
+        let fm = FileManager.default
+        let body = fm.temporaryDirectory.appendingPathComponent("batch-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: body) }
+        let sizes = try files.map { f in (try fm.attributesOfItem(atPath: f.file.path)[.size] as? NSNumber)?.int64Value ?? 0 }
+        let manifest: [[String: Any]] = zip(files, sizes).map { f, size in
+            var m: [String: Any] = ["parentId": f.parentId, "name": f.name, "size": size]
+            if keepBoth { m["keepBoth"] = true }
+            return m
+        }
+        // The batch's id: the same body sent again with it (its answer got lost) gets the first answer back from the
+        // server instead of storing the files twice (server 2.3+; 32 characters of [A-Za-z0-9]).
+        let batchId = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let head = try JSONSerialization.data(withJSONObject: ["batch": batchId, "files": manifest])
+        guard head.count <= 512 * 1024 else { throw APIError(status: 413, message: "Batch manifest too large") }
+        fm.createFile(atPath: body.path, contents: nil)
+        var hashes: [String] = []
+        do {
+            let out = try FileHandle(forWritingTo: body)
+            defer { try? out.close() }
+            try out.write(contentsOf: head)
+            try out.write(contentsOf: Data([10]))
+            for (f, size) in zip(files, sizes) {
+                try Task.checkCancellation()
+                let fh = try FileHandle(forReadingFrom: f.file)
+                defer { try? fh.close() }
+                var left = size
+                var hash = SHA256()
+                while left > 0 {
+                    let piece = try autoreleasepool { try fh.read(upToCount: Int(min(1 << 20, left))) } ?? Data()
+                    if piece.isEmpty { throw APIError(status: 0, message: String(localized: "File ended before the declared size")) }
+                    try out.write(contentsOf: piece)
+                    hash.update(data: piece)
+                    left -= Int64(piece.count)
+                }
+                hashes.append(hash.finalize().map { String(format: "%02x", $0) }.joined())
+            }
+        }
+        var req = try request("POST", "/api/uploads/batch")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let data: Data
+        var tries = 0
+        while true {
+            do {
+                let (d, res) = try await http.upload(for: req, fromFile: body, delegate: SendProgress(progress, control))
+                try check(d, res, path: "/api/uploads/batch")
+                data = d
+                break
+            } catch let e as APIError where e.status == 404 {
+                batchUnavailable = true
+                throw e
+            } catch where API.batchRetry(error) && tries < 2 {
+                // No answer, or the server was busy or failed: the same body with the same id, 1 s and then 2 s later.
+                tries += 1
+                try await Task.sleep(nanoseconds: UInt64(tries) * 1_000_000_000)
+            } catch where API.answerMayBeLost(error) {
+                // Still no answer after the tries: the server may have stored the files all the same (a proxy gave up
+                // while it was still storing them). Last look in their folders before the caller sends them again.
+                if let found = await batchArrived(files, sizes: sizes, hashes: hashes), found.contains(where: { $0 != nil }) {
+                    return found.map { $0.map { .stored($0) } ?? .resend }
+                }
+                throw error
+            }
+        }
+        struct Answer: Decodable {
+            struct Item: Decodable {
+                var node: UploadedNode?
+                var status: Int?
+                var error: String?
+            }
+            var results: [Item]
+        }
+        let answer: Answer = try decode(data)
+        return files.indices.map { i in
+            guard i < answer.results.count else {
+                return .failed(APIError(status: 0, message: String(localized: "Upload failed")))
+            }
+            let r = answer.results[i]
+            if let node = r.node { return .stored(node.id) }
+            return .failed(APIError(status: r.status ?? 0, message: r.error ?? String(localized: "Upload failed")))
+        }
+    }
+
+    /// Worth sending a batch again with the same id: no answer (connection broke, timed out), the server was busy
+    /// (429, 503) or failed (5xx; not 507 "no space", which another try won't change).
+    private static func batchRetry(_ error: Error) -> Bool {
+        if let e = error as? URLError { return e.code != .cancelled }
+        if let e = error as? APIError { return e.status == 429 || (e.status >= 500 && e.status != 507) }
+        return false
+    }
+
+    /// A batch request failed in a way that can hide a success: the connection broke, or a proxy gave up waiting
+    /// (502/504). Not a cancel, and not the server's own errors (a 500 or 503 from it stores none of the batch).
+    private static func answerMayBeLost(_ error: Error) -> Bool {
+        if let e = error as? URLError { return e.code != .cancelled }
+        if let e = error as? APIError { return e.status == 502 || e.status == 504 }
+        return false
+    }
+
+    /// After a lost answer: the id of each file found in its folder (the same content, under its name or the "name (n)"
+    /// the server gives a second file of that name), nil for one not found; nil when the folders can't be read.
+    /// A file that was already there with the same name and content counts as found: its content is on the server.
+    private func batchArrived(_ files: [BatchFile], sizes: [Int64], hashes: [String]) async -> [Int64?]? {
+        try? await Task.sleep(nanoseconds: 1_000_000_000) // let the server finish what it got
+        var listings: [Int64: [FileNode]] = [:]
+        for parent in Set(files.map(\.parentId)) {
+            guard let listing = try? await node(parent) else { return nil }
+            listings[parent] = listing.children ?? []
+        }
+        func key(_ s: String) -> String { s.precomposedStringWithCanonicalMapping.lowercased() }
+        var taken = Set<Int64>()
+        return files.indices.map { i in
+            let name = key(files[i].name)
+            let ext = (name as NSString).pathExtension
+            let base = ext.isEmpty || (name as NSString).deletingPathExtension.isEmpty ? name : (name as NSString).deletingPathExtension
+            let dotExt = base == name ? "" : "." + ext
+            let match = listings[files[i].parentId]?.first { n in
+                guard !n.isDir, !taken.contains(n.id), n.size == sizes[i], n.sha256 == hashes[i] else { return false }
+                let k = key(n.name)
+                if k == name { return true }
+                // "base (n).ext"
+                guard k.hasPrefix(base + " ("), k.hasSuffix(")" + dotExt) else { return false }
+                let number = k.dropFirst(base.count + 2).dropLast(dotExt.count + 1)
+                return !number.isEmpty && number.allSatisfy(\.isNumber)
+            }
+            if let match { taken.insert(match.id) }
+            return match?.id
+        }
+    }
+
+    /// Reports how much of a request body went out (the batch upload's progress).
+    private final class SendProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let report: (Int64, Int64) -> Void
+        let control: BatchControl?
+        init(_ report: @escaping (Int64, Int64) -> Void, _ control: BatchControl?) {
+            self.report = report
+            self.control = control
+        }
+        func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { control?.began(task) }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                        totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+            if totalBytesExpectedToSend > 0, totalBytesSent >= totalBytesExpectedToSend { control?.markSent() }
+            report(totalBytesSent, totalBytesExpectedToSend)
         }
     }
 

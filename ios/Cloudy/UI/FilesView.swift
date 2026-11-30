@@ -219,6 +219,7 @@ struct FolderView: View {
             }
             .selectionMode(actions, items: shown, canModify: { _ in canEdit })
             #if DEBUG
+            .task(id: id) { Screenshots.uploadTest(into: id, uploads) }
             .onReceive(NotificationCenter.default.publisher(for: .tour)) { note in
                 switch note.object as? Screenshots.Step {
                 case .grid: grid.toggle()

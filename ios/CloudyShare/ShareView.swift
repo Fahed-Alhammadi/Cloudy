@@ -118,15 +118,31 @@ struct ShareView: View {
         let count = Double(max(items.count, 1))
         task = Task {
             do {
-                let target = folder.id == 0 ? try await rootId() : folder.id
-                for (i, item) in items.enumerated() where !uploaded.contains(item.id) {
-                    progress = i
-                    fraction = Double(i) / count
-                    _ = try await API.shared.upload(target, name: item.name, file: item.url, keepBoth: true) { sent, total in
-                        let part = total > 0 ? Double(sent) / Double(total) : 1
-                        DispatchQueue.main.async { fraction = (Double(i) + part) / count }
+                let todo = items.enumerated().filter { !uploaded.contains($0.element.id) }
+                // /api/me: the root folder, and whether the server takes many small files in one request (server 2.3+).
+                var me: User?
+                if folder.id == 0 {
+                    me = try await API.shared.get("/api/me")
+                } else if todo.count > 1 {
+                    me = try? await API.shared.get("/api/me")
+                }
+                let target = folder.id == 0 ? me?.rootId ?? 0 : folder.id
+                let limits = API.shared.batchLimits(me?.uploadBatch)
+                var k = 0
+                while k < todo.count {
+                    // The next file, and when it is small, the small files right after it (up to the server's limits).
+                    var group = [todo[k]]
+                    if let limits, todo[k].element.size <= limits.bytes {
+                        var bytes = todo[k].element.size
+                        while k + group.count < todo.count, group.count < limits.files,
+                              bytes + todo[k + group.count].element.size <= limits.bytes {
+                            bytes += todo[k + group.count].element.size
+                            group.append(todo[k + group.count])
+                        }
                     }
-                    uploaded.insert(item.id)
+                    k += group.count
+                    if group.count > 1, try await sendBatch(group, to: target, count: count) { continue }
+                    for (i, item) in group { try await sendOne(i, item, to: target, count: count) }
                 }
                 finished = true
                 // Close by itself once the result was seen; "Done" also works.
@@ -148,9 +164,53 @@ struct ShareView: View {
         }
     }
 
-    private func rootId() async throws -> Int64 {
-        let me: User = try await API.shared.get("/api/me")
-        return me.rootId ?? 0
+    private func sendOne(_ i: Int, _ item: SharedItem, to target: Int64, count: Double) async throws {
+        progress = i
+        fraction = Double(i) / count
+        _ = try await API.shared.upload(target, name: item.name, file: item.url, keepBoth: true) { sent, total in
+            let part = total > 0 ? Double(sent) / Double(total) : 1
+            DispatchQueue.main.async { fraction = (Double(i) + part) / count }
+        }
+        uploaded.insert(item.id)
+    }
+
+    /// Sends several small files in one request. False: the request as a whole failed (network, server error, a server
+    /// without batches): nothing of it was stored, and the caller sends the files one by one. A file the server refused
+    /// on its own throws its error, as its single upload would.
+    private func sendBatch(_ group: [(offset: Int, element: SharedItem)], to target: Int64, count: Double) async throws -> Bool {
+        let first = group[0].offset
+        progress = first
+        fraction = Double(first) / count
+        let results: [API.BatchResult]
+        do {
+            results = try await API.shared.uploadBatch(group.map { API.BatchFile(parentId: target, name: $0.element.name, file: $0.element.url) },
+                                                       keepBoth: true) { sent, total in
+                let part = total > 0 ? Double(sent) / Double(total) : 1
+                DispatchQueue.main.async {
+                    progress = first + min(Int(part * Double(group.count)), group.count - 1)
+                    fraction = (Double(first) + part * Double(group.count)) / count
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let e as URLError where e.code == .cancelled {
+            throw e
+        } catch let e as APIError where [401, 403, 507].contains(e.status) {
+            throw e
+        } catch {
+            return false
+        }
+        var refused: APIError?
+        for (item, result) in zip(group, results) {
+            switch result {
+            case .stored: uploaded.insert(item.element.id)
+            case .failed(let e): refused = refused ?? e
+            case .resend: break // the answer was lost and it isn't on the server: sent on its own below
+            }
+        }
+        if let refused { throw refused }
+        for (i, item) in group where !uploaded.contains(item.id) { try await sendOne(i, item, to: target, count: count) }
+        return true
     }
 }
 

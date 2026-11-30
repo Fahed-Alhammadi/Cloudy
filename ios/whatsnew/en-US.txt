@@ -1,2 +1,1 @@
-• Fixed: Cloudy could close when you deleted a file, for example a scan you had just saved.
-• Delete now moves files to the trash straight away, without asking first. You can still restore them from Deleted files; only deleting from there or emptying the trash asks.
+• Many small files, such as a pick of photos or a folder's worth of documents, now upload much faster: Cloudy sends them together instead of one by one (needs server 2.3 or later).

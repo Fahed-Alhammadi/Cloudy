@@ -17,8 +17,16 @@ struct User: Codable, Hashable {
     var thumbnails: Bool?
     /// The profile picture's version (`GET /api/users/{id}/avatar?v=<it>`, server 1.20+), nil when there is none.
     var avatar: String?
+    /// Many small files in one request (`POST /api/uploads/batch`, server 2.3+, `/api/me` only); nil: one upload per file.
+    var uploadBatch: UploadBatch?
 
     var name: String { (displayName ?? "").isEmpty ? id : displayName! }
+}
+
+/// Limits of one `POST /api/uploads/batch`: at most `files` files and `bytes` bytes of file data together.
+struct UploadBatch: Codable, Hashable {
+    var files: Int
+    var bytes: Int64
 }
 
 /// A device token (Settings → Devices on the web, More → Devices here).
