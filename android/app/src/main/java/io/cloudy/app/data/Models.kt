@@ -17,7 +17,20 @@ data class User(
     val thumbnails: Boolean = false,
     /** The profile picture's version (`GET /api/users/{id}/avatar?v=<it>`, server 1.20+), or null when there is none. */
     val avatar: String? = null,
+    /** Many small files in one request (`POST /api/uploads/batch`, server 2.3+, `/api/me` only); null = one by one. */
+    val uploadBatch: UploadBatch? = null,
 )
+
+/** Limits of one `POST /api/uploads/batch`: at most [files] files with [bytes] bytes together. */
+@Serializable
+data class UploadBatch(val files: Int, val bytes: Long)
+
+/** One file's outcome in a batch upload: the stored [node], or why it was refused ([status] + [error]). */
+@Serializable
+data class BatchResult(val node: FileNode? = null, val status: Int = 0, val error: String? = null)
+
+@Serializable
+data class BatchAnswer(val results: List<BatchResult>)
 
 /** A device token (Settings → Devices on the web, More → Devices here). */
 @Serializable

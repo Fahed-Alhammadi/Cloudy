@@ -149,6 +149,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
+import io.cloudy.app.data.BatchFile
+import io.cloudy.app.data.BatchPlan
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -183,43 +185,127 @@ fun queryName(context: Context, uri: Uri): Pair<String, Long> {
  */
 class UploadItem(val uri: Uri, val name: String? = null, val copy: File? = null)
 
+/** An [UploadItem] with its name and size looked up ([size] -1: unknown). */
+private class Prepared(val item: UploadItem, val name: String, val size: Long) {
+    fun open(context: Context): java.io.InputStream = item.copy?.inputStream()
+        ?: context.contentResolver.openInputStream(item.uri) ?: throw IOException(context.getString(R.string.cannot_read, name))
+}
+
+private suspend fun prepare(context: Context, item: UploadItem): Prepared {
+    val uri = item.uri
+    // Content-provider queries can take seconds (cloud-backed pickers): never on the UI thread.
+    val (queried, knownSize) = try {
+        withContext(Dispatchers.IO) { item.copy?.let { (item.name ?: uri.lastPathSegment ?: "file") to it.length() } ?: queryName(context, uri) }
+    } catch (e: Exception) { uri.lastPathSegment.orEmpty() to -1L }
+    return Prepared(item, item.name ?: queried, knownSize)
+}
+
+/**
+ * Uploads [items] into [parentId]; answers how many arrived. Small files go many in one request when the server
+ * can take them so ([Api.uploadBatch], server 2.3+): one by one, each cost two requests, and a folder of a few hundred
+ * small files took minutes. Bigger files, files of unknown size and anything a batch could not store go one by one.
+ */
 suspend fun uploadUris(context: Context, parentId: Long, items: List<UploadItem>, state: UploadState): Int {
     var ok = 0
-    for (item in items) {
-        val uri = item.uri
-        var temp: File? = item.copy
-        // Content-provider queries and copies can take seconds (cloud-backed pickers): never on the UI thread.
-        val (queried, knownSize) = try {
-            withContext(Dispatchers.IO) { item.copy?.let { (item.name ?: uri.lastPathSegment ?: "file") to it.length() } ?: queryName(context, uri) }
-        } catch (e: Exception) { uri.lastPathSegment.orEmpty() to -1L }
-        val name = item.name ?: queried
-        state.name = name
-        state.progress = 0f
-        try {
-            // Unknown size: copy to cache first so the server gets an exact length.
-            var source: () -> java.io.InputStream = item.copy?.let { c -> { c.inputStream() } }
-                ?: { context.contentResolver.openInputStream(uri) ?: throw IOException(context.getString(R.string.cannot_read, name)) }
-            var size = knownSize
-            if (size < 0) {
-                val open = source
-                val t = withContext(Dispatchers.IO) { File(context.cacheDir, "up-${System.nanoTime()}") }.also { temp = it }
-                size = withContext(Dispatchers.IO) { open().use { i -> t.outputStream().use { i.copyTo(it) } }; t.length() }
-                source = { t.inputStream() }
-            }
-            // keepBoth: a second "image.jpg" shared from another app, or a second scan in the same minute, is added
-            // next to the first. It used to replace it without a question.
-            Services.api.upload(parentId, name, size, source, { sent -> state.progress = if (size > 0) sent.toFloat() / size else 1f }, keepBoth = true)
-            ok++
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            toast(context, "$name: ${e.message}")
-        } finally {
-            temp?.let { withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { it.delete() } }
-            state.remaining--
+    val plan = Services.api.batchLimits()?.takeIf { items.size > 1 }?.let { BatchPlan(it) }
+    val batch = ArrayList<Prepared>()
+    var batching = true
+    suspend fun flush() {
+        if (batch.isEmpty()) return
+        val files = batch.toList()
+        batch.clear()
+        plan?.clear()
+        // A batch that failed as a whole (an older server, the network) is not tried again in this run.
+        if (files.size > 1 && batching && Services.api.batchLimits() != null) {
+            val (stored, whole) = uploadBatch(context, parentId, files, state)
+            ok += stored
+            if (whole) batching = false
+        } else {
+            for (p in files) if (uploadOne(context, parentId, p, state)) ok++
         }
     }
+    for (item in items) {
+        val p = prepare(context, item)
+        if (plan != null && p.size >= 0 && plan.small(p.size)) {
+            if (!plan.fits(p.name, p.size)) flush()
+            plan.take(p.name, p.size)
+            batch += p
+        } else {
+            flush() // in the order they were picked
+            if (uploadOne(context, parentId, p, state)) ok++
+        }
+    }
+    flush()
     if (state.remaining <= 0) state.name = null
     return ok
+}
+
+/** One file on its own (chunked, resumable); failures are shown. */
+private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, state: UploadState): Boolean {
+    var temp: File? = p.item.copy
+    val name = p.name
+    state.name = name
+    state.progress = 0f
+    try {
+        // Unknown size: copy to cache first so the server gets an exact length.
+        var source: () -> java.io.InputStream = { p.open(context) }
+        var size = p.size
+        if (size < 0) {
+            val open = source
+            val t = withContext(Dispatchers.IO) { File(context.cacheDir, "up-${System.nanoTime()}") }.also { temp = it }
+            size = withContext(Dispatchers.IO) { open().use { i -> t.outputStream().use { i.copyTo(it) } }; t.length() }
+            source = { t.inputStream() }
+        }
+        // keepBoth: a second "image.jpg" shared from another app, or a second scan in the same minute, is added
+        // next to the first. It used to replace it without a question.
+        Services.api.upload(parentId, name, size, source, { sent -> state.progress = if (size > 0) sent.toFloat() / size else 1f }, keepBoth = true)
+        return true
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        toast(context, "$name: ${e.message}")
+        return false
+    } finally {
+        temp?.let { withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { it.delete() } }
+        state.remaining--
+    }
+}
+
+/**
+ * Small files in one request. The progress bar runs over the batch's bytes and the banner names the file being
+ * sent; a file the server refused is shown like a failed single upload, and files the batch did not store (an older
+ * server, the network) are sent one by one, so nothing is lost. Answers how many arrived, and whether the batch
+ * failed as a whole.
+ */
+private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Prepared>, state: UploadState): Pair<Int, Boolean> {
+    val total = files.sumOf { it.size }
+    var ok = 0
+    var counted = 0
+    var whole = false
+    try {
+        state.name = files[0].name
+        state.progress = 0f
+        var shown = 0
+        val results = Services.api.uploadBatch(files.map { p -> BatchFile(parentId, p.name, p.size, keepBoth = true) { p.open(context) } }) { i, sent ->
+            if (i != shown) { shown = i; state.name = files[i].name }
+            state.progress = if (total > 0) sent.toFloat() / total else 1f
+        }
+        whole = results.all { it == null }
+        for ((i, p) in files.withIndex()) {
+            val r = results[i]
+            if (r == null) {
+                counted++ // uploadOne counts it off itself
+                if (uploadOne(context, parentId, p, state)) ok++
+                continue
+            }
+            if (r.node != null) ok++ else toast(context, "${p.name}: ${r.error ?: "HTTP ${r.status}"}")
+            counted++
+            state.remaining--
+        }
+    } finally {
+        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { files.forEach { it.item.copy?.delete() } }
+        state.remaining -= files.size - counted
+    }
+    return ok to whole
 }
 
 /**

@@ -23,6 +23,8 @@ import androidx.work.WorkerParameters
 import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.ApiException
+import io.cloudy.app.data.BatchFile
+import io.cloudy.app.data.BatchPlan
 import io.cloudy.app.data.SourceException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -226,24 +228,33 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             fun done(item: Item) {
                 if (item.added > mark) { mark = item.added; settings.lastAdded = mark }
             }
-            // New items first, oldest first, as always (an interrupted big upload is then first in line and continues
-            // where it stopped); after them the older ones that get another try.
-            for (item in items.values.sortedWith(compareBy<Item>({ it.added < since }, { it.added }))) {
-                if (isStopped || !settings.enabled) break
-                if (item.key in failed && item.key !in due) { done(item); continue } // failed less than a day ago
-                var name = item.name
-                val prev = existing[name]
-                if (prev != null && prev != item.size) {
-                    // Another file has that name (e.g. IMG_0001.jpg from an older phone): keep both.
-                    val dot = name.lastIndexOf('.')
-                    val suffix = "_" + ContentUris.parseId(item.uri)
-                    name = if (dot > 0) name.substring(0, dot) + suffix + name.substring(dot) else name + suffix
-                }
-                if (existing[name] == item.size) {
-                    if (failed.remove(item.key) != null) settings.failed = failed
-                    done(item)
-                    continue
-                }
+            /** A photo the server stored: noted, so later photos of the same name are told apart from it. */
+            fun stored(item: Item, name: String) {
+                existing[name] = item.size
+                if (failed.remove(item.key) != null) settings.failed = failed
+                uploaded++
+                failedInARow = 0
+            }
+            /** [e] is [item]'s own problem (see [ownProblem]): noted, and the rest goes on. Anything else ends the run. */
+            fun refused(item: Item, e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException || !ownProblem(e)) throw e
+                failed[item.key] = System.currentTimeMillis()
+                settings.failed = failed
+                lastProblem = "${item.name}: ${e.message ?: e.javaClass.simpleName}"
+                failedNow++
+                failedInARow++
+            }
+            // Small photos (screenshots, pictures from chats) go many in one request when the server takes them so
+            // (server 2.3+, Api.uploadBatch): each used to cost two requests of its own. Big ones go one by one,
+            // resumable, as before.
+            val plan = api.batchLimits()?.let { BatchPlan(it) }
+            val batch = ArrayList<Pair<Item, String>>()
+            var batching = true
+            // Items done while a batch was being gathered: the next run may start after them only once the batch
+            // (whose items come earlier) is through, else a stopped run would skip the batch's photos for good.
+            val doneLater = ArrayList<Item>()
+            fun skip(item: Item) { if (batch.isEmpty()) done(item) else doneLater += item }
+            suspend fun single(item: Item, name: String) {
                 // A big video can outlast the job's time limit: its upload session is kept and continued next time.
                 val key = "${folder.id}|${item.uri}|${item.size}|"
                 val resume = settings.pending.takeIf { it.startsWith(key) }?.removePrefix(key)
@@ -251,25 +262,74 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     api.upload(folder.id, name, item.size, { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read $name") },
                         resumeId = resume, onSession = { settings.pending = key + it }, keepOnFailure = true)
                     if (settings.pending.startsWith(key)) settings.pending = ""
-                    existing[name] = item.size
-                    if (failed.remove(item.key) != null) settings.failed = failed
-                    uploaded++
-                    failedInARow = 0
+                    stored(item, name)
                 } catch (e: Exception) {
                     // No connection, server down, stopped by the system: the run ends and comes back to this item.
-                    if (e is kotlinx.coroutines.CancellationException || !ownProblem(e)) throw e
-                    // This item's own problem. It used to end the run and was first again the next time, so one bad
+                    // This item's own problem: it used to end the run and was first again the next time, so one bad
                     // photo held up every photo after it for good. Now it is noted and the rest goes on.
-                    if (settings.pending.startsWith(key)) settings.pending = ""
-                    failed[item.key] = System.currentTimeMillis()
-                    settings.failed = failed
-                    lastProblem = "${item.name}: ${e.message ?: e.javaClass.simpleName}"
-                    failedNow++
-                    failedInARow++
+                    if (e !is kotlinx.coroutines.CancellationException && ownProblem(e) && settings.pending.startsWith(key)) settings.pending = ""
+                    refused(item, e)
                 }
                 done(item)
+            }
+            suspend fun flush() {
+                if (batch.isEmpty()) return
+                val list = batch.toList()
+                batch.clear()
+                plan?.clear()
+                // A batch that failed as a whole (an older server, the network) is not tried again in this run.
+                val results = if (list.size == 1 || !batching || api.batchLimits() == null) List(list.size) { null } else api.uploadBatch(list.map { (item, name) ->
+                    BatchFile(folder.id, name, item.size, keepBoth = false) { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read $name") }
+                }).also { r -> if (r.all { it == null }) batching = false }
+                for ((i, entry) in list.withIndex()) {
+                    val (item, name) = entry
+                    val r = results[i]
+                    when {
+                        r == null -> single(item, name) // not stored by the batch (older server, network): on its own
+                        r.node != null -> { stored(item, name); done(item) }
+                        else -> { refused(item, ApiException(r.status, r.error ?: "HTTP ${r.status}")); done(item) }
+                    }
+                }
+                doneLater.forEach { done(it) }
+                doneLater.clear()
+            }
+            // New items first, oldest first, as always (an interrupted big upload is then first in line and continues
+            // where it stopped); after them the older ones that get another try.
+            for (item in items.values.sortedWith(compareBy<Item>({ it.added < since }, { it.added }))) {
+                if (isStopped || !settings.enabled) break
+                if (item.key in failed && item.key !in due) { skip(item); continue } // failed less than a day ago
+                var name: String
+                do {
+                    name = item.name
+                    val prev = existing[name]
+                    if (prev != null && prev != item.size) {
+                        // Another file has that name (e.g. IMG_0001.jpg from an older phone): keep both.
+                        val dot = name.lastIndexOf('.')
+                        val suffix = "_" + ContentUris.parseId(item.uri)
+                        name = if (dot > 0) name.substring(0, dot) + suffix + name.substring(dot) else name + suffix
+                    }
+                    // A name already in the batch being gathered: that batch first, so this one is decided against
+                    // what the server then has (as one by one), and never replaces a photo of the same batch.
+                    val taken = batch.any { it.second == name }
+                    if (taken) flush()
+                } while (taken)
+                if (existing[name] == item.size) {
+                    if (failed.remove(item.key) != null) settings.failed = failed
+                    skip(item)
+                    continue
+                }
+                val resumable = settings.pending.startsWith("${folder.id}|${item.uri}|${item.size}|")
+                if (plan != null && !resumable && plan.small(item.size)) {
+                    if (!plan.fits(name, item.size)) flush()
+                    plan.take(name, item.size)
+                    batch += item to name
+                } else {
+                    flush()
+                    single(item, name)
+                }
                 if (failedInARow >= MAX_FAILED_IN_A_ROW) break
             }
+            if (failedInARow < MAX_FAILED_IN_A_ROW && !isStopped && settings.enabled) flush()
             if (failed.size != settings.failed.size) settings.failed = failed
             // After waiting for another run there is usually nothing left: keep that run's result on the screen.
             quiet = waited && uploaded == 0 && failedNow == 0
