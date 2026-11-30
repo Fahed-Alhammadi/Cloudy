@@ -11,6 +11,13 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.2.1 (2026-11-30)
+
+- **Delete moves files to the trash straight away**, without asking "Move … to the trash?" first: from the file
+  menu, the selection bar and the Delete key. The message that follows says where the files went (for your own
+  files, *Show* opens the trash). Deleted files can still be restored from the trash; deleting from there and
+  emptying the trash still ask. The Android and iPhone apps do the same from their next versions.
+
 ## 2.2.0 (2026-11-28)
 
 The rest of the fixes from the full review: administration changes are confirmed with your password, two new
