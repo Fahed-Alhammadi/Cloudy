@@ -120,7 +120,6 @@
     <string name="remove_favorite">Remove from favorites</string>
     <string name="move_or_copy">Move or copy</string>
     <string name="leave_share">Leave share</string>
-    <string name="delete_confirm">Move \"%1$s\" to the trash?</string>
     <string name="move_copy_title">Move or copy \"%1$s\"</string>
     <string name="move_here">Move here</string>
     <string name="copy_here">Copy here</string>
@@ -186,7 +185,6 @@
     <string name="n_selected">%1$d selected</string>
     <string name="select_all">Select all</string>
     <string name="send_n">Send %1$d files</string>
-    <string name="delete_n_confirm">Move %1$d items to the trash?</string>
     <string name="move_copy_n">Move or copy %1$d items</string>
     <string name="send_files_only">Folders can\'t be sent. Select files.</string>
     <string name="n_failed">%1$d failed</string>

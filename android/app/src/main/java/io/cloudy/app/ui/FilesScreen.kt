@@ -613,13 +613,12 @@ fun NodeList(
             },
             onFavorite = { bulkAct(selected.filter { !it.favorite }) { Services.api.setFavorite(it.id, true) } },
             onMove = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulk = "move" }),
-            onDelete = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulk = "delete" }),
+            // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
+            onDelete = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable) { Services.api.delete(it.id) } }),
         ) }
     }
     sheetFor?.let { node -> NodeActions(node, nav, canModify(node), reload, scope, onSelect = { selectedIds = listOf(node.id) }) { sheetFor = null } }
     when (bulk) {
-        "delete" -> ConfirmDialog(stringResource(R.string.delete), stringResource(R.string.delete_n_confirm, modifiable.size), stringResource(R.string.delete),
-            onDismiss = { bulk = null }) { bulk = null; bulkAct(modifiable) { Services.api.delete(it.id) } }
         "move" -> FolderPicker(stringResource(R.string.move_copy_n, modifiable.size), modifiable.map { it.id }.toSet(), onDismiss = { bulk = null }) { dest, copy ->
             bulk = null
             bulkAct(modifiable) { if (copy) Services.api.copy(it.id, dest) else Services.api.move(it.id, dest) }
@@ -707,7 +706,8 @@ fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: 
         if (canModify) {
             Item(R.string.rename, Icons.Outlined.Edit) { dialog = "rename" }
             Item(R.string.move_or_copy, Icons.AutoMirrored.Outlined.DriveFileMove) { dialog = "move" }
-            Item(R.string.delete, Icons.Outlined.Delete, danger = true) { dialog = "delete" }
+            // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
+            Item(R.string.delete, Icons.Outlined.Delete, danger = true) { act { Services.api.delete(node.id) } }
         }
         node.shareId?.takeIf { node.shareType == "user" }?.let { sid ->
             Item(R.string.leave_share, Icons.Outlined.Delete, danger = true) { act { Services.api.deleteShare(sid) } }
@@ -717,7 +717,6 @@ fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: 
 
     when (dialog) {
         "rename" -> TextPrompt(stringResource(R.string.rename), node.name, confirm = stringResource(R.string.rename), onDismiss = onClose) { name -> act { Services.api.rename(node.id, name) } }
-        "delete" -> ConfirmDialog(stringResource(R.string.delete), stringResource(R.string.delete_confirm, node.name), stringResource(R.string.delete), onClose) { act { Services.api.delete(node.id) } }
         "move" -> FolderPicker(stringResource(R.string.move_copy_title, node.name), setOf(node.id), onDismiss = onClose) { dest, copy -> act { if (copy) Services.api.copy(node.id, dest) else Services.api.move(node.id, dest) } }
         "link" -> LinkDialog(node, onClose)
         "people" -> PeopleDialog(node, onClose)
