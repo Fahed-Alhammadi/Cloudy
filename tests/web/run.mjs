@@ -422,17 +422,27 @@ console.log('== findings of the 1.19 review');
   await page.keyboard.press('Escape'); await sleep(300);
   if (await page.locator('dialog.modal[open]').count()) await page.locator('dialog.modal[open]').getByRole('button', { name: 'Discard' }).click();
 
-  // Keyboard: Enter on a column heading keeps the focus there; the Delete key's question starts on "Delete".
+  // Keyboard: Enter on a column heading keeps the focus there; the Delete key moves the file to the trash at once.
   await page.locator('.th-sort', { hasText: 'Size' }).focus();
   await page.keyboard.press('Enter'); await sleep(600);
   check('sorting by keyboard keeps the focus on the heading', await page.evaluate(() => document.activeElement?.dataset?.key === 'sort-size'));
   await page.locator('.th-sort', { hasText: 'Name' }).focus(); await page.keyboard.press('Enter'); await sleep(600);
   await page.locator('.file-row', { hasText: 'big.txt' }).focus();
   await page.keyboard.press('Delete');
-  await page.waitForSelector('dialog.modal[open]');
-  check('the Delete key\'s question starts on its Delete button', await page.evaluate(() => document.activeElement?.textContent === 'Delete'));
-  await page.keyboard.press('Escape'); await sleep(300);
-  await page.keyboard.press('Escape'); // clear the selection the key made
+  await sleep(800);
+  check('the Delete key moves the file to the trash without a question',
+    (await page.locator('dialog.modal[open]').count()) === 0 && !(await children(me.rootId)).some((c) => c.name === 'big.txt')
+      && (await toasts()).some((t) => /moved to trash/.test(t)), await toasts());
+  await page.keyboard.press('Escape'); // clear a selection the key may have left
+  // The file menu's Delete does the same, and its toast offers the trash.
+  await put(me.rootId, 'menu-del.txt', 'x');
+  await page.reload(); await page.waitForSelector('.file-row:has-text("menu-del.txt")');
+  await page.locator('.file-row', { hasText: 'menu-del.txt' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await sleep(800);
+  check('Delete in the file menu moves it to the trash without a question',
+    (await page.locator('dialog.modal[open]').count()) === 0 && !(await children(me.rootId)).some((c) => c.name === 'menu-del.txt')
+      && (await page.locator('.toasts .toast', { hasText: 'menu-del.txt' }).getByRole('button', { name: 'Show' }).count()) === 1, await toasts());
 
   // A big folder: every row can be scrolled to, also after an action far down, which keeps the place.
   const big = await mk(me.rootId, 'Big');
