@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { randomBytes } from 'node:crypto';
 
 export interface RemoteNode {
   id: number;
@@ -18,7 +19,19 @@ export interface RemoteNode {
 
 /** `id` is the username. */
 /** `id` is the username; `avatar` the profile picture's version (servers from 1.20; null: none). */
-export interface Me { id: string; displayName?: string; rootId: number; avatar?: string | null }
+export interface Me {
+  id: string; displayName?: string; rootId: number; avatar?: string | null;
+  /** Many small files per request (POST /api/uploads/batch, servers from 2.3): at most `files` files, `bytes` bytes together. */
+  uploadBatch?: BatchLimits;
+}
+
+export interface BatchLimits { files: number; bytes: number }
+
+/** One file of a batch upload, its bytes read already. */
+export interface BatchEntry { parentId: number; name: string; data: Uint8Array }
+
+/** What became of one file of a batch: its node, or why the server refused it (that file alone). */
+export type BatchResult = { node: RemoteNode } | { status: number; error: string };
 
 export class ApiError extends Error {
   status: number;
@@ -150,6 +163,43 @@ export class Api {
   }
 
   me = () => this.json<Me>('GET', '/api/me');
+
+  /** The server's batch limits, asked at most every 10 minutes (a server updated while the app runs gains them). */
+  private batch: { limits: BatchLimits | null; at: number } | null = null;
+
+  async batchLimits(signal?: AbortSignal): Promise<BatchLimits | null> {
+    if (this.batch && Date.now() - this.batch.at < 10 * 60_000) return this.batch.limits;
+    const me = await this.call<Me>('GET', '/api/me', undefined, {}, signal);
+    const b = me.uploadBatch;
+    const ok = !!b && Number.isSafeInteger(b.files) && b.files > 0 && Number.isSafeInteger(b.bytes) && b.bytes > 0;
+    this.batch = { limits: ok ? { files: b!.files, bytes: b!.bytes } : null, at: Date.now() };
+    return this.batch.limits;
+  }
+
+  /**
+   * Many small files in one request: a JSON manifest, a newline, then the files' bytes back to back. Each file is
+   * stored or refused on its own (results in the same order); replaces a file of the same name like `upload`.
+   * A server without the route (404) is remembered as having no batches until the limits are asked again.
+   */
+  async uploadBatch(entries: BatchEntry[], signal?: AbortSignal): Promise<BatchResult[]> {
+    // The batch's id: when an answer is lost on the way back, the same batch is sent again and a server that stored it
+    // already answers with what it stored (instead of storing every file a second time, as a new version).
+    const batch = randomBytes(18).toString('base64url');
+    const manifest = JSON.stringify({ batch, files: entries.map((e) => ({ parentId: e.parentId, name: e.name, size: e.data.length })) });
+    const body = Buffer.concat([Buffer.from(manifest + '\n', 'utf8'), ...entries.map((e) => e.data)]);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const r = await this.call<{ results: BatchResult[] }>('POST', '/api/uploads/batch', body as unknown as BodyInit,
+          { 'Content-Type': 'application/octet-stream' }, signal, CHUNK_TIMEOUT);
+        if (!Array.isArray(r?.results) || r.results.length !== entries.length) throw new ApiError(502, 'Unexpected answer to a batch upload');
+        return r.results;
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405)) this.batch = { limits: null, at: Date.now() };
+        if (signal?.aborted || attempt >= 2 || !retryable(e)) throw e;
+        await sleep(1000 * 2 ** attempt, signal);
+      }
+    }
+  }
 
   /** A profile picture's bytes (null: none); `version` is the user's `avatar`. */
   async avatar(user: string, version: string): Promise<Buffer | null> {

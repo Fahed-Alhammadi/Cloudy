@@ -24,7 +24,8 @@ before(async () => {
 });
 
 /** A fresh server folder and two computers syncing it. */
-async function setup(name: string, opts: { confirm?: (n: number) => boolean; now?: () => Date } = {}) {
+/** `batch: false`: never small-file batches (tests of the single upload path, which they replace with fakes). */
+async function setup(name: string, opts: { confirm?: (n: number) => boolean; now?: () => Date; batch?: boolean } = {}) {
   const folder = await api.mkdir(rootId, `sync-test-${name}-${Date.now()}`);
   const make = async (label: string) => {
     const dir = await mkdtemp(path.join(tmpdir(), `cloudy-${label}-`));
@@ -37,6 +38,7 @@ async function setup(name: string, opts: { confirm?: (n: number) => boolean; now
       trash: async (f) => { trashed.push(path.relative(dir, f)); await rm(f, { recursive: true, force: true }); },
       confirmDeletes: async (n) => { confirms.push(n); return opts.confirm ? opts.confirm(n) : true; },
     });
+    if (opts.batch === false) engine.api.batchLimits = async () => null;
     const sync = async () => {
       await engine.sync();
       assert.equal(engine.status.phase, 'idle', engine.status.error);
@@ -367,7 +369,7 @@ test('live events: a stream that goes silent ends (so the engine reconnects) ins
 });
 
 test('storage full (507) on one upload does not stop the downloads of the same cycle', { skip }, async () => {
-  const { a, b } = await setup('quota');
+  const { a, b } = await setup('quota', { batch: false });
   await writeFile(path.join(a.dir, 'from-a.txt'), 'a');
   await a.sync();
   await writeFile(path.join(b.dir, 'from-b.txt'), 'b');
@@ -664,7 +666,7 @@ test('an edit on the server of a file spelled differently here (case) is not tur
 });
 
 test('an interrupted first sync keeps the server spelling of a folder spelled differently here', { skip: noCaseFold }, async () => {
-  const { a, b, folder } = await setup('case-interrupted');
+  const { a, b, folder } = await setup('case-interrupted', { batch: false });
   await mkdir(path.join(b.dir, 'Photos'));
   await writeFile(path.join(b.dir, 'Photos/a.txt'), 'aaa');
   await b.sync();
@@ -1066,7 +1068,7 @@ test('failed passes leave one retry pending and wait longer each time; a pass th
 });
 
 test('a server error (500) for one file is that file\'s problem: the others are synced and it is tried again', { skip }, async () => {
-  const { a, b } = await setup('one-500');
+  const { a, b } = await setup('one-500', { batch: false });
   for (const n of ['one.txt', 'bad.txt', 'two.txt']) await writeFile(path.join(a.dir, n), n);
   const upload = a.engine.api.upload.bind(a.engine.api);
   a.engine.api.upload = async (parentId, name, ...rest) => {
@@ -1100,7 +1102,7 @@ test('a server error (500) for one file is that file\'s problem: the others are 
 });
 
 test('a file whose time alone changed is not uploaded again when the server knows its hash', { skip }, async () => {
-  const { a } = await setup('touch');
+  const { a } = await setup('touch', { batch: false });
   const file = path.join(a.dir, 'doc.txt');
   await writeFile(file, 'the same content');
   await a.sync();
@@ -1177,5 +1179,108 @@ test('pausing while the folders are read: nothing is renamed, deleted or asked i
   await a.sync();
   assert.deepEqual(a.confirms, [3], 'asked once syncing goes on');
   assert.deepEqual(a.trashed.sort(), ['keep.txt', 'mine2.txt', 'new.txt']);
+  await a.engine.stop();
+});
+
+// ---------------------------------------------------------------- small files in batches (servers from 2.3)
+
+/** Counts what the engine sends: single uploads, batches and the files in them. */
+function countUploads(engine: SyncEngine) {
+  const n = { single: 0, batches: 0, batched: 0 };
+  const upload = engine.api.upload.bind(engine.api);
+  const uploadBatch = engine.api.uploadBatch.bind(engine.api);
+  engine.api.upload = async (...args) => { n.single++; return upload(...args); };
+  engine.api.uploadBatch = async (entries, signal) => { n.batches++; n.batched += entries.length; return uploadBatch(entries, signal); };
+  return n;
+}
+
+test('many small files go up in batches, not one request each', { skip }, async () => {
+  const { a, b } = await setup('batch');
+  if (!(await api.batchLimits())) return; // a server before 2.3: nothing to test
+  const want: Record<string, string> = {};
+  for (const d of ['one', 'two', 'two/deep']) {
+    await mkdir(path.join(a.dir, d), { recursive: true });
+    want[d + '/'] = '';
+  }
+  for (let i = 0; i < 150; i++) {
+    const p = `${['one', 'two', 'two/deep'][i % 3]}/f${i}.txt`;
+    await writeFile(path.join(a.dir, p), `content ${i}`);
+    want[p] = `content ${i}`;
+  }
+  await writeFile(path.join(a.dir, 'big.bin'), Buffer.alloc(9 * 1024 * 1024, 7)); // over the batch limit: on its own
+  const n = countUploads(a.engine);
+  assert.deepEqual(await a.sync(), []);
+  assert.equal(n.batched, 150, 'every small file went in a batch');
+  assert.ok(n.batches >= 1 && n.batches <= 2, `${n.batches} batch request(s)`);
+  assert.equal(n.single, 1, 'only the big file went on its own');
+  assert.equal(Object.values(a.state!.base).filter((e) => !e.dir).length, 151, 'all noted as synced');
+  await b.sync();
+  const got = await tree(b.dir);
+  delete got['big.bin'];
+  assert.deepEqual(got, want);
+  assert.deepEqual(await a.sync(), [], 'nothing left to do');
+  assert.equal(n.batches + n.single <= 3, true, 'and nothing sent again');
+  await a.engine.stop();
+  await b.engine.stop();
+});
+
+test('a server without batches (404) gets the files one by one, and is not asked again in that pass', { skip }, async () => {
+  const { a, b } = await setup('batch-404');
+  const real = a.engine.api.fetch;
+  let batchCalls = 0;
+  a.engine.api.fetch = (async (url: any, init?: any) => {
+    if (String(url).endsWith('/api/me')) {
+      const me = await (await real(url, init)).json();
+      return new Response(JSON.stringify({ ...me, uploadBatch: { files: 500, bytes: 8 * 1024 * 1024 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (String(url).endsWith('/api/uploads/batch')) { batchCalls++; return new Response('{"error":"Not found"}', { status: 404 }); }
+    return real(url, init);
+  }) as typeof fetch;
+  for (let i = 0; i < 12; i++) await writeFile(path.join(a.dir, `f${i}.txt`), `x${i}`);
+  const n = countUploads(a.engine);
+  assert.deepEqual(await a.sync(), []);
+  assert.equal(batchCalls, 1, 'tried once');
+  assert.equal(n.single, 12, 'then each file on its own');
+  assert.equal(await a.engine.api.batchLimits(), null, 'remembered as a server without batches');
+  await b.sync();
+  assert.equal(Object.keys(await tree(b.dir)).length, 12);
+  await a.engine.stop();
+  await b.engine.stop();
+});
+
+test('a file the server refuses inside a batch is that file\'s problem; the others are synced', { skip }, async () => {
+  const { a, b } = await setup('batch-refused');
+  if (!(await api.batchLimits())) return;
+  for (const n of ['one.txt', 'bad.txt', 'two.txt']) await writeFile(path.join(a.dir, n), n);
+  const uploadBatch = a.engine.api.uploadBatch.bind(a.engine.api);
+  a.engine.api.uploadBatch = async (entries, signal) => {
+    const keep = entries.filter((e) => e.name !== 'bad.txt');
+    const results = await uploadBatch(keep, signal);
+    return entries.map((e) => (e.name === 'bad.txt' ? { status: 409, error: 'A folder with that name exists' } : results.shift()!));
+  };
+  const problems = await a.sync();
+  assert.deepEqual(problems, [{ path: 'bad.txt', message: 'A folder with that name exists' }]);
+  assert.equal(a.state!.base['bad.txt'], undefined, 'not noted as synced');
+  await b.sync();
+  assert.deepEqual(await tree(b.dir), { 'one.txt': 'one.txt', 'two.txt': 'two.txt' });
+  a.engine.api.uploadBatch = uploadBatch;
+  assert.deepEqual(await a.sync(), [], 'tried again by the next pass');
+  await b.sync();
+  assert.equal(await readFile(path.join(b.dir, 'bad.txt'), 'utf8'), 'bad.txt');
+  await a.engine.stop();
+  await b.engine.stop();
+});
+
+test('touched files are not uploaded again in a batch either (no new versions)', { skip }, async () => {
+  const { a } = await setup('batch-touch');
+  if (!(await api.batchLimits())) return;
+  for (let i = 0; i < 5; i++) await writeFile(path.join(a.dir, `f${i}.txt`), `same ${i}`);
+  await a.sync();
+  if (!(await api.node(a.engine.rootId)).children!.some((c) => c.sha256)) return;
+  const n = countUploads(a.engine);
+  const when = new Date(Date.now() - 86_400_000);
+  for (let i = 0; i < 5; i++) await utimes(path.join(a.dir, `f${i}.txt`), when, when);
+  assert.deepEqual(await a.sync(), []);
+  assert.deepEqual(n, { single: 0, batches: 0, batched: 0 }, 'nothing sent');
   await a.engine.stop();
 });
