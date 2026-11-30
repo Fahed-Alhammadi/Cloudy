@@ -38,6 +38,27 @@ class ApiException(val status: Int, message: String, val twoFactor: Boolean = fa
 /** The file being uploaded could not be read to its end: a problem of that file, not of the network. */
 class SourceException(message: String) : IOException(message)
 
+/** One file of [Api.uploadBatch]: [open] is read only while the batch is sent, and must give at least [size] bytes. */
+class BatchFile(val parentId: Long, val name: String, val size: Long, val keepBoth: Boolean, val open: () -> InputStream)
+
+/**
+ * Gathers files for [Api.uploadBatch] up to the server's limits ([UploadBatch]) and the size of its manifest
+ * (512 KiB on the server; names are counted generously).
+ */
+class BatchPlan(private val limits: UploadBatch) {
+    private companion object { const val MANIFEST = 480 * 1024 }
+    var count = 0; private set
+    private var bytes = 0L
+    private var manifest = 0
+    /** Whether a file of [size] can go in a batch at all (it fits the byte limit). */
+    fun small(size: Long) = size in 0..limits.bytes
+    /** Whether the file still fits in the batch being gathered; [take] then counts it in. */
+    fun fits(name: String, size: Long) = count < limits.files && bytes + size <= limits.bytes && manifest + entry(name) <= MANIFEST
+    fun take(name: String, size: Long) { count++; bytes += size; manifest += entry(name) }
+    fun clear() { count = 0; bytes = 0; manifest = 0 }
+    private fun entry(name: String) = name.toByteArray(Charsets.UTF_8).size * 2 + 96
+}
+
 /** Client for the Cloudy JSON API. All calls run on the IO dispatcher. */
 class Api(private val session: Session) {
     private companion object {
@@ -322,6 +343,157 @@ class Api(private val session: Session) {
             if (!keepOnFailure) withContext(kotlinx.coroutines.NonCancellable) { runCatching { send("DELETE", "/api/uploads/$sessionId") } }
             throw e
         }
+    }
+
+    // ---------------------------------------------------------------- many small files in one request (server 2.3+)
+    /** Servers that answered 404 to `POST /api/uploads/batch` (older than 2.3): their files go one by one. */
+    private val noBatch = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** The limits of [uploadBatch] on this server, or null: send every file on its own ([upload]). */
+    fun batchLimits(): UploadBatch? =
+        session.user.value?.uploadBatch?.takeIf { it.files > 1 && it.bytes > 0 && session.server !in noBatch }
+
+    /**
+     * Uploads many small files in one request: a JSON manifest, a newline, then the files' bytes back to back
+     * (`POST /api/uploads/batch`). Each file used to cost two requests of its own, so a folder of small files took
+     * minutes. Answers each file's outcome in the same order: its [BatchResult], or null when it was not stored and
+     * must go through [upload] on its own.
+     *
+     * The batch carries a random id. When no answer comes (the network, a proxy that gave up waiting, a busy server),
+     * the same bytes go again with the same id, twice at most: the server answers a batch it already stored with
+     * its first answer (and makes a repeat that arrives while the first is still being stored wait for it), so
+     * nothing is stored twice. All are null when the batch fails as a whole: an older server without the route
+     * (then remembered), a file that could not be read to exactly its declared size, a refusal (400/413/507), or
+     * still no answer after the retries; in that last case the folder listings first tell which files landed.
+     * [onProgress]: the file being sent (its index) and the bytes sent of the whole batch (from 0 on each try).
+     */
+    suspend fun uploadBatch(files: List<BatchFile>, onProgress: (Int, Long) -> Unit = { _, _ -> }): List<BatchResult?> {
+        if (files.isEmpty()) return emptyList()
+        val server = session.server
+        val id = ByteArray(18).also { java.security.SecureRandom().nextBytes(it) }
+            .let { android.util.Base64.encodeToString(it, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP) }
+        val manifest = buildJsonObject {
+            put("batch", id)
+            put("files", kotlinx.serialization.json.buildJsonArray {
+                for (f in files) add(buildJsonObject {
+                    put("parentId", f.parentId); put("name", f.name); put("size", f.size)
+                    if (f.keepBoth) put("keepBoth", true)
+                })
+            })
+        }.toString().toByteArray(Charsets.UTF_8)
+        val started = System.currentTimeMillis()
+        val none = List<BatchResult?>(files.size) { null }
+        var unsure = false // a try may have been stored without its answer reaching us
+        for (attempt in 0..2) {
+            if (attempt > 0) delay(1000L shl (attempt - 1)) // 1 s, then 2 s
+            // A new body for every try: the files are opened and read again, the bytes are the same.
+            val body = BatchBody(manifest, files, onProgress)
+            val answer: List<BatchResult?>? = try {
+                execute(uploadHttp.newCall(Request.Builder().url(url("/api/uploads/batch", server)).post(body).build())) { res ->
+                    val text = res.body.string()
+                    when {
+                        res.isSuccessful -> decode<BatchAnswer>(text).results.takeIf { it.size == files.size }.also { if (it == null) unsure = true }
+                        res.code == 404 -> { noBatch += server; none }
+                        // Busy, or a failure on the way (a proxy's 502/504 can come while the server is still storing
+                        // the batch): the same batch again.
+                        res.code == 429 || (res.code >= 500 && res.code != 507) -> { if (res.code == 502 || res.code == 504) unsure = true; null }
+                        else -> none // refused as a whole (400, 401, 413, 507): nothing of it was stored
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: SourceException) {
+                // A file is unreadable, shorter or longer than its size said: the server got an incomplete batch and
+                // stored nothing. One by one, that file's upload says what is wrong and the others go through.
+                return none
+            } catch (e: Exception) {
+                if (body.complete) unsure = true // all of it went out: it may have been stored
+                null
+            }
+            if (answer != null) return answer
+        }
+        return if (unsure) landed(files, started) else none
+    }
+
+    /**
+     * The request body of [uploadBatch], streamed: the files are read while they are sent, never all in memory. Each
+     * file must give exactly its declared size, else writing stops with a [SourceException].
+     */
+    private inner class BatchBody(val manifest: ByteArray, val files: List<BatchFile>, val onProgress: (Int, Long) -> Unit) : RequestBody() {
+        /** Every byte was handed to the connection: the server may have stored the batch even if no answer comes. */
+        @Volatile var complete = false
+        override fun contentType() = binType
+        override fun contentLength() = manifest.size + 1L + files.sumOf { it.size }
+        override fun isOneShot() = true
+        override fun writeTo(sink: okio.BufferedSink) {
+            sink.write(manifest)
+            sink.writeByte('\n'.code)
+            val buf = ByteArray(64 * 1024)
+            var sent = 0L
+            for ((i, f) in files.withIndex()) {
+                onProgress(i, sent)
+                reading(f.open).use { input ->
+                    var left = f.size
+                    while (left > 0) {
+                        val n = reading { input.read(buf, 0, minOf(buf.size.toLong(), left).toInt()) }
+                        if (n < 0) throw SourceException("File ended before the declared size")
+                        sink.write(buf, 0, n)
+                        left -= n
+                        sent += n
+                        onProgress(i, sent)
+                    }
+                    // A size that is out of date (a photo edited in place) would store the file cut short.
+                    if (reading { input.read() } >= 0) throw SourceException("File is longer than its declared size")
+                }
+            }
+            sink.flush()
+            complete = true
+        }
+    }
+
+    /**
+     * After a batch whose answer was still lost after its retries: which of its files the server stored. A batch is stored in one transaction,
+     * so its files are in their folders now with a time from after the request began, or none of them is. Files not
+     * found (also ones the server refused on their own) are null: they go one by one. When the folders can't be
+     * read either, all are null (a duplicate "name (2)" is better than a lost file).
+     */
+    private suspend fun landed(files: List<BatchFile>, started: Long): List<BatchResult?> {
+        val out = arrayOfNulls<BatchResult>(files.size)
+        for (parentId in files.map { it.parentId }.distinct()) {
+            var attempt = 0
+            val (listing, serverNow) = run {
+                while (true) {
+                    try {
+                        return@run execute(http.newCall(Request.Builder().url(url("/api/nodes/$parentId")).build())) { res ->
+                            if (!res.isSuccessful) throw ApiException(res.code, "HTTP ${res.code}")
+                            decode<NodeListing>(res.body.string()) to (res.headers.getDate("Date")?.time ?: System.currentTimeMillis())
+                        }
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        if (++attempt > 3) return out.toList()
+                        delay(2000L shl attempt)
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE")
+                error("unreachable")
+            }
+            // The server's clock when the batch began (its Date header is whole seconds, hence the margin).
+            val since = serverNow - (System.currentTimeMillis() - started) - 2000
+            val fresh = listing.children.orEmpty().filter { n ->
+                !n.isDir && (runCatching { java.time.Instant.parse(n.mtime).toEpochMilli() }.getOrNull() ?: 0) >= since
+            }.toMutableList()
+            for ((i, f) in files.withIndex()) {
+                if (f.parentId != parentId) continue
+                val name = java.text.Normalizer.normalize(f.name, java.text.Normalizer.Form.NFC)
+                val dot = name.lastIndexOf('.')
+                val (base, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+                val renamed = Regex(Regex.escape(base) + " \\(\\d+\\)" + Regex.escape(ext))
+                val hit = fresh.firstOrNull { it.size == f.size && (it.name == name || (f.keepBoth && renamed.matches(it.name))) } ?: continue
+                fresh.remove(hit)
+                out[i] = BatchResult(node = hit)
+            }
+        }
+        return out.toList()
     }
 
     /** Failures of reading the file itself become a [SourceException]: callers tell them from network failures. */
