@@ -65,6 +65,14 @@ it again from scratch. iOS asks once to *Turn On* Cloudy in the Files app. Inspe
 `xcrun simctl spawn booted fileproviderctl dump io.cloudy.app.files` (look for 🛑 = an item iOS can't create, which shows
 as "Syncing Paused"), logs with `log show --predicate 'subsystem == "io.cloudy.app"'`. iOS asks the extension again only
 when told to: a server change shows up when the Files app opens a folder (at most every 15 s) or when the Cloudy app is open.
+
+**Before deleting a test simulator that ran Cloudy, sign out of Cloudy in it** (More → Sign out, with the simulator booted).
+Signing out removes the Files-app location (`FilesDomain.removeAllDomains`). Otherwise the simulator keeps it as a
+`data/Library/CloudStorage/<domain>` folder that macOS treats as a dataless cloud placeholder, and macOS refuses to move or
+delete that placeholder while the simulator is not running. `xcrun simctl delete` and Xcode's Delete then fail with
+"Operation not permitted" (no App Management or Full Disk Access setting helps). The device is left half-deleted ("Unable to
+boot deleted device"), so it can no longer be started to sign out; only `sudo rm -rf` of its folder under
+`~/Library/Developer/CoreSimulator/Devices/` may remove it then.
 Looking at states and motion without tapping (all in `Cloudy/UI/Screenshots.swift`): `SIMCTL_CHILD_CLOUDY_SCRIPT=<seconds>:<step>;…`
 plays steps such as `tab:1`, `folder:<id>:<name>`, `route:trash` (or `devices`, `password`, `links`, `about`), `pop`, `grid`, `sort:date`, `select:3`, `done`,
 `landscape`; `CLOUDY_LANDSCAPE=1` starts rotated (the simulator can't be rotated from the command line),
