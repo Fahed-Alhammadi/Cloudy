@@ -481,6 +481,54 @@ s, data = bobc.req('GET', f'/api/nodes/{fid}')
 check('recipient can browse (read)', s == 200 and data['perm'] == 'read' and data['breadcrumb'][0]['id'] == fid)
 s, _ = bobc.req('POST', f'/api/nodes/{fid}/folders', {'name': 'nope'})
 check('read-only share blocks writes', s == 403)
+
+print('== many small files in one request (batch upload)')
+def batch(client, files):
+    manifest = json.dumps({'files': [{k: v for k, v in f.items() if k != 'data'} | {'size': len(f['data'])} for f in files]})
+    body = manifest.encode() + b'\n' + b''.join(f['data'] for f in files)
+    return client.req('POST', '/api/uploads/batch', body, headers={'Content-Type': 'application/octet-stream'})
+s, me_ = admin.req('GET', '/api/me')
+check('/api/me announces batch limits', s == 200 and me_.get('uploadBatch', {}).get('files', 0) > 0 and me_['uploadBatch']['bytes'] > 0, me_.get('uploadBatch'))
+s, bsub = admin.req('POST', f'/api/nodes/{fid}/folders', {'name': 'batch'})
+s, r = batch(admin, [{'parentId': bsub['id'], 'name': 'b1.txt', 'data': b'one'},
+                     {'parentId': bsub['id'], 'name': 'b2.txt', 'data': b'two!'},
+                     {'parentId': bsub['id'], 'name': 'bad/name', 'data': b'x'},
+                     {'parentId': 999999999, 'name': 'b3.txt', 'data': b'x'}])
+res = r.get('results', []) if isinstance(r, dict) else []
+check('batch stores each file and refuses only the bad ones', s == 200 and len(res) == 4 and res[0].get('node', {}).get('name') == 'b1.txt'
+      and res[1].get('node', {}).get('size') == 4 and res[2].get('status') == 400 and res[3].get('status') == 404, r)
+check('batch nodes carry etag and sha256', res and res[0].get('node', {}).get('sha256') == hashlib.sha256(b'one').hexdigest() and res[0]['node'].get('etag'), res[:1])
+s, content = admin.req('GET', f"/api/nodes/{res[1]['node']['id']}/download", raw=True)[:2] if res else (0, b'')
+check('batch content is stored as sent', content == b'two!', content)
+check('batch counts in the folder size', admin.req('GET', f"/api/nodes/{bsub['id']}")[1]['node']['size'] == 7)
+s, r = batch(admin, [{'parentId': bsub['id'], 'name': 'b1.txt', 'data': b'ONE'}, {'parentId': bsub['id'], 'name': 'b1.txt', 'keepBoth': True, 'data': b'k'}])
+check('batch replaces a file of that name (version kept); keepBoth gets a free name',
+      s == 200 and r['results'][0]['node']['id'] == res[0]['node']['id'] and r['results'][1]['node']['name'] == 'b1 (2).txt'
+      and len(admin.req('GET', f"/api/nodes/{res[0]['node']['id']}/versions")[1]) == 1, r)
+bid = uuid.uuid4().hex
+def with_id(client, files, batch_id):
+    manifest = json.dumps({'batch': batch_id, 'files': [{'parentId': f['parentId'], 'name': f['name'], 'size': len(f['data'])} for f in files]})
+    return client.req('POST', '/api/uploads/batch', manifest.encode() + b'\n' + b''.join(f['data'] for f in files), headers={'Content-Type': 'application/octet-stream'})
+again_files = [{'parentId': bsub['id'], 'name': 'again.txt', 'data': b'once'}, {'parentId': 999999999, 'name': 'x.txt', 'data': b'x'}]
+s1, r1 = with_id(admin, again_files, bid)
+s2, r2 = with_id(admin, again_files, bid)
+check('the same batch sent again gets the first answer, and nothing is stored twice',
+      s1 == 200 and s2 == 200 and r2['results'][0]['node']['id'] == r1['results'][0]['node']['id'] and r2['results'][1].get('status') == 404
+      and len(admin.req('GET', f"/api/nodes/{r1['results'][0]['node']['id']}/versions")[1]) == 0, (r1, r2))
+s, _ = with_id(bobc, again_files, bid)
+check('another user with the same batch id gets their own answer', s == 200 and _['results'][0].get('status') in (403, 404), _)
+s, _ = with_id(admin, again_files, 'bad id!')
+check('a malformed batch id: 400', s == 400)
+s, r = batch(bobc, [{'parentId': fid, 'name': 'bob.txt', 'data': b'b'}])
+check('batch into a read-only share: that file is refused (403)', s == 200 and r['results'][0].get('status') == 403, r)
+s, _ = admin.req('POST', '/api/uploads/batch', json.dumps({'files': [{'parentId': fid, 'name': 'z', 'size': 5}]}).encode() + b'\nab',
+                 headers={'Content-Type': 'application/octet-stream'})
+check('batch whose bytes do not match the sizes: 400, nothing stored', s == 400 and not any(c['name'] == 'z' for c in admin.req('GET', f'/api/nodes/{fid}')[1]['children']))
+s, _ = admin.req('POST', '/api/uploads/batch', json.dumps({'files': [{'parentId': fid, 'name': f'm{i}', 'size': 0} for i in range(me_['uploadBatch']['files'] + 1)]}).encode() + b'\n',
+                 headers={'Content-Type': 'application/octet-stream'})
+check('batch over the file limit: 413', s == 413)
+s, _ = Client().req('POST', '/api/uploads/batch', b'{"files":[]}\n', headers={'Content-Type': 'application/octet-stream'})
+check('batch without sign-in: 401', s == 401)
 s, _ = bobc.req('GET', f'/api/nodes/{root}')
 check('recipient cannot see owner root', s == 404)
 admin.req('PATCH', f"/api/shares/{sh['id']}", {'canEdit': True})
@@ -939,6 +987,11 @@ admin.req('PUT', f"/api/nodes/{cp['id']}/content", 'changed copy', headers={'Con
 s, body, _ = admin.req('GET', f"/api/nodes/{vf['id']}/download", raw=True)
 check('changing the copy leaves the original alone', body == b'shared text', body)
 admin.req('DELETE', f"/api/nodes/{cp['id']}"); admin.req('DELETE', f"/api/nodes/{vf['id']}")
+s, bm = bobc.req('GET', '/api/me')
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': bm['used'] + 100})
+s, r = batch(bobc, [{'parentId': bm['rootId'], 'name': f'q{i}-{uuid.uuid4().hex[:4]}.bin', 'data': b'x' * n} for i, n in enumerate([40, 100, 40])])
+check('batch over quota refuses only the files that do not fit', s == 200 and 'node' in r['results'][0] and r['results'][1].get('status') == 507
+      and 'node' in r['results'][2], r)
 s, _ = admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': 0})
 s, bm = bobc.req('GET', '/api/me')
 check('quota 0 means unlimited', bm.get('quotaBytes') is None, bm)

@@ -66,6 +66,11 @@ versions(node_id, blob, size, mtime)   ← the previous blob on each overwrite
 - **Quota** counts live files, trash and versions.
 - **Uploads** are resumable. The client opens an upload session, sends 8 MB chunks with an `Upload-Offset`
   header, and resumes from the server's offset after a network error.
+- **Many small files** go in one request (server 2.3+): `POST /api/uploads/batch` takes a JSON manifest, a newline
+  and the files' bytes back to back (at most 500 files and 7.5 MB together, so a batch is never bigger than an 8 MB chunk; announced in `/api/me` as `uploadBatch`). Each batch carries an id: sent again after a lost answer, the server answers with what it stored instead of storing it twice.
+  The server stores them in one transaction (one lock of the tree, one size update per folder) and answers a result
+  per file, so one refused file does not stop the others. A folder of 14,000 small files went from about 4 minutes
+  to well under one in the desktop app; older apps and servers keep using one upload per file.
 
 ## 3. Sharing and permissions
 

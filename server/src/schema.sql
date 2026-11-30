@@ -252,3 +252,14 @@ CREATE TABLE IF NOT EXISTS invitations (
   expires_at timestamptz NOT NULL,
   emailed_at timestamptz
 );
+
+-- Batch uploads already stored (POST /api/uploads/batch with "batch": <id>), written in the same transaction as their
+-- files. A sender whose answer was lost sends the same batch again and gets these results back instead of a second
+-- copy (or a needless version) of every file. Kept a day (expireUploads).
+CREATE TABLE IF NOT EXISTS upload_batches (
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id text NOT NULL,
+  results jsonb NOT NULL,              -- per file: {"id": <node id>} or {"status", "error"}
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, id)
+);

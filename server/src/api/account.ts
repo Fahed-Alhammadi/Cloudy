@@ -14,6 +14,7 @@ import { newSecret, otpauthUri, verifyTotp, newRecoveryCodes, normalizeRecoveryC
 import QRCode from 'qrcode';
 import { notifyPasswordChanged, notifyEmailChanged, validEmail } from '../mail.ts';
 import { thumbnailsAvailable } from '../thumbs.ts';
+import { BATCH_FILES, BATCH_BYTES } from './files.ts';
 import { canonicalTimeZone } from '../timezones.ts';
 import { removeAvatar } from './avatars.ts';
 
@@ -36,7 +37,9 @@ const TOTP_SETUP_MINUTES = 15;
 
 /** The signed-in user as GET /api/me answers it (also after accepting an invitation). */
 export async function meJson(user: User) {
-  return { ...(await userJson(user)), rootId: (await rootOf(user.id)).id, trashDays: limits().trashDays, thumbnails: thumbnailsAvailable() };
+  return { ...(await userJson(user)), rootId: (await rootOf(user.id)).id, trashDays: limits().trashDays, thumbnails: thumbnailsAvailable(),
+    // Many small files in one request (POST /api/uploads/batch, server 2.3+); without it the apps send each on its own.
+    uploadBatch: { files: BATCH_FILES, bytes: BATCH_BYTES } };
 }
 
 export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => Promise<void>, admin: (h: Authed) => (ctx: Ctx) => Promise<void>) {

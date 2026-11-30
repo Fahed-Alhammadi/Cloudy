@@ -6,7 +6,7 @@ import type { IncomingMessage } from 'node:http';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Router, Ctx } from '../http.ts';
-import { json, noContent, readJson, checkName, numId, HttpError, watchIdle } from '../http.ts';
+import { json, noContent, readJson, readBuffer, checkName, numId, HttpError, watchIdle } from '../http.ts';
 import { config } from '../config.ts';
 import { q, one, tx, isBusy } from '../db.ts';
 import type { User } from '../auth.ts';
@@ -22,6 +22,25 @@ type Wrap = (h: Authed) => (ctx: Ctx) => Promise<void>;
 const zipRequests = new Map<string, { user: string; ids: number[]; name: string; expires: number }>();
 const ZIP_TTL_MS = 10 * 60_000;
 const ZIP_MAX_ITEMS = 10_000;
+
+/** POST /api/uploads/batch: files per request, and their bytes together (the chunk size, so a reverse proxy that lets
+ * today's chunks through lets these through too). Sent to the apps in /api/me as `uploadBatch`. */
+export const BATCH_FILES = 500;
+const BATCH_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** The answer to a batch already stored (see upload_batches), as it was given the first time; null if unknown. */
+async function answeredBatch(userId: string, batchId: string): Promise<{ results: unknown[] } | null> {
+  const row = await one<{ results: ({ id: number; node: unknown } | { status: number; error: string })[] }>(
+    `SELECT results FROM upload_batches WHERE user_id = $1 AND id = $2`, [userId, batchId]);
+  if (!row) return null;
+  return { results: row.results.map((r) => ('node' in r ? { node: r.node } : r)) };
+}
+const BATCH_MANIFEST = 512 * 1024;
+/** Manifest and bytes together stay within one chunk's size. */
+export const BATCH_BYTES = config.chunkSize - BATCH_MANIFEST - 1;
+/** Batch requests held in memory at once (each up to a chunk's size); more get 503 "busy", which the apps try again. */
+const BATCHES_AT_ONCE = 8;
+let batchesRunning = 0;
 
 export function registerFiles(r: Router, authed: Wrap) {
   r.get('/api/nodes/:id', authed(async ({ res, params }, user) => {
@@ -243,6 +262,25 @@ export function registerFiles(r: Router, authed: Wrap) {
   r.delete('/api/trash', authed(async ({ res }, user) => {
     for (const n of await F.listTrash(user.id)) await F.purgeNode(n.id);
     noContent(res);
+  }));
+
+  // ---------------------------------------------------------------- many small files in one request
+  // Body: a JSON manifest {"files": [{"parentId", "name", "size", "keepBoth"?}, …], "batch"?: id}, one "\n", then the files' bytes
+  // back to back in the manifest's order. Answer: {"results": [{"node": …} | {"error", "status"}, …]} in that order.
+  // A file that cannot be stored is refused on its own (as its single upload would be); a refusal of the whole
+  // request (400/413/507) or a failure (5xx) stores none of it. Limits in /api/me (`uploadBatch`); servers before
+  // 2.3 have no such route (404), and the apps then send every file on its own.
+  r.post('/api/uploads/batch', authed(async ({ req, res }, user) => {
+    if (batchesRunning >= BATCHES_AT_ONCE) {
+      req.resume(); // the body is not wanted
+      throw new HttpError(503, 'The server is busy, try again in a moment');
+    }
+    batchesRunning++;
+    try {
+      await storeBatch(req, res, user);
+    } finally {
+      batchesRunning--;
+    }
   }));
 
   // ---------------------------------------------------------------- chunked uploads
@@ -529,10 +567,112 @@ export function registerUploadChunks(r: Router) {
 export async function expireUploads(): Promise<void> {
   // Keyed on the last chunk, not the start: a big upload resumed over days keeps its session while it makes progress.
   const old = await q<{ id: string }>(`DELETE FROM uploads WHERE updated_at < now() - interval '1 day' RETURNING id`);
+  await q(`DELETE FROM upload_batches WHERE created_at < now() - interval '1 day'`);
   await Promise.all(old.map((u) => rm(F.uploadPath(u.id), { force: true })));
   // Running hashes of uploads that are gone (expired, cancelled elsewhere, deleted with their user).
   const ids = [...uploadHashes.keys()];
   if (!ids.length) return;
   const live = new Set((await q<{ id: string }>(`SELECT id FROM uploads WHERE id = ANY($1)`, [ids])).map((r) => r.id));
   for (const id of ids) if (!live.has(id)) uploadHashes.delete(id);
+}
+
+/** POST /api/uploads/batch (see registerFiles): the request after the concurrency check. */
+async function storeBatch(req: IncomingMessage, res: Ctx['res'], user: User): Promise<void> {
+  const body = await readBuffer(req, config.chunkSize);
+  const nl = body.subarray(0, BATCH_MANIFEST + 1).indexOf(10);
+  if (nl < 0) throw new HttpError(400, 'Batch manifest missing');
+  let manifest: any;
+  try { manifest = JSON.parse(body.subarray(0, nl).toString('utf8')); } catch { throw new HttpError(400, 'Invalid JSON'); }
+  const list: unknown[] = manifest?.files;
+  if (!Array.isArray(list) || !list.length) throw new HttpError(400, 'No files');
+  // The sender's id for this batch: the same batch sent again (its answer was lost) gets the first answer back.
+  const batchId = manifest?.batch;
+  if (batchId !== undefined && (typeof batchId !== 'string' || !BATCH_ID_RE.test(batchId))) throw new HttpError(400, 'Invalid batch id');
+  if (batchId) {
+    const done = await answeredBatch(user.id, batchId);
+    if (done) return json(res, done);
+  }
+  if (list.length > BATCH_FILES) throw new HttpError(413, `At most ${BATCH_FILES} files per batch`);
+  const sizes = list.map((f: any) => Number(f?.size));
+  if (sizes.some((s) => !Number.isSafeInteger(s) || s < 0)) throw new HttpError(400, 'Invalid size');
+  const total = sizes.reduce((a, b) => a + b, 0);
+  if (total > BATCH_BYTES) throw new HttpError(413, 'Request body too large');
+  if (body.length !== nl + 1 + total) throw new HttpError(400, 'The data does not match the sizes in the manifest');
+  if (total > (await F.freeSpace())) throw new HttpError(507, F.NO_SPACE);
+
+  const results: ({ status: number; error: string } | null)[] = list.map(() => null);
+  const fail = (i: number, e: unknown) => {
+    if (!(e instanceof HttpError)) throw e;
+    results[i] = { status: e.status, error: e.message };
+  };
+  // Each folder is checked once (edit rights, still a live folder), however many files go into it.
+  const parents = new Map<string, Promise<F.Node>>();
+  const parentOf = (id: unknown) => {
+    const key = String(id);
+    if (!parents.has(key)) {
+      parents.set(key, (async () => {
+        if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) throw new HttpError(404, 'Not found');
+        const { node } = await F.requireAccess(user.id, Number(id), 'edit');
+        if (!node.is_dir) throw new HttpError(400, 'Parent is not a folder');
+        return node;
+      })());
+    }
+    return parents.get(key)!;
+  };
+  const files: (F.BatchFile & { at: number; start: number })[] = [];
+  let offset = nl + 1;
+  for (let i = 0; i < list.length; i++) {
+    const f: any = list[i];
+    const bytes = body.subarray(offset, offset + sizes[i]);
+    offset += sizes[i];
+    try {
+      const name = checkName(f?.name);
+      const parent = await parentOf(f?.parentId);
+      files.push({ at: i, start: offset - sizes[i], parent, name, file: F.tmpPath(randomUUID()), size: sizes[i],
+        sha256: createHash('sha256').update(bytes).digest('hex'), noOverwrite: f?.keepBoth === true });
+    } catch (e) {
+      fail(i, e);
+    }
+  }
+  // flush: on disk before the database says the files exist (as streamToTemp); 16 at a time.
+  try {
+    for (let k = 0; k < files.length; k += 16) {
+      await Promise.all(files.slice(k, k + 16).map((f) => fsWriteFile(f.file, body.subarray(f.start, f.start + f.size), { flush: true })));
+    }
+  } catch (e) {
+    await Promise.all(files.map((f) => rm(f.file, { force: true })));
+    throw e;
+  }
+  let stored: F.BatchResult[];
+  try {
+    stored = await F.writeFiles(files, batchId ? async (db, out) => {
+      const byAt = new Map(files.map((f, k) => [f.at, out[k]]));
+      const fileAt = new Map(files.map((f) => [f.at, f]));
+      const saved = list.map((_, i) => {
+        const r = results[i] ?? byAt.get(i)!;
+        if (!('node' in r)) return r;
+        // What was stored, as the first answer gave it: a repeat answers with this, not with the file as it is now
+        // (a newer version saved in between would otherwise look like the sender's own).
+        const n = r.node;
+        return { id: n.id, node: { id: n.id, name: n.name, isDir: false, size: Number(n.size), mime: n.mime, etag: n.etag, mtime: n.mtime,
+          owner: n.owner, parentId: n.parent_id, favorite: false, shared: false, sha256: fileAt.get(i)!.sha256 } };
+      });
+      await q(`INSERT INTO upload_batches (user_id, id, results) VALUES ($1, $2, $3)`, [user.id, batchId, JSON.stringify(saved)], db);
+    } : undefined);
+  } catch (e: any) {
+    await Promise.all(files.map((f) => rm(f.file, { force: true }))); // the ones not yet taken into storage
+    // The same batch sent twice at once (a retry while the first was still being stored): the first one's answer.
+    const done = batchId && e?.code === '23505' ? await answeredBatch(user.id, batchId) : null;
+    if (done) return json(res, done);
+    throw e;
+  }
+  const nodes = stored.flatMap((r) => ('node' in r ? [r.node] : []));
+  const listed = new Map((await F.toJson(nodes, user.id)).map((j) => [j.id, j]));
+  const storedAt = new Map(files.map((f, k) => [f.at, stored[k]]));
+  json(res, {
+    results: list.map((_, i) => {
+      const r = results[i] ?? storedAt.get(i)!;
+      return 'node' in r ? { node: listed.get(r.node.id) } : r;
+    }),
+  });
 }
