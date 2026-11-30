@@ -749,6 +749,150 @@ async function pruneVersions(db: Db, nodeId: number): Promise<string[]> {
   return old.map((v) => v.blob);
 }
 
+/** One file of a batch upload (writeFiles): its bytes already in a temporary file, its name checked by checkName. */
+export interface BatchFile {
+  parent: Node;
+  name: string;
+  file: string;
+  size: number;
+  sha256: string;
+  /** "Keep both": a file that already has this name stays, this one gets a free name ("name (2).ext"). */
+  noOverwrite: boolean;
+}
+
+/** What became of each file of a batch, in the same order: the stored node, or why it was refused (status + message). */
+export type BatchResult = { node: Node } | { status: number; error: string };
+
+/**
+ * Stores many small files at once (POST /api/uploads/batch): one transaction, one lock of each tree, one size update
+ * per folder. Stored one by one, every file cost two requests, two commits and about thirty database round trips,
+ * most of them under the lock of the owner's whole tree; a folder of 14,000 small files took minutes while its 156 MB
+ * alone would have taken seconds. Each file is treated as writeFile would (replace with a version, or keep both); a
+ * file that cannot be stored (folder gone, quota, a folder of that name) is refused on its own, the others are stored.
+ * Any other failure fails the whole batch and nothing of it is stored (the senders then send the files one by one).
+ * `record` runs last inside the transaction (the route saves the batch's answer there).
+ */
+export async function writeFiles(files: BatchFile[], record?: (db: Db, results: BatchResult[]) => Promise<void>): Promise<BatchResult[]> {
+  const out: BatchResult[] = new Array(files.length);
+  if (!files.length) return out;
+  const adopted = await Promise.allSettled(files.map((f) => adoptBlob(f.file)));
+  const failed = adopted.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) {
+    const ok = adopted.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    for (const b of ok) unsettled.delete(b);
+    await dropBlobs(ok);
+    throw failed.reason;
+  }
+  const blobs = adopted.map((r) => (r as PromiseFulfilledResult<string>).value);
+  const stored = new Set<number>(); // indexes whose blob a node now uses
+  let pruned: string[] = [];
+  try {
+    await tx(async (db) => {
+      const parentIds = [...new Set(files.map((f) => f.parent.id))];
+      await lockChain(db, ...parentIds);
+      // Folders (or one of their ancestors) trashed since the request's access check: their files are refused.
+      const gone = new Set((await q<{ id: number }>(
+        `WITH RECURSIVE a AS (
+           SELECT id AS start, id, parent_id, deleted_at FROM nodes WHERE id = ANY($1::bigint[])
+           UNION ALL SELECT a.start, n.id, n.parent_id, n.deleted_at FROM nodes n JOIN a ON n.id = a.parent_id)
+         SELECT DISTINCT start AS id FROM a WHERE deleted_at IS NOT NULL`, [parentIds], db)).map((r) => Number(r.id)));
+      // Quotas: each owner's quota and use read once, then the files in batch order as long as they fit (as if they
+      // came one by one: a single file that does not fit no longer refuses all the others of the batch).
+      const room = new Map<string, number>();
+      for (const owner of new Set(files.map((f) => f.parent.owner))) {
+        const u = await one<{ quota_bytes: number | null }>(`SELECT quota_bytes FROM users WHERE id = $1`, [owner], db);
+        room.set(owner, u?.quota_bytes == null ? Infinity : Number(u.quota_bytes) - (await usage(owner, db)));
+      }
+      const live = files.map((f, i) => {
+        if (gone.has(f.parent.id)) out[i] = { status: 409, error: 'Target folder no longer exists' };
+        else if (f.size > room.get(f.parent.owner)!) out[i] = { status: 507, error: OVER_QUOTA };
+        else room.set(f.parent.owner, room.get(f.parent.owner)! - f.size);
+        return !out[i];
+      });
+
+      // What already has these names, in one query.
+      const want = files.map((f, i) => (live[i] ? i : -1)).filter((i) => i >= 0);
+      const existing = new Map<string, Node>();
+      for (const n of await q<Node>(
+        `SELECT ${COLS} FROM nodes WHERE deleted_at IS NULL
+            AND (parent_id, name) IN (SELECT * FROM unnest($1::bigint[], $2::text[]))`,
+        [want.map((i) => files[i].parent.id), want.map((i) => files[i].name)], db)) existing.set(`${n.parent_id}/${n.name}`, n);
+
+      // New names go in with one INSERT; the rest (a file to replace, "keep both" against a taken name, a name twice
+      // in the batch) one by one afterwards, in the batch's order.
+      const fresh: number[] = [];
+      const later: number[] = [];
+      const claimed = new Set<string>();
+      for (const i of want) {
+        const key = `${files[i].parent.id}/${files[i].name}`;
+        if (existing.has(key) || claimed.has(key)) later.push(i);
+        else { fresh.push(i); claimed.add(key); }
+      }
+      const delta = new Map<number, number>();
+      const grow = (parentId: number, by: number) => delta.set(parentId, (delta.get(parentId) ?? 0) + by);
+      if (fresh.length) {
+        const rows = await q<Node>(
+          `INSERT INTO nodes (owner, parent_id, name, is_dir, size, mime, blob)
+           SELECT * FROM unnest($1::text[], $2::bigint[], $3::text[], $4::bool[], $5::bigint[], $6::text[], $7::text[])
+           RETURNING ${COLS}`,
+          [fresh.map((i) => files[i].parent.owner), fresh.map((i) => files[i].parent.id), fresh.map((i) => files[i].name),
+            fresh.map(() => false), fresh.map((i) => files[i].size), fresh.map((i) => mimeOf(files[i].name)), fresh.map((i) => blobs[i])],
+          db,
+        );
+        const byBlob = new Map(rows.map((n) => [n.blob, n]));
+        for (const i of fresh) {
+          out[i] = { node: byBlob.get(blobs[i])! };
+          stored.add(i);
+          grow(files[i].parent.id, files[i].size);
+        }
+      }
+      for (const i of later) {
+        const f = files[i];
+        let name = f.name;
+        let old = await childByName(f.parent.id, name, db);
+        if (old && f.noOverwrite) {
+          name = await uniqueName(f.parent.id, name, db);
+          old = undefined;
+        }
+        if (old?.is_dir) { out[i] = { status: 409, error: 'A folder with that name exists' }; continue; }
+        if (old) {
+          await q(`INSERT INTO versions (node_id, blob, size, mtime) VALUES ($1, $2, $3, $4)`, [old.id, old.blob, old.size, old.mtime], db);
+          const node = (await one<Node>(
+            `UPDATE nodes SET blob = $2, size = $3, etag = md5(random()::text), mtime = now() WHERE id = $1 RETURNING ${COLS}`,
+            [old.id, blobs[i], f.size], db))!;
+          pruned.push(...(await pruneVersions(db, old.id)));
+          out[i] = { node };
+          grow(f.parent.id, f.size - old.size);
+        } else {
+          const node = (await one<Node>(
+            `INSERT INTO nodes (owner, parent_id, name, is_dir, size, mime, blob) VALUES ($1, $2, $3, false, $4, $5, $6) RETURNING ${COLS}`,
+            [f.parent.owner, f.parent.id, name, f.size, mimeOf(name), blobs[i]], db))!;
+          out[i] = { node };
+          grow(f.parent.id, f.size);
+        }
+        stored.add(i);
+      }
+      const hashed = [...stored];
+      if (hashed.length) {
+        await q(`INSERT INTO blob_hashes (blob, sha256) SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT DO NOTHING`,
+          [hashed.map((i) => blobs[i]), hashed.map((i) => files[i].sha256)], db);
+      }
+      // Every folder's size (and its ancestors') once, not once per file.
+      for (const [parentId, by] of delta) await propagate(db, parentId, by);
+      await record?.(db, out); // in the same transaction: "the batch has an answer" always means "its files are stored"
+    });
+  } catch (e) {
+    stored.clear();
+    pruned = [];
+    await dropBlobs(blobs);
+    throw e;
+  } finally {
+    for (const b of blobs) unsettled.delete(b);
+  }
+  await dropBlobs([...blobs.filter((_, i) => !stored.has(i)), ...pruned]);
+  return out;
+}
+
 export async function moveNode(node: Node, dest: Node, newName: string): Promise<Node> {
   if (node.parent_id === null) throw new HttpError(400, 'Cannot move the root folder');
   if (!dest.is_dir) throw new HttpError(400, 'Destination is not a folder');
