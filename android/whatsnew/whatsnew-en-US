@@ -1,6 +1,1 @@
-• Photo backup no longer uploads photos twice, and "Back up now" respects "Only on Wi-Fi".
-• A photo that can't be uploaded no longer holds up the others; the backup screen says how many are left.
-• Files shared from other apps keep uploading after you go back.
-• Moving, deleting and "Available offline" carry on when you rotate the phone or leave the folder.
-• Leaving a preview stops its download.
-• Offline folders also open while the server restarts.
+• Delete now moves files to the trash straight away, without asking first. You can still restore them from Deleted files; only deleting from there or emptying the trash asks.
