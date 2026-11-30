@@ -16,8 +16,8 @@ final class FileActions {
     var renameText = ""
     var transferring: Transfer?
     var sharing: FileNode?
-    var deleting: FileNode?
-    var deletingMany: [FileNode]?
+    /// Files on their way to the trash: screens leave them out of their lists at once (see `trash`).
+    var gone = Set<Int64>()
     var leaving: FileNode?
     /// Whether the user may rename, move or delete a file here (edit on its folder); the screen sets it. Read-only
     /// shares only offer the other actions, the same as on the web and Android.
@@ -30,7 +30,7 @@ final class FileActions {
     var shareItem: ShareItem?
     var error: String?
     /// Called after a change so the screen reloads (live updates usually do it too).
-    var changed: () -> Void = {}
+    var changed: () async -> Void = {}
     /// Haptics: counted up when files became favorites / went to the trash (or a share was left); `.fileActions` plays them.
     var starred = 0
     var removed = 0
@@ -116,7 +116,37 @@ final class FileActions {
             }
             if failed > 0 { self.error = String(localized: "\(failed) failed") }
             if let counting, failed < nodes.count { self[keyPath: counting] += 1 }
-            changed()
+            await changed()
+        }
+    }
+
+    /// Moves files to the trash straight away, without a question (they can be restored from Deleted files; only
+    /// deleting from there asks). The files leave the screen's list in the same step: a List row removed on screen
+    /// (the swipe's Delete does that by itself) while the file was still in the screen's data made the next reload
+    /// crash the app ("invalid number of items in section"). A file the server refused comes back.
+    @MainActor
+    func trash(_ nodes: [FileNode]) {
+        guard !nodes.isEmpty else { return }
+        let ids = Set(nodes.map(\.id))
+        if selecting { endSelection() }
+        withAnimation { gone.formUnion(ids) }
+        Task {
+            var failed = Set<Int64>()
+            for n in nodes {
+                do { try await API.shared.delete(n.id) } catch { failed.insert(n.id) }
+            }
+            if !failed.isEmpty {
+                withAnimation { gone.subtract(failed) }
+                if nodes.count == 1, let n = nodes.first {
+                    self.error = String(localized: "\"\(n.name)\" could not be moved to the trash.")
+                } else {
+                    self.error = String(localized: "\(failed.count) failed")
+                }
+            }
+            if failed.count < nodes.count { removed += 1 }
+            await changed()
+            // The reload no longer lists them; forget them so a file restored later shows again.
+            gone.subtract(ids)
         }
     }
 
@@ -131,7 +161,7 @@ final class FileActions {
         Task {
             do {
                 try await work()
-                changed()
+                await changed()
             } catch {
                 self.error = errorText(error)
             }
@@ -176,7 +206,7 @@ final class FileActions {
         }
         if modify {
             Divider()
-            Button(role: .destructive) { self.deleting = node } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { self.trash([node]) } label: { Label("Delete", systemImage: "trash") }
         }
     }
 }
@@ -206,25 +236,11 @@ private struct FileActionsModifier: ViewModifier {
                     if !name.isEmpty && name != n.name { actions.run { try await API.shared.rename(n.id, name) } }
                 }
             }
-            .confirmationDialog(Text("Move \"\(actions.deleting?.name ?? "")\" to the trash?"),
-                                isPresented: Binding(get: { actions.deleting != nil }, set: { if !$0 { actions.deleting = nil } }),
-                                titleVisibility: .visible) {
-                Button("Move to trash", role: .destructive) {
-                    if let n = actions.deleting { actions.run { try await API.shared.delete(n.id); actions.removed += 1 } }
-                }
-            }
             .confirmationDialog(Text("Remove \"\(actions.leaving?.name ?? "")\" from your shared items?"),
                                 isPresented: Binding(get: { actions.leaving != nil }, set: { if !$0 { actions.leaving = nil } }),
                                 titleVisibility: .visible) {
                 Button("Leave share", role: .destructive) {
                     if let id = actions.leaving?.shareId { actions.run { try await API.shared.deleteShare(id); actions.removed += 1 } }
-                }
-            }
-            .confirmationDialog(Text("Move \(actions.deletingMany?.count ?? 0) items to the trash?"),
-                                isPresented: Binding(get: { actions.deletingMany != nil }, set: { if !$0 { actions.deletingMany = nil } }),
-                                titleVisibility: .visible) {
-                Button("Move to trash", role: .destructive) {
-                    if let list = actions.deletingMany { actions.runEach(list, counting: \.removed) { try await API.shared.delete($0.id) } }
                 }
             }
             .overlay {
@@ -299,7 +315,7 @@ private struct SelectionModifier: ViewModifier {
                             actions.runEach(chosen.filter { !$0.isFavorite }, counting: \.starred) { try await API.shared.setFavorite($0.id, true) }
                         } label: { Label("Add to favorites", systemImage: "star") }
                         Spacer()
-                        Button(role: .destructive) { actions.deletingMany = modifiable } label: { Label("Delete", systemImage: "trash") }
+                        Button(role: .destructive) { actions.trash(modifiable) } label: { Label("Delete", systemImage: "trash") }
                             .tint(.red)
                             .disabled(modifiable.isEmpty)
                     }
@@ -380,7 +396,7 @@ struct FileRow: View {
         .swipeActions(edge: .trailing) {
             if !actions.selecting {
                 if actions.canModify(node) {
-                    Button(role: .destructive) { actions.deleting = node } label: { Label("Delete", systemImage: "trash") }
+                    Button(role: .destructive) { actions.trash([node]) } label: { Label("Delete", systemImage: "trash") }
                 }
                 if actions.isOwner(node) {
                     Button { actions.sharing = node } label: { Label("Share", systemImage: "person.crop.circle.badge.plus") }.tint(.accentColor)

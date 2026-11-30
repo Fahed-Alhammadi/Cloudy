@@ -8,28 +8,31 @@ struct NodeListView: View {
     @State private var actions = FileActions()
 
     var body: some View {
-        List(nodes ?? [], selection: $actions.selection) { node in
+        List(shown, selection: $actions.selection) { node in
             FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node))
         }
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .overlay {
             if let loadError, nodes == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if nodes == nil { ProgressView() }
-            else if nodes!.isEmpty { ContentUnavailableView(emptyText, systemImage: icon, description: Text(emptyHint)) }
+            else if shown.isEmpty { ContentUnavailableView(emptyText, systemImage: icon, description: Text(emptyHint)) }
         }
         .groupedBackground()
-        .animation(.default, value: nodes?.map(\.id)) // rows that come and go (unfavorited, deleted, shared) don't jump
+        .animation(.default, value: shown.map(\.id)) // rows that come and go (unfavorited, deleted, shared) don't jump
         .navigationTitle(title)
         .refreshable { await load() }
         .task {
-            actions.changed = { Task { await load() } }
+            actions.changed = { await load() }
             actions.canModify = { $0.owner == Session.shared.user?.id } // others' files: their folder isn't ours to change
             await load()
         }
         .onLiveChange(shares: kind == .shared, any: kind != .shared) { Task { await load() } }
         .fileActions(actions)
-        .selectionMode(actions, items: nodes ?? [], canModify: actions.canModify)
+        .selectionMode(actions, items: shown, canModify: actions.canModify)
     }
+
+    /// Files moved to the trash leave at once (`actions.gone`), before the server answers.
+    private var shown: [FileNode] { (nodes ?? []).filter { !actions.gone.contains($0.id) } }
 
     private var title: LocalizedStringKey {
         switch kind {

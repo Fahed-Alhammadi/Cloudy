@@ -209,7 +209,7 @@ struct FolderView: View {
             .task(id: query) { await search() }
             .refreshable { await load() }
             .task {
-                actions.changed = { Task { await load() } }
+                actions.changed = { await load() }
                 actions.canModify = { _ in canEdit } // read-only shares: no rename, move or delete (like web and Android)
                 await load()
             }
@@ -333,9 +333,10 @@ struct FolderView: View {
         }
     }
 
+    /// Files moved to the trash leave at once (`actions.gone`), before the server answers.
     private var shown: [FileNode] {
-        if let results { return results.filter(filter.matches) }
-        return ordered
+        if let results { return results.filter { filter.matches($0) && !actions.gone.contains($0.id) } }
+        return actions.gone.isEmpty ? ordered : ordered.filter { !actions.gone.contains($0.id) }
     }
 
     private func reorder() {
