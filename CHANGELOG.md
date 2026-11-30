@@ -11,6 +11,22 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.3.0 (2026-11-30)
+
+**Many small files upload much faster.** Folders with thousands of small files used to take minutes: every file was
+sent and stored on its own. The server now takes up to 500 small files (7.5 MB) in one request and stores them in one
+step. Measured with 14,000 files of 11 KB over a 40 ms connection: the desktop app went from about 4 minutes to
+42 seconds, dropping the folder on the web page from about 26 minutes to 35 seconds.
+
+- Used by the web app (also for dropped folders, which are now created several at a time), the desktop app from 1.9.0,
+  the Android app from 1.23.0 and the iPhone app from 1.21.0. Older apps keep uploading file by file and work as
+  before.
+- Each file is still stored or refused on its own (a folder of that name, the storage quota, a read-only share).
+- The web app shows one progress line and only the failed files when more than 200 files are dropped.
+- Behind a reverse proxy: these requests are no bigger than today's 8 MB upload chunks, so no setting needs changing.
+- A new table `upload_batches` (created automatically) remembers each batch's answer for a day, so a batch sent again
+  after a lost connection is not stored twice.
+
 ## 2.2.1 (2026-11-30)
 
 - **Delete moves files to the trash straight away**, without asking "Move … to the trash?" first: from the file
