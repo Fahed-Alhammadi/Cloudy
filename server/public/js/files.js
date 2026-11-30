@@ -131,15 +131,13 @@ function fileTable(opts) {
 
   const busy = (fn) => whileBusy(bar, fn);
   const chosen = () => opts.items.filter((i) => selected.has(i.id));
-  // From the Delete key, the question's Delete button has the focus (Enter then deletes, as the key promised; the
-  // items go to the trash, so it can be undone). Elsewhere the dialog starts on its ✕, as every dialog does.
-  const deleteChosen = async ({ fromKey = false } = {}) => {
+  // Straight to the trash, without a question (as in the apps): it can be restored from Deleted files, and only
+  // deleting from there or emptying it asks. The toast says where the items went.
+  const deleteChosen = async () => {
     const list = chosen().filter((i) => opts.canModify(i));
     if (!list.length) return;
     // Items in someone else's folder go to the owner's trash: the person deleting them never sees them again.
     const others = list.some((i) => i.owner !== opts.me.id);
-    const question = t('Move {n} item(s) to the trash?', { n: list.length });
-    if (!(await confirmDialog(t('Delete items'), others ? `${question} ${t("They are in someone else's folder: they go to that person's trash, and only they can restore them.")}` : question, t('Delete'), true, { focusOk: fromKey }))) return;
     let failed = 0;
     for (const it of list) await del(`/api/nodes/${it.id}`).catch((e) => { failed++; showError(e); });
     const done = list.length - failed;
@@ -240,7 +238,7 @@ function fileTable(opts) {
           e.preventDefault();
           if (!selected.size) setSelected(item, true);
           updateBar();
-          deleteChosen({ fromKey: true });
+          deleteChosen();
         } else if (e.key === 'F2' && opts.canModify(item)) {
           e.preventDefault();
           rename(item, opts.reload);
@@ -486,12 +484,12 @@ function nodeActions(item, opts) {
       opts.reload();
     } },
     opts.canModify(item) && '-',
+    // Straight to the trash, without a question (see deleteChosen).
     opts.canModify(item) && { label: t('Delete'), icon: 'trash', danger: true, onclick: async () => {
-      const question = t('Move "{name}" to the trash?', { name: item.name });
-      if (!(await confirmDialog(t('Delete'), isOwner ? question : `${question} ${t("It is in someone else's folder: it goes to that person's trash, and only they can restore it.")}`, t('Delete'), true))) return;
       try {
         await del(`/api/nodes/${item.id}`);
-        toast(isOwner ? t('"{name}" moved to trash', { name: item.name }) : t('"{name}" moved to the owner\'s trash', { name: item.name }));
+        if (isOwner) toast(t('"{name}" moved to trash', { name: item.name }), 'info', { label: t('Show'), onclick: () => navigate('/trash') });
+        else toast(t('"{name}" moved to the owner\'s trash', { name: item.name }));
         opts.reload();
       } catch (e) { showError(e); }
     } },
