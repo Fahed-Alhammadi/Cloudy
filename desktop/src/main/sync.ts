@@ -14,7 +14,7 @@
 // - Events caused by this engine's own writes (downloads, new folders, deletions) do not start another cycle.
 // - Work over the whole tree is done once per cycle (sets of changed folders, file counts), never once per item.
 // - The state file is only written when something in it changed.
-import { readdir, lstat, mkdir, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { readdir, lstat, mkdir, readFile, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { createReadStream, watch, lstat as lstatCb, type FSWatcher, type Stats } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -1462,7 +1462,56 @@ export class SyncEngine extends EventEmitter {
     const levels = new Map<number, typeof dirs>();
     for (const o of dirs) { const d = depth(o.p); const l = levels.get(d); if (l) l.push(o); else levels.set(d, [o]); }
     for (const d of [...levels.keys()].sort((a, b) => a - b)) await pool(levels.get(d)!, REQUESTS, run);
-    await pool(phase(['upload', 'download', 'compare', 'conflict']), TRANSFERS, run);
+    // Small uploads go many per request where the server takes batches (POST /api/uploads/batch, servers from 2.3).
+    // One file at a time, a folder of 14,000 small files took minutes (two requests per file, each waiting for the
+    // network), while its 156 MB alone take seconds. Bigger files, and anything a batch cannot settle, go one by one.
+    type Work = (typeof work)[number];
+    const runBatch = async (ops: Work[]) => {
+      if (this.paused || this.stopped || fatal) return;
+      if (ops.length === 1) return run(ops[0]);
+      this.setStatus({ current: ops[0].p });
+      let singles: Work[];
+      try {
+        const r = await this.uploadMany(ops.map((o) => o.p), remote, local);
+        if (r.again) again = true;
+        singles = ops.filter((o) => r.singles.has(o.p));
+        serverErrors = 0;
+      } catch (e) {
+        if (this.paused || this.stopped || isFatal(e)) {
+          if (!this.paused && !this.stopped) fatal ??= e;
+          for (const o of ops) this.setBusy(o.p, false); // as run's finally does for a single file
+          return;
+        }
+        singles = ops; // refused as a whole (no batch route after all, a failing server): each file on its own
+      }
+      for (const o of ops) {
+        if (singles.includes(o)) continue;
+        this.setBusy(o.p, false);
+        this.setStatus({ done: ++done });
+      }
+      await this.save();
+      for (const o of singles) await run(o);
+    };
+    const transfers = phase(['upload', 'download', 'compare', 'conflict']);
+    let units: (Work | Work[])[] = transfers;
+    const uploads = transfers.filter((o) => o.op === 'upload');
+    const limits = uploads.length > 1 ? await this.api.batchLimits(this.abort.signal).catch(() => null) : null;
+    if (limits) {
+      const small = uploads.filter((o) => (local.get(o.p)?.size ?? Infinity) <= limits.bytes);
+      const batches: Work[][] = [];
+      let cur: Work[] = [];
+      let bytes = 0;
+      for (const o of small) {
+        const size = local.get(o.p)!.size;
+        if (cur.length && (cur.length >= limits.files || bytes + size > limits.bytes)) { batches.push(cur); cur = []; bytes = 0; }
+        cur.push(o);
+        bytes += size;
+      }
+      if (cur.length) batches.push(cur);
+      const batched = new Set(small);
+      units = [...batches, ...transfers.filter((o) => !batched.has(o))];
+    }
+    await pool(units, TRANSFERS, (u) => (Array.isArray(u) ? runBatch(u) : run(u)));
     await pool(phase(['deleteRemote']), REQUESTS, run);
     for (const o of phase(['deleteLocal'])) await run(o); // the system trash is slow and not made for parallel calls
     this.flushForget();
@@ -1539,6 +1588,56 @@ export class SyncEngine extends EventEmitter {
     await rename(tmp, dest);
     const inPlace = !!now && !kept && !!scanned && scanned.name !== nameOf(p);
     return { kept, disk: inPlace ? await this.diskName(p) : nameOf(p) };
+  }
+
+  /**
+   * Uploads small files in one request. Every file gets the checks and the bookkeeping of a single upload (execute's
+   * 'upload'); `singles` are the ones left for that path: only the time changed (it compares hashes first, so a
+   * touched file makes no server version), the file changed while it was read, or it does not fit the limits now.
+   * Throws when the request fails as a whole (nothing of it was stored).
+   */
+  private async uploadMany(paths: string[], remote: Map<string, Remote>, local: Map<string, Local>): Promise<{ again: boolean; singles: Set<string> }> {
+    const base = this.state.base;
+    const singles = new Set<string>();
+    const limits = await this.api.batchLimits(this.abort.signal);
+    if (!limits) return { again: false, singles: new Set(paths) };
+    const go: { p: string; parentId: number; before: Stats; data: Buffer }[] = [];
+    let bytes = 0;
+    for (const p of paths) {
+      if (!(await this.insideRoot(p))) { this.problem(p, this.msg('outside')); continue; }
+      const parentId = this.remoteId(parentOf(p), remote);
+      if (parentId === undefined) { this.problem(p, this.msg('noParent')); continue; }
+      const before = await lstat(this.full(p)).catch(() => null);
+      if (!before) { singles.add(p); continue; } // gone since the scan: the single path says so
+      if (!before.isFile()) continue;
+      const b = base[p];
+      const r = remote.get(p);
+      if (b && !b.dir && r?.sha256 && !r.dir && r.id === b.id && r.etag === b.etag && before.size === b.size && before.size === r.size) {
+        singles.add(p);
+        continue;
+      }
+      if (go.length >= limits.files || bytes + before.size > limits.bytes) { singles.add(p); continue; }
+      const data = await readFile(this.full(p)).catch(() => null);
+      if (!data || data.length !== before.size) { singles.add(p); continue; }
+      go.push({ p, parentId, before, data });
+      bytes += data.length;
+    }
+    if (!go.length) return { again: false, singles };
+    const results = await this.api.uploadBatch(go.map((g) => ({ parentId: g.parentId, name: nameOf(g.p), data: g.data })), this.abort.signal);
+    let again = false;
+    for (let i = 0; i < go.length; i++) {
+      const { p, before } = go[i];
+      const res = results[i];
+      if (!('node' in res)) { this.problem(p, res.error); continue; }
+      const n = res.node;
+      // As after a single upload: the size/mtime from before reading; if the file changed meanwhile, the next pass sends it again.
+      this.setBase(p, { dir: false, id: n.id, etag: n.etag, rmtime: n.mtime, size: before.size, mtime: Math.floor(before.mtimeMs), ino: before.ino });
+      this.spell(p, local.get(p)?.name ?? nameOf(p));
+      this.log(p, 'uploaded');
+      const after = await lstat(this.full(p)).catch(() => null);
+      if (after && (after.size !== before.size || Math.floor(after.mtimeMs) !== Math.floor(before.mtimeMs))) again = true;
+    }
+    return { again, singles };
   }
 
   private async execute(op: string, p: string, l: Local | undefined, r: Remote | undefined,

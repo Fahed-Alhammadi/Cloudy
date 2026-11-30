@@ -41,7 +41,7 @@ Each side "changed" if it differs from base. Here is what each case does:
 
 | Case | Result |
 |---|---|
-| One side changed | The change is copied to the other side. Uploads are chunked; downloads go to a temp file first. |
+| One side changed | The change is copied to the other side. Small files go up many per request (servers from 2.3, up to 500 files / 7.5 MB each), bigger ones in chunks; downloads go to a temp file first. |
 | Both sides changed | `name (conflicted copy <date>).ext` is kept next to the server version. |
 | Only the time of a file changed (touch, restored from a backup) | With a SHA-256 from the server the file is hashed first: same content → only the new time is noted, nothing is uploaded (no new server version). Without the hash it is uploaded. |
 | Same size, no history | The content is compared first, so a first sync into a folder that already has the files doesn't duplicate them. Servers from 1.16 list a SHA-256 per file: the local file is hashed and nothing is downloaded when they match. |
@@ -165,7 +165,7 @@ after signing out and back in. Checked in containers (Xvfb) with Ubuntu 26.04 (G
 ```
 src/main/main.ts      tray, window, IPC handlers, login item
 src/main/sync.ts      sync engine
-src/main/api.ts       Cloudy API client (chunked upload, download, SSE)
+src/main/api.ts       Cloudy API client (chunked and batch uploads, download, SSE)
 src/main/store.ts     settings.json / sync-state-<account>.json (userData), token encryption
 src/main/accounts.ts  several accounts: settings format, default folders ~/Cloudy/<username>, moving an old ~/Cloudy
 src/main/finder.ts    file manager badges: loopback server the extensions ask (finder/, explorer/, linux/)
