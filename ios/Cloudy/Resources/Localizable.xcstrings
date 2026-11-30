@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "\"%@\" could not be moved to the trash." : {},
     "\"%@\" will be deleted forever." : {},
     "%@ of %@ used" : {},
     "%@ used" : {},
@@ -98,11 +99,8 @@
     "Mark files as favorites from their ⋯ menu to find them here." : {},
     "More" : {},
     "Move" : {},
-    "Move \"%@\" to the trash?" : {},
-    "Move %lld items to the trash?" : {},
     "Move here" : {},
     "Move to" : {},
-    "Move to trash" : {},
     "Name" : {},
     "New folder" : {},
     "New link" : {},

@@ -87,6 +87,8 @@ struct TextFileView: View {
         .interactiveDismissDisabled(dirty)
         .task {
             actions.canModify = { _ in canEdit } // no rename, move or delete in a read-only share either
+            // Deleted from its own menu: the file is in the trash now, so leave the editor.
+            actions.changed = { if actions.gone.contains(node.id) { dismiss() } }
             await load()
         }
         .fileActions(actions)
