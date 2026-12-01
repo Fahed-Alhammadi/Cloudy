@@ -1,1 +1,2 @@
 • Uploading many small files at once is much faster: the app now sends them together in a few requests instead of one by one (with a Cloudy server that supports it). Photo backup sends small pictures such as screenshots the same way.
+• Built with the latest Android tools.
