@@ -11,6 +11,11 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.3.1 (2026-12-01)
+
+Maintenance release: no change in behaviour. The image is rebuilt on the current Node 24 and Debian 13 base images
+with updated dependencies.
+
 ## 2.3.0 (2026-11-30)
 
 **Many small files upload much faster.** Folders with thousands of small files used to take minutes: every file was
