@@ -11,6 +11,20 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.4.0 (2026-12-04)
+
+**Docker secrets.** The first administrator's name and password and `DATABASE_URL` can now be read from a file: add
+`_FILE` to the name and give the file's path, for example `CLOUDY_ADMIN_PASSWORD_FILE=/run/secrets/cloudy_admin_password`
+(see "Docker secrets" in the README). This replaces wrapper scripts that loaded a secret into the variable before
+starting the image.
+
+- Works for `CLOUDY_ADMIN_USERNAME`, `CLOUDY_ADMIN_PASSWORD` (and the older `ADMIN_USER`, `ADMIN_PASSWORD`) and
+  `DATABASE_URL`. A line break at the end of the file is ignored.
+- The file must be readable by `PUID:PGID` (or by everyone). A file Cloudy can't read, or both `NAME` and `NAME_FILE`
+  set, stops the container with a message saying which.
+- With `DATABASE_URL_FILE` the built-in PostgreSQL is not started, as with `DATABASE_URL`.
+- Nothing changes for installs that don't use `_FILE` names.
+
 ## 2.3.1 (2026-12-01)
 
 Maintenance release: no change in behaviour. The image is rebuilt on the current Node 24 and Debian 13 base images
