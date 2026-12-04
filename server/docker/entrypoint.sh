@@ -8,7 +8,8 @@
 #
 # Environment (usually from .env):
 #   PUID / PGID   user and group both processes run as (default 1000; APP_USER=uid:gid from older .env files still works)
-#   DATABASE_URL  use an external PostgreSQL instead of the embedded one
+#   DATABASE_URL  use an external PostgreSQL instead of the embedded one (or DATABASE_URL_FILE: read from a file)
+#   <NAME>_FILE   for CLOUDY_ADMIN_USERNAME, CLOUDY_ADMIN_PASSWORD and DATABASE_URL: Docker secrets (read by the server)
 #   DB_DIR        embedded database folder (default /var/lib/cloudy/db; keep it on a local disk)
 #   DATA_DIR      Cloudy's files (default /data; may be an NFS mount)
 set -eu
@@ -80,7 +81,7 @@ if [ "$(id -u)" = 0 ]; then
     chown -R "$UID_:$GID_" "$DATA_DIR" 2>/dev/null || true
   fi
 
-  if [ -z "${DATABASE_URL:-}" ]; then
+  if [ -z "${DATABASE_URL:-}${DATABASE_URL_FILE:-}" ]; then
     mkdir -p "$DB_DIR"
     # Root has no right to read a 0700 folder of another user here, so a changed PUID needs one manual step.
     own "$DB_DIR" 2>/dev/null ||
@@ -104,7 +105,7 @@ fi
 
 # ---------------------------------------------------------------- as PUID:PGID: database, then the server
 pg_pid=""
-if [ -z "${DATABASE_URL:-}" ]; then
+if [ -z "${DATABASE_URL:-}${DATABASE_URL_FILE:-}" ]; then
   mkdir -p "$DB_DIR"
   chmod 700 "$DB_DIR"
   if [ -s "$DB_DIR/PG_VERSION" ]; then

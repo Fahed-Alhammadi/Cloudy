@@ -3,7 +3,8 @@
 #   tests/docker_smoke.sh [image]        (default cloudy:local; uses port 18080 and throwaway containers/volumes)
 # Checks: starts with only PUID/PGID + admin env, every process runs as PUID with no capabilities, sign-in works
 # over plain HTTP, a second start on the existing database works, docker stop is clean, a missing capability gives
-# a clear error, and an old .env (APP_USER, ADMIN_USER, ADMIN_PASSWORD, default capabilities) still works.
+# a clear error, an old .env (APP_USER, ADMIN_USER, ADMIN_PASSWORD, default capabilities) still works, and
+# CLOUDY_ADMIN_*_FILE (Docker secrets) are read, with clear errors for an unreadable file or both forms set.
 set -euo pipefail
 
 IMAGE=${1:-cloudy:local}
@@ -15,7 +16,7 @@ failed=0
 ok() { echo "  ok   $*"; }
 fail() { echo "  FAIL $*"; failed=1; }
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker volume rm -f "$NAME-data" "$NAME-db" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
+trap 'cleanup; docker volume rm -f "$NAME-secrets" >/dev/null 2>&1 || true' EXIT
 
 start() { # start <extra docker run args...>
   cleanup
@@ -100,6 +101,24 @@ echo "== old .env names, default capabilities"
 start -e APP_USER=1000:1000 -e ADMIN_USER=oldadmin -e ADMIN_PASSWORD=smoke-old-password
 if healthy && signin oldadmin smoke-old-password; then ok "APP_USER / ADMIN_USER / ADMIN_PASSWORD still work"; else fail "old .env names"; docker logs "$NAME" | tail -30; fi
 if as_puid 1000; then ok "runs as 1000 with no capabilities"; else fail "old .env: runs as APP_USER"; fi
+
+echo "== Docker secrets (*_FILE)"
+# A volume stands in for compose's secrets folder (no host path: Colima/remote engines share only some folders).
+# admin_* = readable by everyone (as compose mounts them), private = root only, 0400.
+docker volume rm -f "$NAME-secrets" >/dev/null 2>&1 || true
+docker run --rm --entrypoint sh -v "$NAME-secrets:/s" "$IMAGE" -c \
+  'printf "fileadmin\n" >/s/admin_user && printf "smoke-secret-password\n" >/s/admin_password && chmod 444 /s/admin_* &&
+   printf "x\n" >/s/private && chmod 400 /s/private'
+SECRETS=(-v "$NAME-secrets:/run/secrets:ro")
+start "${HARDENED[@]}" -e PUID=1234 -e PGID=1234 "${SECRETS[@]}" \
+  -e CLOUDY_ADMIN_USERNAME_FILE=/run/secrets/admin_user -e CLOUDY_ADMIN_PASSWORD_FILE=/run/secrets/admin_password
+if healthy && signin fileadmin smoke-secret-password; then ok "admin name and password from files (final line break dropped)"; else fail "*_FILE"; docker logs "$NAME" | tail -30; fi
+expect_error 'CLOUDY_ADMIN_PASSWORD_FILE: cannot read /run/secrets/private (Cloudy runs as 1234:1234)' "unreadable secret file" \
+  "${HARDENED[@]}" -e PUID=1234 -e PGID=1234 "${SECRETS[@]}" -e CLOUDY_ADMIN_PASSWORD_FILE=/run/secrets/private
+expect_error 'CLOUDY_ADMIN_PASSWORD and CLOUDY_ADMIN_PASSWORD_FILE are both set' "both forms set" \
+  "${HARDENED[@]}" "${SECRETS[@]}" -e CLOUDY_ADMIN_PASSWORD=smoke-admin-password -e CLOUDY_ADMIN_PASSWORD_FILE=/run/secrets/admin_password
+expect_error 'DATABASE_URL_FILE: cannot read /run/secrets/missing' "DATABASE_URL_FILE skips the built-in database" \
+  "${HARDENED[@]}" "${SECRETS[@]}" -e DATABASE_URL_FILE=/run/secrets/missing
 
 if [ $failed != 0 ]; then echo "docker smoke test FAILED"; exit 1; fi
 echo "docker smoke test passed"

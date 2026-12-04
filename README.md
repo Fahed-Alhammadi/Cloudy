@@ -395,6 +395,23 @@ username, password or two-factor code is needed: the passkey itself requires the
 
 Names from older `.env` files still work; see [Moving to the short compose and .env files](#moving-to-the-short-compose-and-env-files-server-117).
 
+**Docker secrets.** `CLOUDY_ADMIN_USERNAME`, `CLOUDY_ADMIN_PASSWORD` and `DATABASE_URL` can also be read from a
+file: add `_FILE` to the name and give the file's path (server 2.4+). The file must be readable by `PUID:PGID` (or
+by everyone); a final line break is ignored. Setting both forms of one name, or a file Cloudy can't read, stops the
+container with a message saying which.
+
+```yaml
+services:
+  cloudy:
+    # ... as in docker-compose.yml, plus:
+    environment:
+      CLOUDY_ADMIN_PASSWORD_FILE: /run/secrets/cloudy_admin_password
+    secrets: [cloudy_admin_password]
+secrets:
+  cloudy_admin_password:
+    file: ./secrets/admin_password.txt
+```
+
 ## Development
 
 | Task | Command |

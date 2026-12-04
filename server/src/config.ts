@@ -3,6 +3,35 @@ import { readFileSync } from 'node:fs';
 
 const env = process.env;
 
+/** Names that may also come from a file (Docker secrets): NAME_FILE=/run/secrets/x reads NAME from that file. */
+const FROM_FILE = ['CLOUDY_ADMIN_USERNAME', 'CLOUDY_ADMIN_PASSWORD', 'ADMIN_USER', 'ADMIN_PASSWORD', 'DATABASE_URL'];
+
+/**
+ * Fills each FROM_FILE name from NAME_FILE when that is set: the file's content without its final line break.
+ * Both set, or a file that can't be read, stops the server with a clear message (an empty password would otherwise
+ * quietly create the admin with a generated one, or a missing DATABASE_URL quietly use the built-in database).
+ */
+function loadFiles(): void {
+  for (const name of FROM_FILE) {
+    const file = env[`${name}_FILE`];
+    if (!file) continue;
+    if (env[name]) fatal(`${name} and ${name}_FILE are both set: keep one of them.`);
+    try {
+      env[name] = readFileSync(file, 'utf8').replace(/\r?\n$/, '');
+    } catch (e: any) {
+      const who = typeof process.getuid === 'function' ? ` (Cloudy runs as ${process.getuid()}:${process.getgid?.()})` : '';
+      fatal(`${name}_FILE: cannot read ${file}${who}: ${e.code || e.message}`);
+    }
+  }
+}
+
+function fatal(message: string): never {
+  console.error(`FATAL: ${message}`);
+  process.exit(1);
+}
+
+loadFiles();
+
 /** TRUST_PROXY: off (default); true = any local address may be a proxy; or the proxies' addresses / CIDR ranges. */
 function trustProxy(raw: string): boolean | string[] {
   const v = raw.trim();
