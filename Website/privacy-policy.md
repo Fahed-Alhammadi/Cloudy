@@ -120,8 +120,10 @@ Your server operator may set up email so the server can send messages such as pa
 
 You can delete your Cloudy account and all its data yourself, at any time:
 
-- **Android app:** *More → Delete account*, then confirm with your password.
-- **iPhone app:** *More → Delete account*, then confirm with your password.
+- **Android app:** tap your profile picture, open your account at the top of Settings, tap *Delete account* and confirm with your password.
+  (Older versions: *More → Delete account*.)
+- **iPhone app:** tap your profile picture, open your account at the top of Settings, tap *Delete account* and confirm with your password.
+  (Older versions: *More → Delete account*.)
 - **Web:** sign in to your server in a browser, open *Settings → Delete account* and confirm with your password.
 
 This permanently deletes, on your server, your account and everything in it: your files (including the trash and

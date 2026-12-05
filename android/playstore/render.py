@@ -16,7 +16,7 @@ Output in Store/Google Play/ (every set: 8 images, the same story):
   android-xr-screenshots/NN-name.png      3840x2160 (16:9)   Play "Android XR screenshots"
   feature-graphic/feature-graphic.png     1024x500           Play "Feature graphic"
 Website copies (committed, Website/screenshots/): android/framed/NN-name.jpg (540x960, site + README),
-  feature-graphic.png (og:image), android/phone/*.png and android/tablet-7-inch/{files,grid,more,dark}.png (raw captures the site shows).
+  feature-graphic.png (og:image), android/phone/*.png and android/tablet-7-inch/{files,grid,settings,dark}.png (raw captures the site shows).
 Design: the website's night-sky palette (site.css) and IBM Plex Sans; device frames drawn in CSS."""
 import os, subprocess, tempfile
 
@@ -27,7 +27,7 @@ SITE = os.path.join(REPO, 'Website')
 STORE = os.path.join(REPO, 'Store', 'Google Play')  # git-ignored
 SHOTS = os.path.join(STORE, 'raw')
 WEB_SHOTS = os.path.join(SITE, 'screenshots')
-WEB_TABLET = ['files', 'grid', 'more', 'dark']  # the 7-inch captures the website shows
+WEB_TABLET = ['files', 'grid', 'settings', 'dark']  # the 7-inch captures the website shows
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 # (file, kicker, headline, subline); the same story on phone and tablet
@@ -36,7 +36,7 @@ SCREENS = [
     ('grid', 'Photos', 'See your photos at a glance', 'Browse folders as a grid with thumbnails'),
     ('photos', 'Photo backup', 'New photos back up by themselves', 'Straight to your server, on Wi‑Fi only if you like'),
     ('sharing', 'Sharing', 'Share with people or with a link', 'Passwords and expiry dates keep links private'),
-    ('recent', 'Recent', 'Pick up where you left off', 'The files you opened or changed lately, one tap away'),
+    ('home', 'Home', 'Pick up where you left off', 'Your favorites and latest files, as soon as you open the app'),
     ('shared', 'Shared', 'Everything shared with you', 'Folders and files from family and colleagues, in one place'),
     ('preview', 'Editor', 'Jot it down, wherever you are', 'Open and edit text and Markdown files'),
     ('dark', 'Dark theme', 'Easy on the eyes at night', 'Light and dark follow your device’s setting'),
@@ -195,18 +195,42 @@ FEATURE = page(1024, 500, f'''
 {phone(os.path.join(SHOTS, 'phone', 'files.png'), 830, 120, 170, 'transform:rotate(5deg);z-index:2')}''', '75%')
 
 
+def blank_bottom(png, w, h):
+    """True when the picture's last rows are plain white: headless Chrome now and then stops painting short of the
+    bottom edge. Read through sips (a 4-row BMP), so no imaging library is needed."""
+    with tempfile.NamedTemporaryFile(suffix='.bmp', delete=False) as f:
+        bmp = f.name
+    subprocess.run(['sips', '-c', '4', str(w), '--cropOffset', str(h - 4), '0', '-s', 'format', 'bmp', png, '--out', bmp],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    data = open(bmp, 'rb').read()
+    os.unlink(bmp)
+    return all(b == 255 for b in data[int.from_bytes(data[10:14], 'little'):])
+
+
 def render(html, out, w, h, scale=1):
     with tempfile.NamedTemporaryFile('w', suffix='.html', delete=False) as f:
         f.write(html)
-    subprocess.run([CHROME, '--headless', '--disable-gpu', '--hide-scrollbars', f'--force-device-scale-factor={scale}',
-                    '--allow-file-access-from-files', '--virtual-time-budget=3000', f'--window-size={w},{h}',
-                    f'--screenshot={out}', 'file://' + f.name], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for attempt in range(5):
+        subprocess.run([CHROME, '--headless', '--disable-gpu', '--hide-scrollbars', f'--force-device-scale-factor={scale}',
+                        '--allow-file-access-from-files', '--virtual-time-budget=3000', f'--window-size={w},{h}',
+                        f'--screenshot={out}', 'file://' + f.name], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not blank_bottom(out, w * scale, h * scale):
+            break
+    else:
+        raise SystemExit(f'{out}: white strip at the bottom after 5 tries')
     os.unlink(f.name)
 
 
 if __name__ == '__main__':
     import sys
     forms = sys.argv[1:] or ['phone', 'tablet-7-inch', *WIDE]
+    # A set whose captures are older than the app's current screens (a capture is missing) is left as it is.
+    for d in list(forms):
+        folder, ext = (WIDE[d][1], WIDE[d][2]) if d in WIDE else (d, 'png')
+        missing = [name for name, *_ in SCREENS if not os.path.exists(os.path.join(SHOTS, folder, f'{name}.{ext}'))]
+        if missing:
+            print(f'skipped {d}: no capture for {", ".join(missing)} in raw/{folder}/ (retake that set first)')
+            forms.remove(d)
     for d in forms:
         os.makedirs(os.path.join(STORE, OUT[d]), exist_ok=True)
     for i, (name, kicker, title, sub) in enumerate(SCREENS):
