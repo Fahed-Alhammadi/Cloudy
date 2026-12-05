@@ -6,7 +6,6 @@ enum Route: Hashable {
     case folder(Int64, String)
     /// `canEdit`: the user may save changes (false in read-only shares, where saving would get a 403).
     case text(FileNode, canEdit: Bool = true)
-    case list(ListKind)
     case trash
     case account
     case devices
@@ -14,18 +13,35 @@ enum Route: Hashable {
     case about
 }
 
+/// The Files tab, where the app opens: the top folder. `query` is set on iOS 17 only, which has no Search tab: the
+/// top folder carries the pull-down search field there, and what it finds covers the folder while something is typed.
 struct FilesTab: View {
     @Environment(Session.self) private var session
     @Binding var path: [Route]
+    var query: Binding<String>? = nil
+    @State private var filter = TypeFilter.all
     #if DEBUG
     @State private var sharing: FileNode?
     #endif
 
     var body: some View {
         NavigationStack(path: $path) {
-            FolderView(id: session.rootId, title: String(localized: "Files"), root: true)
-                .id(session.rootId)
-                .withRoutes()
+            Group {
+                if let query {
+                    let searching = !query.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty
+                    // The folder stays underneath (with what it has loaded), so clearing the field shows it at once.
+                    top(searching: searching)
+                        // Results cover the folder: VoiceOver must not reach the rows underneath.
+                        .accessibilityHidden(searching)
+                        .overlay {
+                            if searching { SearchResults(query: query.wrappedValue, filter: filter) }
+                        }
+                        .searchField(query, filter: $filter)
+                } else {
+                    top(searching: false)
+                }
+            }
+            .withRoutes()
         }
         #if DEBUG
         .task { sharing = Screenshots.shareOnOpen }
@@ -36,6 +52,17 @@ struct FilesTab: View {
         }
         #endif
     }
+
+    @ViewBuilder
+    private func top(searching: Bool) -> some View {
+        if session.rootId == 0 {
+            // The account's details are still on their way (`/api/me`): there is no folder to ask for yet.
+            ProgressView().navigationTitle("Files")
+        } else {
+            FolderView(id: session.rootId, title: String(localized: "Files"), root: true, searching: searching)
+                .id(session.rootId)
+        }
+    }
 }
 
 extension View {
@@ -44,7 +71,6 @@ extension View {
             switch route {
             case .folder(let id, let name): FolderView(id: id, title: name)
             case .text(let node, let canEdit): TextFileView(node: node, canEdit: canEdit)
-            case .list(let kind): NodeListView(kind: kind)
             case .trash: TrashView()
             case .account: AccountView()
             case .devices: DevicesView()
@@ -83,6 +109,8 @@ struct FolderView: View {
     let title: String
     /// The top folder as the Files tab's first screen: its bar also carries the profile picture (Settings).
     var root = false
+    /// iOS 17: search results cover the top folder, so its bar buttons and "+" step aside.
+    var searching = false
 
     @Environment(Uploads.self) private var uploads
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -134,12 +162,15 @@ struct FolderView: View {
             }
             .onLiveChange(folders: [id]) { Task { await load() } }
             .toolbar {
-                if !actions.selecting {
+                if !actions.selecting && !searching {
                     viewButtons
                     if root { ProfileToolbarItem() }
                 }
             }
             .selectionMode(actions, items: shown, canModify: { _ in canEdit })
+            // iOS 17: results now cover this folder. A selection left underneath would keep its bar, acting on files
+            // nobody can see.
+            .onChange(of: searching) { _, on in if on && actions.selecting { actions.endSelection() } }
             #if DEBUG
             .task(id: id) { Screenshots.uploadTest(into: id, uploads) }
             .onReceive(NotificationCenter.default.publisher(for: .tour)) { note in
@@ -158,7 +189,7 @@ struct FolderView: View {
     }
 
     private var canEdit: Bool { listing?.canEdit ?? true }
-    private var showsAdd: Bool { canEdit && !actions.selecting }
+    private var showsAdd: Bool { canEdit && !actions.selecting && !searching }
 
     /// The folder as a list or a grid.
     @ViewBuilder
@@ -185,7 +216,7 @@ struct FolderView: View {
             .background(Color(.systemGroupedBackground))
             .animation(.default, value: jobs.map(\.id))
         } else {
-            List(selection: $actions.selection) {
+            List(selection: actions.ticked) {
                 if !jobs.isEmpty {
                     Section("Uploading") {
                         ForEach(jobs) { job in UploadRow(job: job) }
@@ -245,8 +276,10 @@ struct FolderView: View {
     }
 
     private func load() async {
+        let confirmed = actions.confirmed
         do {
             let fresh = try await API.shared.node(id)
+            actions.forget(confirmed)
             // Rows that came or went (upload, delete, a change on another device) slide in and out; the first load just shows.
             withAnimation(listing == nil ? nil : .default) {
                 listing = fresh

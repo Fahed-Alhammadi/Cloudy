@@ -150,7 +150,6 @@ final class API: @unchecked Sendable {
     func copy(_ id: Int64, to parentId: Int64) async throws { try await sendJSON("POST", "/api/nodes/\(id)/copy", ["parentId": parentId]) }
     func delete(_ id: Int64) async throws { try await send("DELETE", "/api/nodes/\(id)") }
     func setFavorite(_ id: Int64, _ fav: Bool) async throws { try await send(fav ? "POST" : "DELETE", "/api/nodes/\(id)/favorite") }
-    func recent() async throws -> [FileNode] { try await get("/api/recent") }
     func favorites() async throws -> [FileNode] { try await get("/api/favorites") }
     func search(_ q: String) async throws -> [FileNode] { try await get("/api/search?q=\(enc(q))") }
     func sharedWithMe() async throws -> [FileNode] { try await get("/api/shares/incoming") }

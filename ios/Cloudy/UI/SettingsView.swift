@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings, opened from the profile picture on Home, Files and Shared: a sheet with its own navigation and a Done
+/// Settings, opened from the profile picture on Files, Favorites and Shared: a sheet with its own navigation and a Done
 /// button. The account card on top opens the Account page, which holds everything about the account (details,
 /// password, devices, sign out, delete account); the rows below are grouped without header labels, like the Settings
 /// app, and About Cloudy has the last section to itself.
@@ -108,7 +108,7 @@ extension EnvironmentValues {
     }
 }
 
-/// The signed-in user's picture in the navigation bar of Home, Files and Shared: opens Settings.
+/// The signed-in user's picture in the navigation bar of Files, Favorites and Shared: opens Settings.
 struct ProfileToolbarItem: ToolbarContent {
     var body: some ToolbarContent {
         if #available(iOS 26, *) {
