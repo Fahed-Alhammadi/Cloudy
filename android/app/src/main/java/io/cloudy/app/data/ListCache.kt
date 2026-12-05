@@ -27,5 +27,25 @@ object ListCache {
     @Synchronized fun list(key: String): List<FileNode>? = lists[key]
     @Synchronized fun putList(key: String, items: List<FileNode>) { lists[key] = items; items.forEach { nodes[it.id] = it } }
 
+    /** A file or folder was deleted in the app: it leaves every listing kept here. */
+    @Synchronized fun forget(id: Long) {
+        nodes.remove(id)
+        folders.remove(id)
+        for ((key, l) in folders.entries.toList()) if (l.children?.any { it.id == id } == true) folders[key] = l.copy(children = l.children?.filter { it.id != id })
+        for ((key, l) in lists.entries.toList()) if (l.any { it.id == id }) lists[key] = l.filter { it.id != id }
+    }
+
+    /**
+     * Counts the stars set or removed in the app. The server sends no live update for a star, so the Favorites list
+     * reads itself again when this changes (also when the request ended after a rotation, in a screen that did not start it).
+     */
+    val stars = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    /** A star was set or removed in the app. A file that lost its star leaves the Favorites list kept here. */
+    @Synchronized fun starred(id: Long, on: Boolean) {
+        if (!on) lists["favorites"]?.let { l -> if (l.any { it.id == id }) lists["favorites"] = l.filter { it.id != id } }
+        stars.value++
+    }
+
     @Synchronized fun clear() { folders.clear(); nodes.clear(); lists.clear() }
 }

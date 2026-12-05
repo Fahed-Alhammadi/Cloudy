@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.IntentCompat
 import androidx.core.os.BundleCompat
@@ -22,8 +23,10 @@ import io.cloudy.app.ui.MainScreen
 
 // FragmentActivity (a ComponentActivity) because the app lock's BiometricPrompt needs one.
 class MainActivity : FragmentActivity() {
-    /** Files handed to us via "Share to Cloudy"; Home and every folder you can add to offer to upload them. */
+    /** Files handed to us via "Share to Cloudy"; every folder you can add to offers to upload them. */
     val sharedUris = mutableStateOf<List<Uri>>(emptyList())
+    /** Counts the shares that arrived while the app was open: each brings the Files tab to the front, where the offer is. */
+    private val shareArrivals = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +44,7 @@ class MainActivity : FragmentActivity() {
                 when {
                     user == null || Services.session.token == null -> LoginScreen()
                     locked -> LockScreen()
-                    else -> MainScreen(sharedUris)
+                    else -> MainScreen(sharedUris, shareArrivals.intValue)
                 }
             }
         }
@@ -68,15 +71,20 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShare(intent)
+        if (handleShare(intent)) shareArrivals.intValue++
     }
 
-    private fun handleShare(intent: Intent?) {
+    /** Answers whether the intent brought files. */
+    private fun handleShare(intent: Intent?): Boolean {
         // Only content:// URIs from other apps: a file:// URI could point at our own private files (the session token).
         val ok = { u: Uri -> u.scheme == ContentResolver.SCHEME_CONTENT && u.authority != "$packageName.files" }
-        when (intent?.action) {
-            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.takeIf(ok)?.let { sharedUris.value = listOf(it) }
-            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.filter(ok)?.takeIf { it.isNotEmpty() }?.let { sharedUris.value = it }
+        val uris = when (intent?.action) {
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.takeIf(ok)?.let { listOf(it) }
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.filter(ok)
+            else -> null
         }
+        if (uris.isNullOrEmpty()) return false
+        sharedUris.value = uris
+        return true
     }
 }

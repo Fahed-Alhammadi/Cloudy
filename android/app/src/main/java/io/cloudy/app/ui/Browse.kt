@@ -134,15 +134,12 @@ fun NodeGrid(items: List<FileNode>, onOpen: (FileNode) -> Unit, onActions: (File
     }
 }
 
-/**
- * One file as a tile: its picture (or type icon) with the name under it. In the grid and in Home's favorites strip
- * ([favoriteBadge] off there: every tile would carry the star).
- */
+/** One file as a tile in the grid: its picture (or type icon) with the name under it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun NodeTile(
+private fun NodeTile(
     node: FileNode, modifier: Modifier = Modifier, onOpen: () -> Unit, onActions: () -> Unit,
-    selecting: Boolean = false, isSelected: Boolean = false, favoriteBadge: Boolean = true,
+    selecting: Boolean = false, isSelected: Boolean = false,
 ) {
     val user by Services.session.user.collectAsStateWithLifecycle()
     val serverThumbs = user?.thumbnails == true
@@ -178,7 +175,7 @@ fun NodeTile(
             // Badges and the ⋮ button sit on small discs, so they stay readable on any photo.
             val disc = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
             val pinned = Services.offline.isPinned(node.id)
-            val starred = node.favorite && favoriteBadge
+            val starred = node.favorite
             if (starred || pinned) Row(Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(disc).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (starred) Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.size(16.dp))

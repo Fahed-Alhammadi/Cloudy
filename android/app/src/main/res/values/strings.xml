@@ -24,22 +24,14 @@
     <string name="username">Username</string>
     <string name="offline_saved_copy">Offline: showing the saved copy</string>
     <string name="open_with">Open with…</string>
-    <string name="tab_home">Home</string>
     <string name="tab_files">Files</string>
+    <string name="tab_favorites">Favorites</string>
     <string name="tab_shared">Shared</string>
     <string name="storage_used_of">%1$s of %2$s used</string>
     <string name="storage_used">%1$s used</string>
-    <!-- Home -->
-    <string name="search_your_files">Search your files</string>
-    <string name="favorites">Favorites</string>
-    <string name="see_all">See all</string>
-    <string name="group_today">Today</string>
-    <string name="group_this_week">This week</string>
-    <string name="group_earlier">Earlier</string>
-    <string name="home_empty_title">Add your first files</string>
-    <string name="home_empty_text">Tap + to upload photos, scan a document or create a folder.</string>
-    <string name="added_to_files">Added to Files</string>
-    <string name="show">Show</string>
+    <!-- The Favorites tab with nothing in it -->
+    <string name="favorites_empty_title">No favorites yet</string>
+    <string name="favorites_empty_text">Star a file or folder to find it here.</string>
     <!-- The two sides of the Shared tab -->
     <string name="shared_with_you_side">With you</string>
     <string name="shared_by_you_side">By you</string>
@@ -118,7 +110,6 @@
     <string name="read_only_folder">Read-only shared folder</string>
     <string name="uploading_name">Uploading %1$s (%2$d left)</string>
     <string name="upload_shared_here">Upload %1$d shared item(s) here</string>
-    <string name="upload_shared_to_files">Upload %1$d shared item(s) to Files</string>
     <string name="empty_folder_tap">Empty folder — tap + to upload</string>
     <string name="empty_folder">Empty folder</string>
     <string name="shared">Shared</string>

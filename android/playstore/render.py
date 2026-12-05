@@ -36,7 +36,7 @@ SCREENS = [
     ('grid', 'Photos', 'See your photos at a glance', 'Browse folders as a grid with thumbnails'),
     ('photos', 'Photo backup', 'New photos back up by themselves', 'Straight to your server, on Wi‑Fi only if you like'),
     ('sharing', 'Sharing', 'Share with people or with a link', 'Passwords and expiry dates keep links private'),
-    ('home', 'Home', 'Pick up where you left off', 'Your favorites and latest files, as soon as you open the app'),
+    ('favorites', 'Favorites', 'Your favorites, one tap away', 'Star the files and folders you use most'),
     ('shared', 'Shared', 'Everything shared with you', 'Folders and files from family and colleagues, in one place'),
     ('preview', 'Editor', 'Jot it down, wherever you are', 'Open and edit text and Markdown files'),
     ('dark', 'Dark theme', 'Easy on the eyes at night', 'Light and dark follow your device’s setting'),
@@ -197,14 +197,20 @@ FEATURE = page(1024, 500, f'''
 
 def blank_bottom(png, w, h):
     """True when the picture's last rows are plain white: headless Chrome now and then stops painting short of the
-    bottom edge. Read through sips (a 4-row BMP), so no imaging library is needed."""
+    bottom edge. Read through sips as a BMP, so no imaging library is needed. The whole picture is converted: a BMP
+    keeps its rows bottom-up, so the first rows of its data are the picture's last ones (sips' `--cropOffset` is not
+    honoured here: it cropped the middle rows, and a white strip went through)."""
     with tempfile.NamedTemporaryFile(suffix='.bmp', delete=False) as f:
         bmp = f.name
-    subprocess.run(['sips', '-c', '4', str(w), '--cropOffset', str(h - 4), '0', '-s', 'format', 'bmp', png, '--out', bmp],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(['sips', '-s', 'format', 'bmp', png, '--out', bmp], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     data = open(bmp, 'rb').read()
     os.unlink(bmp)
-    return all(b == 255 for b in data[int.from_bytes(data[10:14], 'little'):])
+    start = int.from_bytes(data[10:14], 'little')
+    width, height = (int.from_bytes(data[i:i + 4], 'little', signed=True) for i in (18, 22))
+    bpp = int.from_bytes(data[28:30], 'little') // 8
+    row = (bpp * width + 3) // 4 * 4  # rows are padded to four bytes
+    first = start if height > 0 else start + (abs(height) - 4) * row  # top-down when the height is negative
+    return all(b == 255 for r in range(4) for b in data[first + r * row:first + r * row + bpp * width])
 
 
 def render(html, out, w, h, scale=1):

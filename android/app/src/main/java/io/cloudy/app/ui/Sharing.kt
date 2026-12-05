@@ -46,7 +46,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -92,12 +91,7 @@ import java.time.format.FormatStyle
 @Composable
 fun SharedScreen(nav: NavController) {
     var sharedByYou by rememberSaveable { mutableStateOf(false) }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.tab_shared)) }, actions = {
-            // With the rail at the side, the picture is at the rail's bottom instead.
-            if (!hasRail()) ProfileButton(Modifier.padding(end = 4.dp)) { nav.navigate("settings") }
-        })
-    }) { pad ->
+    Scaffold(topBar = { TabTopBar(stringResource(R.string.tab_shared), nav) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             // Both halves the same width, across the screen on a phone and no wider than a form on a tablet.
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
