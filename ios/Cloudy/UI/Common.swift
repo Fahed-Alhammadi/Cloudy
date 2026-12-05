@@ -3,11 +3,34 @@ import UniformTypeIdentifiers
 
 // MARK: - Formatting
 
-func formatSize(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+/// Sizes count in 1024s and print as on Android and the web (`formatSize` in Common.kt and ui.js): "287 B", "180 KB",
+/// "1.1 MB". One decimal below 10, none from there. `ByteCountFormatter` counted in 1000s, so the same file and the
+/// same quota read differently on the iPhone.
+func formatSize(_ bytes: Int64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"]
+    var n = Double(bytes)
+    var i = 0
+    while n >= 1024 && i < units.count - 1 { n /= 1024; i += 1 }
+    if i == 0 { return "\(bytes) B" }
+    // Halves round up, as on Android and the web ("%.0f" alone rounds 312.5 to 312: the others say 313).
+    let shown = n < 10 ? (n * 10).rounded() / 10 : n.rounded()
+    return String(format: n < 10 ? "%.1f %@" : "%.0f %@", locale: Locale(identifier: "en_US_POSIX"), shown, units[i])
+}
 
-func formatDate(_ d: Date?) -> String {
+/// "9 Nov", the day without its year.
+private let dayMonth: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "d MMM"
+    return f
+}()
+
+/// Short date for lists, the same as Android's `formatWhen`: the time today, "9 Nov" this year, the full date for
+/// other years.
+func formatDate(_ d: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
     guard let d else { return "" }
-    return Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(date: .abbreviated, time: .omitted)
+    if calendar.isDate(d, inSameDayAs: now) { return d.formatted(date: .omitted, time: .shortened) }
+    if calendar.component(.year, from: d) == calendar.component(.year, from: now) { return dayMonth.string(from: d) }
+    return d.formatted(date: .abbreviated, time: .omitted)
 }
 
 // MARK: - File types

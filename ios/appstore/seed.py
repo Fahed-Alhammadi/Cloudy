@@ -37,9 +37,9 @@ def session(user, pw):
 
 
 admin = session('admin', ADMIN_PW)
-# 50 GB as iOS shows it (decimal); for Android captures set 53687091200 (Android shows binary units).
+# 50 GB as every app and the web show it: they all count in 1024s (the iPhone app too, since the 2026-12 restructure).
 for uid, name in [(USER, NAME), ('daniel', 'Daniel Okafor'), ('elena', 'Elena Rossi')]:
-    req('POST', '/api/admin/users', {'id': uid, 'password': PW, 'displayName': name, 'quotaBytes': 50_000_000_000 if uid == USER else None}, cookie=admin)
+    req('POST', '/api/admin/users', {'id': uid, 'password': PW, 'displayName': name, 'quotaBytes': 50 * 1024 ** 3 if uid == USER else None}, cookie=admin)
 me = session(USER, PW)
 dan = session('daniel', PW)
 root = req('GET', '/api/me', cookie=me)['rootId']
@@ -145,7 +145,7 @@ req('POST', f'/api/nodes/{travel}/shares', {'type': 'link', 'password': 'lisbon2
 dan_root = req('GET', '/api/me', cookie=dan)['rootId']
 team = req('POST', f'/api/nodes/{dan_root}/folders', {'name': 'Team photos'}, cookie=dan)['id']
 req('POST', f'/api/nodes/{team}/shares', {'type': 'user', 'shareWith': USER}, cookie=dan)
-# More shared with Sarah, so the Shared tab (Android) is not a single row.
+# More shared with Sarah, so the Shared tab is not a single row.
 ele = session('elena', PW)
 ele_root = req('GET', '/api/me', cookie=ele)['rootId']
 for cookie, parent, name, edit in [(ele, ele_root, 'Recipes', True), (dan, dan_root, 'Office move 2027', False)]:

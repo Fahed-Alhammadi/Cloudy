@@ -3,20 +3,25 @@ import SwiftUI
 import UIKit
 
 /// Debug builds only: opens a screen from the launch environment so App Store screenshots can be taken without
-/// tapping (see ios/appstore/README.md). `CLOUDY_OPEN` = `folder:<id>:<name>`, `text:<id>:<name>` or `share:<id>:<name>`
-/// (a folder's share sheet).
+/// tapping (see ios/appstore/README.md). `CLOUDY_TAB` = 0 Home, 1 Files, 2 Shared, 3 Search. `CLOUDY_OPEN` =
+/// `folder:<id>:<name>`, `text:<id>:<name>` or `share:<id>:<name>` (a folder's share sheet), on the Files tab.
 /// `CLOUDY_TOUR` = `<folder id>:<folder name>:<text file id>:<text file name>` plays a scripted ~20 s walk
 /// through the app for the App Store preview video; screens follow it via `.tour` notifications.
 /// `CLOUDY_SCRIPT` = `<seconds>:<step>;…` plays any steps, to look at states and motion without tapping:
-/// `tab:<n>`, `folder:<id>:<name>`, `text:<id>:<name>`, `route:recent|favorites|shared|links|trash|devices`, `pop`, `grid` (list ↔ grid), `sort:name|date|size|flip`,
-/// `select:<n>` (multi-select with the first n files ticked), `done`, `landscape`, `portrait`.
-/// Example: `2:tab:1;1:tab:2;1:landscape`.
+/// `tab:<n>`, `folder:<id>:<name>` and `text:<id>:<name>` (on the Files tab), `route:favorites` (on Home),
+/// `settings` (the Settings sheet), `route:account|trash|about|devices|password` (that screen inside Settings), `close`
+/// (the sheet), `shared:with|by` (the Shared tab's side), `search:<text>`, `pop` (every stack back to its first screen),
+/// `grid` (list ↔ grid), `sort:name|date|size|flip`, `select:<n>` (multi-select with the first n files ticked), `done`,
+/// `landscape`, `portrait`.
+/// Example: `2:tab:1;1:tab:2;1:route:account;2:close;1:landscape`.
 /// `CLOUDY_LANDSCAPE=1` starts rotated, `CLOUDY_LOCK=1` shows the app-lock screen (and keeps it), `CLOUDY_ICONS=1` shows
-/// one row per file type, `CLOUDY_LOGIN_ERROR=<text>` shows the sign-in screen with that error.
+/// one row per file type, `CLOUDY_LOGIN_ERROR=<text>` shows the sign-in screen with that error, `CLOUDY_LEGACY_TABS=1`
+/// shows the iOS 17 layout (no Search tab: Home has the search field) on a newer system.
 enum Screenshots {
     private static let env = ProcessInfo.processInfo.environment
 
-    static func filesPath() -> (path: [Route], share: FileNode?) {
+    /// What `CLOUDY_OPEN` asks for: the Files tab's path, or the folder whose share sheet opens.
+    private static let open: (path: [Route], share: FileNode?) = {
         guard let open = env["CLOUDY_OPEN"] else { return ([], nil) }
         let parts = open.split(separator: ":", maxSplits: 2).map(String.init)
         guard parts.count == 3, let id = Int64(parts[1]) else { return ([], nil) }
@@ -26,10 +31,20 @@ enum Screenshots {
         case "share": return ([], FileNode(id: id, name: parts[2], isDir: true))
         default: return ([], nil)
         }
+    }()
+    static var openPath: [Route] { open.path }
+    static var shareOnOpen: FileNode? { open.share }
+
+    /// `CLOUDY_TAB`, else Files when `CLOUDY_OPEN` opens something there, else Home.
+    static var firstTab: AppTab {
+        if let tab = env["CLOUDY_TAB"].flatMap(Int.init).flatMap(AppTab.init) { return tab == .search && legacyTabs ? .home : tab }
+        return env["CLOUDY_OPEN"] != nil ? .files : .home
     }
 
+    static var legacyTabs: Bool { env["CLOUDY_LEGACY_TABS"] != nil }
+
     /// `CLOUDY_UPLOAD_TEST=[single:]<count>x<bytes>[,<count>x<bytes>…]`: uploads that many generated files of that size
-    /// into the first folder shown (the photo picker and file importer can't be scripted); `single:` sends each on its
+    /// into the first folder shown, which is the top folder on Home (the photo picker and file importer can't be scripted); `single:` sends each on its
     /// own, as with a server before 2.3. Each file starts with its own name. Logs "CLOUDY_UPLOAD_TEST done: … s" once
     /// none is left running. `CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second after the start.
     @MainActor static func uploadTest(into folder: Int64, _ uploads: Uploads) {
@@ -117,7 +132,14 @@ enum Screenshots {
 
     enum Step {
         case tab(Int)
+        /// A tab's path (the tab comes to the front).
+        case home([Route])
         case files([Route])
+        case shared(SharedSide)
+        case search(String)
+        /// The Settings sheet with this path; nil closes it.
+        case settings([Route]?)
+        case pop
         case share(FileNode?)
         case type(String)
         case grid
@@ -143,9 +165,15 @@ enum Screenshots {
             case "folder": step = .files([.folder(Int64(arg) ?? 0, name)])
             case "text": step = .files([.text(FileNode(id: Int64(arg) ?? 0, name: name, isDir: false))])
             case "route":
-                let routes: [String: Route] = ["links": .links, "trash": .trash, "devices": .devices, "password": .password, "about": .about]
-                step = (ListKind(rawValue: arg).map { .list($0) } ?? routes[arg]).map { .files([$0]) }
-            case "pop": step = .files([])
+                // Account, and what is reached through it, are screens of the Settings sheet.
+                let inSettings: [String: [Route]] = ["account": [.account], "trash": [.trash], "about": [.about],
+                                                     "devices": [.account, .devices], "password": [.account, .password]]
+                step = arg == "favorites" ? .home([.list(.favorites)]) : inSettings[arg].map { .settings($0) }
+            case "settings": step = .settings([])
+            case "close": step = .settings(nil)
+            case "shared": step = .shared(arg == "by" ? .byYou : .withYou)
+            case "search": step = .search(name.isEmpty ? arg : arg + ":" + name)
+            case "pop": step = .pop
             case "grid": step = .grid
             case "sort": step = .sort(arg)
             case "select": step = .select(Int(arg) ?? 1)
@@ -165,15 +193,15 @@ enum Screenshots {
         guard p.count >= 4, let folderId = Int64(p[0]), let textId = Int64(p[2]) else { return }
         let folder = FileNode(id: folderId, name: p[1], isDir: true)
         let text = FileNode(id: textId, name: p[3], isDir: false)
+        // Home → a folder in Files → its share sheet → Shared → Home → typing in the note.
         let script: [(Double, Step)] = [
             (2.5, .files([.folder(folderId, p[1])])),
             (3.0, .share(folder)),
             (3.5, .share(nil)),
             (1.0, .files([])),
-            (1.0, .tab(1)),
-            (2.5, .tab(2)),
-            (2.5, .tab(0)),
-            (0.7, .files([.text(text)])),
+            (1.0, .tab(AppTab.shared.rawValue)),
+            (2.5, .tab(AppTab.home.rawValue)),
+            (2.5, .files([.text(text)])),
             (1.5, .type("\n## Call\n- Amira about the launch")),
         ]
         for (wait, step) in script {

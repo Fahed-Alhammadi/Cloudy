@@ -42,7 +42,10 @@ struct RootView: View {
         // The lock lives in its own window above everything, including sheets, the share sheet and Quick Look,
         // which are presented above the root view and would otherwise stay visible and usable while "locked".
         .onChange(of: locked, initial: true) { _, l in LockWindow.shared.set(visible: l && session.isLoggedIn, unlock: unlock) }
-        .onChange(of: session.isLoggedIn) { _, on in LockWindow.shared.set(visible: locked && on, unlock: unlock) }
+        .onChange(of: session.isLoggedIn) { _, on in
+            LockWindow.shared.set(visible: locked && on, unlock: unlock)
+            if !on { ListMemory.clear() } // the next account starts with its own lists
+        }
         // "Cloudy" in the Files app exists while signed in, except with the app lock on: the Files app would open the
         // same files without Face ID.
         // While the Keychain can't be read nobody knows whether the account is signed in: the location stays as it is

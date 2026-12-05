@@ -1,7 +1,7 @@
 import Foundation
 import LocalAuthentication
 
-/// More → App lock: Face ID, Touch ID or the passcode when coming back to Cloudy, and before "Share to Cloudy" shows
+/// Settings → App lock: Face ID, Touch ID or the passcode when coming back to Cloudy, and before "Share to Cloudy" shows
 /// folders or uploads. The switch is kept in the App Group, where the share extension can read it: it used to live in
 /// the app's own settings, so with the lock on anyone holding the unlocked iPhone could still browse the folders and
 /// upload from another app's share sheet.

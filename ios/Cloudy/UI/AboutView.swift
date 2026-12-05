@@ -14,7 +14,7 @@ private let feedbackURL = URL(string: "https://github.com/Fahed-Alhammadi/Cloudy
 /// Opens the App Store's review sheet (6826676331 = the app's App Store Connect id for io.cloudy.app).
 private let rateURL = URL(string: "https://apps.apple.com/app/id6826676331?action=write-review")!
 
-/// More → About Cloudy. One bold element: the website's night-sky panel with the logo, name, copyright line (the README's
+/// Settings → About Cloudy. One bold element: the website's night-sky panel with the logo, name, copyright line (the README's
 /// footer) and version; below it Help, Send feedback and Rate Cloudy, then the website and the privacy policy.
 struct AboutView: View {
     var body: some View {
