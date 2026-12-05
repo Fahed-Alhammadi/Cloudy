@@ -7,6 +7,10 @@ enum Route: Hashable {
     /// `canEdit`: the user may save changes (false in read-only shares, where saving would get a 403).
     case text(FileNode, canEdit: Bool = true)
     case trash
+    /// Settings → Available offline: the files and folders kept on this iPhone.
+    case offline
+    /// Settings → Photo backup.
+    case backup
     case account
     case devices
     case password
@@ -72,6 +76,8 @@ extension View {
             case .folder(let id, let name): FolderView(id: id, title: name)
             case .text(let node, let canEdit): TextFileView(node: node, canEdit: canEdit)
             case .trash: TrashView()
+            case .offline: OfflineView()
+            case .backup: BackupView()
             case .account: AccountView()
             case .devices: DevicesView()
             case .password: ChangePasswordView()
@@ -126,6 +132,10 @@ struct FolderView: View {
     @State private var orderedBy: FolderOrder?
     @State private var settled = true // false for a moment after list ↔ grid, see below
     @State private var loadError: String?
+    /// The server can't be reached and this folder is kept offline: `listing` is the saved one, shown read-only.
+    @State private var offline = false
+    /// Counts the loads: only the newest one's answer is shown.
+    @State private var asked = 0
     @State private var actions = FileActions()
 
     var body: some View {
@@ -149,15 +159,18 @@ struct FolderView: View {
                 } else if listing == nil {
                     ProgressView()
                 } else if shown.isEmpty && uploads.jobs(in: id).isEmpty {
-                    ContentUnavailableView("This folder is empty", systemImage: "folder",
-                                           description: Text("Tap + to upload files or create a folder."))
+                    if offline {
+                        ContentUnavailableView("This folder is empty", systemImage: "folder") // nothing can be added now
+                    } else {
+                        ContentUnavailableView("This folder is empty", systemImage: "folder",
+                                               description: Text("Tap + to upload files or create a folder."))
+                    }
                 }
             }
             .navigationTitle(title)
             .refreshable { await load() }
             .task {
                 actions.changed = { await load() }
-                actions.canModify = { _ in canEdit } // read-only shares: no rename, move or delete (like web and Android)
                 await load()
             }
             .onLiveChange(folders: [id]) { Task { await load() } }
@@ -188,7 +201,8 @@ struct FolderView: View {
         .addMenu(to: id, actions: actions, shows: showsAdd)
     }
 
-    private var canEdit: Bool { listing?.canEdit ?? true }
+    /// Nothing can be changed while the saved copy is showing: no "+", no rename, move or delete.
+    private var canEdit: Bool { !offline && (listing?.canEdit ?? true) }
     private var showsAdd: Bool { canEdit && !actions.selecting && !searching }
 
     /// The folder as a list or a grid.
@@ -199,9 +213,8 @@ struct FolderView: View {
         if grid {
             ScrollView {
                 VStack(spacing: 12) {
-                    if listing?.perm == "read" {
-                        Label("Shared with you as read-only", systemImage: "lock")
-                            .font(.footnote).foregroundStyle(.secondary)
+                    if offline || listing?.perm == "read" {
+                        notes.font(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(jobs) { job in UploadRow(job: job).transition(.opacity) }
@@ -227,14 +240,20 @@ struct FolderView: View {
                         FileRow(node: node, actions: actions)
                     }
                 } header: {
-                    if listing?.perm == "read" {
-                        Label("Shared with you as read-only", systemImage: "lock").textCase(nil)
-                    }
+                    if offline || listing?.perm == "read" { notes.textCase(nil) }
                 }
             }
             .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
             .scrollContentBackground(.hidden) // the grouped gray behind stays when the folder is empty
             .animation(.default, value: jobs.map(\.id))
+        }
+    }
+
+    /// The lines above the files: the saved copy is showing, and/or the folder is a read-only share.
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if offline { Label("Offline — showing saved copy", systemImage: "wifi.slash") }
+            if listing?.perm == "read" { Label("Shared with you as read-only", systemImage: "lock") }
         }
     }
 
@@ -275,21 +294,49 @@ struct FolderView: View {
         .menuActionDismissBehavior(.disabled)
     }
 
+    /// Whether the rows' menus and swipes offer rename, move and delete: not in a read-only share (like web and
+    /// Android) and not while the saved copy is showing. Set with the answer itself each time the folder loads: a
+    /// closure that read this screen's state gave the rows what the state was when the screen opened (SwiftUI hands a
+    /// captured view its first values while rows are being drawn), so read-only folders offered all three.
+    private func allow(_ modify: Bool) {
+        actions.canModify = { _ in modify }
+    }
+
     private func load() async {
         let confirmed = actions.confirmed
+        asked += 1
+        let turn = asked
         do {
             let fresh = try await API.shared.node(id)
+            guard turn == asked else { return } // a newer load is on its way: its answer counts
             actions.forget(confirmed)
             // Rows that came or went (upload, delete, a change on another device) slide in and out; the first load just shows.
             withAnimation(listing == nil ? nil : .default) {
                 listing = fresh
+                offline = false
                 reorder()
             }
+            allow(fresh.canEdit)
             loadError = nil
+            Offline.shared.loaded(fresh) // a folder kept offline: its saved listing follows
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch {
-            loadError = errorText(error)
+            // (An older load failing after a newer one got through must not put the saved copy over its answer.)
+            guard turn == asked else { return }
+            // The server can't be reached: show the folder as it was saved for offline use, if it was.
+            if serverUnreachable(error), let saved = await Offline.shared.savedListing(id) {
+                guard turn == asked else { return }
+                withAnimation(listing == nil ? nil : .default) {
+                    listing = saved
+                    offline = true
+                    reorder()
+                }
+                allow(false)
+                loadError = nil
+            } else {
+                loadError = errorText(error)
+            }
         }
     }
 }

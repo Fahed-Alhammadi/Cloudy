@@ -49,6 +49,21 @@
 	<string>Cloudy uses the camera only when you scan a document to upload it as a PDF.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Cloudy saves photos and videos you choose to your photo library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Cloudy reads your photos and videos to back them up to your server when you turn on Photo backup.</string>
+	<!-- Photo backup needs all photos; with access to some only, iOS would otherwise ask "Select more photos" by itself at
+	     start. The Photo backup page says what is needed and links to the Settings app instead. -->
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
+	<!-- Keeps the files made "Available offline" current while the app is closed (Data/Offline.swift, OfflineRefresh). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>io.cloudy.app.offline</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

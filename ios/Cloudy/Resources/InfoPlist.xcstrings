@@ -74,6 +74,18 @@
           }
         }
       }
+    },
+    "NSPhotoLibraryUsageDescription" : {
+      "comment" : "Privacy - Photo Library Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Cloudy reads your photos and videos to back them up to your server when you turn on Photo backup."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

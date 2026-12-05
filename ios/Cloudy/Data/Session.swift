@@ -36,7 +36,9 @@ final class Session {
             server = s
             API.shared.server = s
             API.shared.token = t
-            user = User(id: "")
+            // The profile saved by an earlier launch stays until the fresh one arrives, so the app can also be started
+            // while the server is down (to look at what is kept offline).
+            if user == nil { user = User(id: "") }
             waitingForKeychain = false
             Task { await refresh() }
         }
@@ -90,6 +92,10 @@ final class Session {
 
     func signIn(server: String, token: String, user: User) {
         waitingForKeychain = false
+        // Another account (or server: node ids are per server) signed in here before: its offline copies go.
+        Offline.shared.signedIn(server: server, user: user.id)
+        // And its photo backup, before the new sign-in is stored where the backup extension reads it.
+        MainActor.assumeIsolated { Backup.shared.signedIn(server: server, user: user) }
         self.server = server
         Session.sharedDefaults.set(server, forKey: "server")
         Keychain.set("token", token)
@@ -103,15 +109,23 @@ final class Session {
         // The Files extension maps the root folder to the location itself.
         if let root = user.rootId { Session.sharedDefaults.set(root, forKey: "rootId") }
         self.user = user
+        // Also when the account's details arrive later than the sign-in itself.
+        Offline.shared.signedIn(server: server, user: user.id)
+        // Photo backup also notes what this server can do (`/api/me` tells).
+        MainActor.assumeIsolated { Backup.shared.signedIn(server: server, user: user) }
     }
 
     func refresh() async {
         if let me = try? await API.shared.me() { await MainActor.run { update(me) } }
     }
 
-    /// `revoke`: also invalidate the token on the server (not when the server already rejected it).
+    /// `revoke`: also invalidate the token on the server (not when the server already rejected it). That is the user's
+    /// own "Sign out", which also removes the files kept offline and switches photo backup off; a sign-out forced by
+    /// the server (it answered 401) keeps both for when the same account signs in again. Photo backup's list of what
+    /// was uploaded stays in both cases, until another account signs in (`Backup.signedOut`).
     func signOut(revoke: Bool = true) {
         guard user != nil || waitingForKeychain else { return }
+        if revoke { Offline.shared.clearAll() }
         // The revoke request gets the token explicitly: `API.shared.token` is cleared below, before the task runs
         // (it used to go out without one, so the server kept the device signed in). The Keychain entry goes now, so a
         // quick sign-in again can't have its new token deleted by this task.
@@ -128,5 +142,7 @@ final class Session {
         FileCache.clear()
         Task { await Thumbnails.shared.clear() }
         Task { await Avatars.shared.clear() }
+        // Nothing is uploaded while signed out; the user's own sign-out also switches photo backup off.
+        MainActor.assumeIsolated { Backup.shared.signedOut(byUser: revoke) }
     }
 }

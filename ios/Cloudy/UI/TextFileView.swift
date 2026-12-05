@@ -19,16 +19,20 @@ struct TextFileView: View {
     /// The version the text was read from: sent with Save, so a newer save by someone else is not replaced unseen.
     @State private var etag: String?
     @State private var changedElsewhere = false
+    /// The server can't be reached and the file is kept offline: the saved copy is shown, read-only.
+    @State private var offlineCopy = false
 
     private var dirty: Bool { saved != nil && text != saved }
 
     var body: some View {
         Group {
-            if saved != nil && (readOnly || !canEdit) {
+            if saved != nil && (readOnly || !canEdit || offlineCopy) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Group {
-                            if !canEdit {
+                            if offlineCopy {
+                                Label("Offline: showing the saved copy", systemImage: "wifi.slash")
+                            } else if !canEdit {
                                 Label("Shared with you as read-only", systemImage: "lock")
                             } else {
                                 Label("This file isn't UTF-8 text, so it can only be viewed here.", systemImage: "lock")
@@ -86,7 +90,10 @@ struct TextFileView: View {
         }
         .interactiveDismissDisabled(dirty)
         .task {
-            actions.canModify = { _ in canEdit } // no rename, move or delete in a read-only share either
+            // No rename, move or delete in a read-only share, nor while the saved copy is showing (set again when
+            // this screen comes back from one of its sheets).
+            let modify = canEdit && !offlineCopy
+            actions.canModify = { _ in modify }
             // Deleted from its own menu: the file is in the trash now, so leave the editor.
             actions.changed = { if actions.gone.contains(node.id) { dismiss() } }
             await load()
@@ -103,7 +110,8 @@ struct TextFileView: View {
     }
 
     private func load() async {
-        guard saved == nil else { return }
+        // Loaded once; the saved copy shown for want of a connection gives way to the server's when it answers.
+        guard saved == nil || offlineCopy else { return }
         do {
             // Read before the text (the listing this screen came from may be old): if the file changes between the
             // two requests, Save asks; the other order would overwrite that change.
@@ -113,9 +121,24 @@ struct TextFileView: View {
             text = t
             saved = t
             readOnly = !utf8
+            if offlineCopy {
+                offlineCopy = false
+                actions.canModify = { _ in canEdit }
+            }
             loadError = nil
         } catch {
-            loadError = errorText(error)
+            // No connection: a file kept offline opens from its saved copy, to read.
+            if offlineCopy { return } // still no connection: the saved copy stays
+            if serverUnreachable(error), let kept = await Offline.shared.savedText(node.id) {
+                text = kept.text
+                saved = kept.text
+                readOnly = !kept.utf8
+                offlineCopy = true
+                actions.canModify = { _ in false } // nor while the saved copy is showing
+                loadError = nil
+            } else {
+                loadError = errorText(error)
+            }
         }
     }
 

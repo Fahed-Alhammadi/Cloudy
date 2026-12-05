@@ -350,3 +350,108 @@ struct TrashView: View {
         do { items = try await API.shared.trash(); loadError = nil } catch { loadError = errorText(error) }
     }
 }
+
+/// Settings → Available offline: the files and folders kept on this iPhone ("Make available offline" in their menu),
+/// as a list like any other. Each comes from the server or, when it can't be reached, as it was last seen.
+struct OfflineView: View {
+    /// nil until the first load.
+    @State private var nodes: [FileNode]?
+    @State private var asked = 0
+    @State private var actions = FileActions()
+    private let offline = Offline.shared
+
+    var body: some View {
+        List(shown, selection: actions.ticked) { node in
+            FileRow(node: node, actions: actions)
+        }
+        .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
+        .overlay {
+            if nodes == nil {
+                ProgressView()
+            } else if shown.isEmpty {
+                ContentUnavailableView("Nothing kept offline", systemImage: "arrow.down.circle",
+                                       description: Text("Choose “Make available offline” in a file's or folder's menu to keep a copy on this iPhone."))
+            }
+        }
+        .groupedBackground()
+        .navigationTitle("Available offline")
+        // Shown inside the Settings sheet, whose pages all have the small title.
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task {
+            actions.changed = { await load() }
+            await load()
+        }
+        // Something was pinned on a screen above this one (a folder opened from here): it gets its row.
+        .onChange(of: offline.pinned) { old, new in
+            if !new.isSubset(of: old) { Task { await load() } }
+        }
+        .fileActions(actions)
+        .selectionMode(actions, items: shown, canModify: actions.canModify)
+    }
+
+    /// Only what is pinned right now: "Remove offline copy" changes the pinned set and with it this list in the same
+    /// step, before anything is asked of the disk or the server. (A row that stays in a List's data after it left the
+    /// screen crashes the next reload.) Files moved to the trash leave at once too (`actions.gone`).
+    private var shown: [FileNode] {
+        (nodes ?? []).filter { offline.pinned.contains($0.id) && !actions.gone.contains($0.id) }
+    }
+
+    /// What the server (or the saved state) says about one pinned item.
+    private enum Found {
+        case live(FileNode)
+        /// As last seen: the server didn't answer.
+        case saved(FileNode)
+        /// The server says it is gone (deleted, or no longer shared).
+        case gone(Int64)
+        case unknown
+    }
+
+    private func load() async {
+        asked += 1
+        let turn = asked
+        let confirmed = actions.confirmed
+        await offline.ready()
+        let ids = offline.pinned
+        // Asked one by one, at the same time.
+        let found: [Found] = await withTaskGroup(of: Found.self) { group in
+            for id in ids {
+                group.addTask {
+                    do {
+                        return .live(try await API.shared.node(id).node)
+                    } catch let e as APIError where e.status == 404 && e.said {
+                        return .gone(id)
+                    } catch {
+                        return Offline.shared.savedNode(id).map { .saved($0) } ?? .unknown
+                    }
+                }
+            }
+            var all: [Found] = []
+            for await one in group { all.append(one) }
+            return all
+        }
+        guard turn == asked else { return } // a newer load is on its way: its answer counts
+        var fresh: [FileNode] = [], kept = Set<Int64>(), gone = Set<Int64>()
+        for one in found {
+            switch one {
+            case .live(let n): fresh.append(n)
+            case .saved(let n): fresh.append(n); kept.insert(n.id)
+            case .gone(let id): gone.insert(id)
+            case .unknown: break
+            }
+        }
+        actions.forget(confirmed)
+        // Others' files: their folder isn't ours to change. Rows shown as last seen (the server didn't answer for
+        // them): nothing about them can be changed now. Set with this answer, not read from the screen's state later
+        // (a closure gets the state's first values while rows are drawn).
+        let me = Session.shared.user?.id
+        actions.canModify = { $0.owner == me && !kept.contains($0.id) }
+        withAnimation(nodes == nil ? nil : .default) {
+            nodes = FolderOrder(by: .name, descending: false).sorted(fresh)
+        }
+        // Gone from the server: not listed. The pin and the copy go with a refresh, which first makes sure that it is
+        // the server answering (`Offline.confirmGone`); taking the "not found" at its word here emptied the list when
+        // something else answered at the server's address.
+        if !gone.isEmpty { Task.detached(priority: .utility) { _ = try? await Offline.shared.sync() } }
+    }
+}

@@ -24,6 +24,8 @@ targets:
         embed: true
       - target: CloudyFiles
         embed: true
+      - target: CloudyBackup
+        embed: true
     entitlements:
       path: Cloudy/Cloudy.entitlements
       properties:
@@ -92,4 +94,28 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+  # Photo backup while the app is closed (iOS 27+): PhotoKit's background upload extension. It gives photos to the
+  # system as upload jobs; the system sends them to the server with the app's device token. An ExtensionKit extension
+  # (Xcode's "Generic Extension"), embedded in Extensions/. The app runs on iOS 17: older systems never start it.
+  CloudyBackup:
+    type: extensionkit-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: CloudyBackup
+      - path: Cloudy/Data/BackupStore.swift
+      - path: Cloudy/Data/Keychain.swift
+    entitlements:
+      path: CloudyBackup/CloudyBackup.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.cloudy.app]
+        keychain-access-groups: [$(AppIdentifierPrefix)io.cloudy.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cloudy.app.backup
+        PRODUCT_NAME: CloudyBackup
+        INFOPLIST_FILE: CloudyBackup/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
         ENABLE_USER_SCRIPT_SANDBOXING: YES

@@ -34,6 +34,11 @@ struct MainView: View {
             .task(id: phase == .active) {
                 guard phase == .active else { return }
                 await session.refresh()
+                // Offline copies follow the server: at most every 15 minutes, not on mobile data. Not part of this
+                // task, which ends when the app leaves the screen.
+                Task.detached(priority: .utility) { await Offline.shared.refresh() }
+                // Photo backup looks for new photos (as often, and by its own rules about mobile data).
+                Backup.shared.activated()
                 await Live.run()
             }
             #if DEBUG

@@ -1,6 +1,5 @@
-• The tabs are now Files, Favorites and Shared. The app opens on your files, and Favorites has its own tab: star a file or folder to find it there. The Recent list is gone.
-• Shared shows both sides in one tab: With you and By you.
-• Search looks through every folder at once.
-• Settings and your account (password, devices, sign out, delete account) open from your profile picture, at the top of Files, Favorites and Shared.
-• File sizes and dates now read the same as on the web.
-• Many small files, such as a pick of photos or a folder's worth of documents, upload much faster: Cloudy sends them together instead of one by one (needs server 2.3 or later).
+• New: Photo backup. Settings → Photo backup uploads the photos and videos on your iPhone to a folder on your server, on Wi-Fi only if you like. On iOS 27 it also uploads while Cloudy is closed (needs server 2.5 or later); on earlier versions it uploads when you open Cloudy.
+• New: Available offline. Choose "Make available offline" on a file or folder to keep a copy on your iPhone. They open without a connection, and Settings → Available offline lists them all.
+• Without a connection, the folders you keep offline still open, from their saved copy.
+• Opening Cloudy away from your server's network no longer signs you out.
+• The tabs are Files, Favorites and Shared, and Settings and your account open from your profile picture.

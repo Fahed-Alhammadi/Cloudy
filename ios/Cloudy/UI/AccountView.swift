@@ -69,7 +69,7 @@ struct AccountView: View {
                 .disabled(deletePassword.isEmpty)
             Button("Cancel", role: .cancel) { deletePassword = "" }
         } message: {
-            Text("This permanently deletes your account and everything in it: files (including trash and versions), shares and links, and devices. Files downloaded to this iPhone are removed too. It can’t be undone.")
+            Text("This permanently deletes your account and everything in it: files (including trash and versions), shares and links, and devices. Files kept offline on this iPhone are removed too. It can’t be undone.")
         }
         .alert("Couldn’t delete your account", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -85,6 +85,8 @@ struct AccountView: View {
         defer { deleting = false }
         do {
             try await API.shared.deleteAccount(password: password)
+            Offline.shared.clearAll() // the account's files kept on this iPhone go with it
+            Backup.shared.clearAll() // and its photo backup
             session.signOut(revoke: false) // the token died with the account
         } catch let e as APIError where e.status == 404 { // servers before 1.12 have no self-service deletion
             deleteError = String(localized: "This server can’t delete accounts yet. Ask its operator to update Cloudy or to delete your account.")

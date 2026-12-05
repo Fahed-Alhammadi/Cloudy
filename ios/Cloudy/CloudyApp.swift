@@ -8,6 +8,9 @@ struct CloudyApp: App {
     init() {
         AppLock.migrate() // before any view reads the switch
         FileCache.pruneInBackground()
+        // Background tasks are registered before the app has finished launching (iOS refuses them later).
+        OfflineRefresh.register()
+        _ = Offline.shared // starts reading what is kept offline
     }
 
     var body: some Scene {
@@ -62,7 +65,11 @@ struct RootView: View {
             if p == .active { session.retryKeychain() }
             // Lock on leaving the app; the lock screen also hides content in the app switcher.
             // Only prompt when coming back from the background: Face ID itself makes the app inactive.
-            if p == .background { wasBackground = true; if appLock { locked = true } }
+            if p == .background {
+                wasBackground = true
+                if appLock { locked = true }
+                OfflineRefresh.schedule() // keeps offline copies current while the app is closed
+            }
             if p == .active && wasBackground {
                 wasBackground = false
                 if locked { unlock() }
