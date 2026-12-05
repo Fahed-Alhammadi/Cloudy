@@ -51,7 +51,7 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    | Capture | Environment (`SIMCTL_CHILD_` + …) |
    |---|---|
    | sign-in skipped | `CLOUDY_SERVER=<url>`, `CLOUDY_TOKEN=<token>` |
-   | a tab | `CLOUDY_TAB=0…3` (Home, Files, Shared, Search) |
+   | a tab | `CLOUDY_TAB=0…3` (Files, Favorites, Shared, Search) |
    | a folder / text file / share sheet (on the Files tab) | `CLOUDY_OPEN=folder:<id>:<name>`, `text:<id>:<name>`, `share:<id>:<name>` |
    | Shared → By you | `CLOUDY_SCRIPT=1:shared:by` |
    | Settings (the sheet behind the profile picture) / its Account page | `CLOUDY_SCRIPT=1:settings` / `CLOUDY_SCRIPT=1:route:account` |
@@ -60,12 +60,13 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    ```sh
    SIMCTL_CHILD_CLOUDY_SERVER=… SIMCTL_CHILD_CLOUDY_TOKEN=… SIMCTL_CHILD_CLOUDY_TAB=1 \
      xcrun simctl launch --terminate-running-process booted io.cloudy.app
-   xcrun simctl io booted screenshot "Store/Apple Store/raw/files.png"
+   xcrun simctl io booted screenshot "Store/Apple Store/raw/favorites.png"
    ```
 
-   The app has had three tabs (Home, Files, Shared) and Settings behind the profile picture since the 2026-12
-   restructure. The set is seven captures: `files.png`, `photos.png`, `share.png`, `home.png`, `shared.png`,
-   `editor.png`, `settings.png` (`SHOTS` in `render.py`; the banner uses `home.png`, `share.png` and `files.png`).
+   The app has three tabs (Files, Favorites, Shared) and Settings behind the profile picture. The set is seven
+   captures: `files.png` (no variable: the app opens on Files), `photos.png`, `share.png`, `favorites.png`
+   (`CLOUDY_TAB=1`), `shared.png` (`CLOUDY_TAB=2`), `editor.png`, `settings.png` (`SHOTS` in `render.py`; the banner
+   uses `favorites.png`, `share.png` and `files.png`).
 
 Public links show the server address, so use a real-looking one rather than `localhost:8080`: e.g. publish
 `cloud.local` → 127.0.0.1 with `dns-sd -P "Cloudy demo" _http._tcp local 80 cloud.local 127.0.0.1` and forward port 80
@@ -75,7 +76,7 @@ to 8080. Plain http to `.local` names is allowed by the app.
 
 Debug builds play a scripted tour when launched with
 `CLOUDY_TOUR=<folder id>:<folder name>:<text file id>:<text file name>` (`Screenshots.runTour()`; a fifth part is
-ignored): Home → a folder in Files → its share sheet → Shared tab → Home → typing in the note. Record it and convert
+ignored): Files → a folder → its share sheet → Favorites tab → Shared tab → typing in the note. Record it and convert
 (needs `brew install ffmpeg`):
 
 ```sh
@@ -91,6 +92,6 @@ ffmpeg -y -fflags +igndts -i "Store/Apple Store/raw/tour.mov" -f lavfi -i anulls
 ```
 
 `trim=start=2.55` skips the app launch; check the first, a middle and the last frame, since launch time varies
-(2026-12-05: 2.55 s and `stop_duration=4` give 22 s). `-fflags +igndts` and `fps=30` before `trim` are needed: the
+(2026-12-05: 2.55 s and `stop_duration=4` gave 22 s; a recording started with the app not running needed 3.2 s). `-fflags +igndts` and `fps=30` before `trim` are needed: the
 simulator's recording has a jump in its decode timestamps, and without them ffmpeg squeezes one part of the tour and
 stretches another (`-ss` before `-i` also loses the opening screen). Before taking a new set, move the current one into `Store/Apple Store/_previous/`.

@@ -134,7 +134,7 @@ for i, (name, data) in enumerate(photos()):
     days[upload(pics, name, data)] = 2 + i * 4
 days[upload(travel, 'Boarding pass.pdf', blob(320_000))] = 5
 days[upload(travel, 'Hotel booking.pdf', blob(540_000))] = 12
-for n in ['Photos', 'Budget 2026.xlsx']:
+for n in ['Photos', 'Budget 2026.xlsx', 'Lisbon itinerary.pdf', 'Weekly planning.md']:  # the Favorites tab
     nid = next(c['id'] for c in req('GET', f'/api/nodes/{root}', cookie=me)['children'] if c['name'] == n)
     req('POST', f'/api/nodes/{nid}/favorite', cookie=me)
 

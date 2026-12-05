@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The app's tabs, in the bar's order. Search is a tab from iOS 18 on (iOS 26 shows it as the round button beside the
-/// tab bar); on iOS 17 Home carries the search field.
-enum AppTab: Int, Hashable { case home, files, shared, search }
+/// tab bar); on iOS 17 the Files tab's top folder carries the search field.
+enum AppTab: Int, Hashable { case files, favorites, shared, search }
 
 struct MainView: View {
     @Environment(Session.self) private var session
@@ -12,10 +12,10 @@ struct MainView: View {
     @State private var tab = Screenshots.firstTab // screenshots
     @State private var filesPath = Screenshots.openPath
     #else
-    @State private var tab = AppTab.home
+    @State private var tab = AppTab.files
     @State private var filesPath: [Route] = []
     #endif
-    @State private var homePath: [Route] = []
+    @State private var favoritesPath: [Route] = []
     /// Shared's side (With you / By you) and the search text live here, so they are remembered while the app runs.
     @State private var sharedSide = SharedSide.withYou
     @State private var query = ""
@@ -40,14 +40,17 @@ struct MainView: View {
             .task { Screenshots.shareTest(); await Screenshots.runTour() }
             .onReceive(NotificationCenter.default.publisher(for: .tour)) { note in
                 switch note.object as? Screenshots.Step {
-                case .tab(let t): withAnimation { tab = AppTab(rawValue: t) ?? .home }
+                case .tab(let t):
+                    let chosen = AppTab(rawValue: t) ?? .files
+                    withAnimation { tab = chosen == .search && !searchIsTab ? .files : chosen }
                 // Animated like a tap: NavigationStack pushes and pops path changes.
-                case .home(let p): tab = .home; homePath = p
                 case .files(let p): tab = .files; filesPath = p
                 case .shared(let side): tab = .shared; sharedSide = side
-                case .search(let q): tab = searchIsTab ? .search : .home; query = q
+                case .search(let q):
+                    if searchIsTab { tab = .search } else { tab = .files; filesPath = [] } // iOS 17: the field is on the top folder
+                    query = q
                 case .settings(let p): if let p { settingsPath = p; settings = true } else { settings = false }
-                case .pop: homePath = []; filesPath = []; settingsPath = []
+                case .pop: filesPath = []; favoritesPath = []; settingsPath = []
                 default: break
                 }
             }
@@ -58,18 +61,18 @@ struct MainView: View {
     private var tabs: some View {
         if #available(iOS 18, *), searchIsTab {
             TabView(selection: $tab) {
-                Tab("Home", systemImage: "house", value: AppTab.home) { HomeTab(path: $homePath) }
                 Tab("Files", systemImage: "folder", value: AppTab.files) { FilesTab(path: $filesPath) }
+                Tab("Favorites", systemImage: "star", value: AppTab.favorites) { FavoritesTab(path: $favoritesPath) }
                 Tab("Shared", systemImage: "person.2", value: AppTab.shared) { SharedTab(side: $sharedSide) }
                 Tab(value: AppTab.search, role: .search) { SearchTab(query: $query) }
             }
             .searchOnSelection()
         } else {
             TabView(selection: $tab) {
-                HomeTab(path: $homePath, query: $query)
-                    .tabItem { Label("Home", systemImage: "house") }.tag(AppTab.home)
-                FilesTab(path: $filesPath)
+                FilesTab(path: $filesPath, query: $query)
                     .tabItem { Label("Files", systemImage: "folder") }.tag(AppTab.files)
+                FavoritesTab(path: $favoritesPath)
+                    .tabItem { Label("Favorites", systemImage: "star") }.tag(AppTab.favorites)
                 SharedTab(side: $sharedSide)
                     .tabItem { Label("Shared", systemImage: "person.2") }.tag(AppTab.shared)
             }

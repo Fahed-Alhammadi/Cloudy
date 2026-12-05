@@ -11,9 +11,9 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
 - Send files to other apps or Save to Files with the share sheet.
 - Cloudy in Apple's Files app: a location under *Locations* (and in every app's open/save dialog) while signed in
   and the app lock is off.
-- Tabs: Home (your favorites, then the files changed last, grouped by day), Files, and Shared (with you / by you).
-  Search has its own tab (iOS 18 and later; on iOS 17 Home carries the search field). Settings opens from your
-  profile picture and holds the Account page (password, devices, sign out, delete account).
+- Tabs: Files (the app opens there), Favorites (the files and folders you starred) and Shared (with you / by you).
+  Search has its own tab (iOS 18 and later; on iOS 17 the Files tab carries the search field). Settings opens from
+  your profile picture (at the top of Files, Favorites and Shared) and holds the Account page (password, devices, sign out, delete account).
 - Live updates: changes from other devices show up immediately.
 - App lock (Face ID / Touch ID / passcode; "Share to Cloudy" asks for it too), Devices (revoke sign-ins). The app is in English.
 
@@ -36,8 +36,8 @@ To run on a real iPhone, pick your team in Xcode → target *Cloudy* → *Signin
 **Local servers:** App Transport Security allows plain `http://` only for local-network addresses (IP addresses and
 `.local` names), e.g. `http://192.168.1.10:8080`. Any other server needs `https://` with a valid certificate.
 
-**Simulator shortcuts (Debug builds only):** skip the login screen and choose the first tab (0 Home, 1 Files,
-2 Shared, 3 Search):
+**Simulator shortcuts (Debug builds only):** skip the login screen and choose the first tab (0 Files, 1 Favorites,
+2 Shared, 3 Search; without it the app opens on Files):
 
 ```sh
 SIMCTL_CHILD_CLOUDY_SERVER=http://localhost:8080 SIMCTL_CHILD_CLOUDY_TOKEN=<device token> SIMCTL_CHILD_CLOUDY_TAB=1 \
@@ -54,7 +54,7 @@ Profile picture without the photo picker (it can't be scripted): `SIMCTL_CHILD_C
 `CLOUDY_SCRIPT='1:route:account'`) opens *New profile picture* with that file from the Mac, `go:<file>` also saves it,
 `remove` removes the current picture.
 Many uploads without the photo picker: `SIMCTL_CHILD_CLOUDY_UPLOAD_TEST=[single:]<count>x<bytes>[,<count>x<bytes>…]` uploads
-generated files into the top folder, where Home (the first screen) lists them while they upload (each starts with its own name), and logs
+generated files into the top folder, where the Files tab (the first screen) lists them while they upload (each starts with its own name), and logs
 `CLOUDY_UPLOAD_TEST done: … s` (read it with `xcrun simctl launch --console-pty …`); `single:` sends each file on its own,
 as with a server before 2.3 (small files otherwise go in batches, `POST /api/uploads/batch`);
 `SIMCTL_CHILD_CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second later. `SIMCTL_CHILD_CLOUDY_SHARE_TEST=<n>` opens
@@ -80,12 +80,12 @@ delete that placeholder while the simulator is not running. `xcrun simctl delete
 boot deleted device"), so it can no longer be started to sign out; only `sudo rm -rf` of its folder under
 `~/Library/Developer/CoreSimulator/Devices/` may remove it then.
 Looking at states and motion without tapping (all in `Cloudy/UI/Screenshots.swift`): `SIMCTL_CHILD_CLOUDY_SCRIPT=<seconds>:<step>;…`
-plays steps such as `tab:1`, `folder:<id>:<name>` (in Files), `route:favorites` (on Home), `settings` and `route:account`
+plays steps such as `tab:1`, `folder:<id>:<name>` (in Files), `route:favorites` (the Favorites tab, like `tab:1`), `settings` and `route:account`
 (or `trash`, `about`, `devices`, `password`: that screen inside the Settings sheet), `close` (the sheet), `shared:by` (or
 `with`: the Shared tab's side), `search:<text>`, `pop`, `grid`, `sort:date`, `select:3`, `done`,
 `landscape`; `CLOUDY_LANDSCAPE=1` starts rotated (the simulator can't be rotated from the command line),
 `CLOUDY_LOCK=1` shows the app-lock screen, `CLOUDY_ICONS=1` one row per file type, `CLOUDY_LOGIN_ERROR=<text>` the sign-in
-screen with an error, `CLOUDY_LEGACY_TABS=1` the iOS 17 layout (no Search tab; Home has the search field) on a newer
+screen with an error, `CLOUDY_LEGACY_TABS=1` the iOS 17 layout (no Search tab; the Files tab's top folder has the search field) on a newer
 simulator, and `CLOUDY_SERVER` without a token fills in the sign-in screen's address.
 
 **App Store screenshots and preview video:** [appstore/README.md](appstore/README.md) (`appstore/seed.py` fills a
@@ -104,5 +104,5 @@ throwaway server with the demo account, `appstore/render.py` frames the captures
 | `Cloudy/Data/FilesDomain.swift` | The Files location: added while signed in, removed (with its copies) on sign-out; `changed()` asks the extension to check for changes |
 | `Cloudy/Data/Live.swift` | Live updates (SSE → `.cloudyChange` notifications; the Files extension is signalled at most every 5 s), download cache (pruned at launch: 14 days unused, 500 MB) |
 | `Cloudy/Data/Uploads.swift` | Uploads in progress (with background time) |
-| `Cloudy/UI/*.swift` | SwiftUI screens: Main (tabs), Home (favorites strip, recent files by day), Files, Search, Lists (the Shared tab, favorites, trash), AddMenu (the "+" and its upload/scan/new flows), FileActions (menus, Quick Look), ShareSheet, Settings (sheet) and Account |
+| `Cloudy/UI/*.swift` | SwiftUI screens: Main (tabs), Files, Search, Lists (the Favorites and Shared tabs, trash), AddMenu (the "+" and its upload/scan/new flows), FileActions (menus, Quick Look), ShareSheet, Settings (sheet) and Account |
 | `Cloudy/Resources/` | Assets (icon), `Localizable.xcstrings` / `InfoPlist.xcstrings` (English texts), `PrivacyInfo.xcprivacy` |

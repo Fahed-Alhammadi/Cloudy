@@ -57,7 +57,8 @@ extension View {
 }
 
 /// What a search found: a list with each file's folder under its name, and the same actions and multi-select as
-/// every other list. Shown by the Search tab, and by Home while its pull-down field is in use (iOS 17).
+/// every other list. Shown by the Search tab, and over the Files tab's top folder while its pull-down field is in use
+/// (iOS 17).
 struct SearchResults: View {
     let query: String
     let filter: TypeFilter
@@ -69,7 +70,7 @@ struct SearchResults: View {
     @State private var actions = FileActions()
 
     var body: some View {
-        List(shown, selection: $actions.selection) { node in
+        List(shown, selection: actions.ticked) { node in
             FileRow(node: node, actions: actions, subtitle: place(node))
         }
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
@@ -117,10 +118,12 @@ struct SearchResults: View {
         guard !q.isEmpty else { results = nil; searchError = nil; return }
         if debounce { try? await Task.sleep(nanoseconds: 300_000_000) } // debounce typing
         guard !Task.isCancelled else { return }
+        let confirmed = actions.confirmed
         do {
             let found = try await API.shared.search(q)
             // A newer text is being searched for (typed on, or a file was renamed while typing): its answer counts.
             guard !Task.isCancelled, q == asked else { return }
+            actions.forget(confirmed)
             withAnimation(results == nil ? nil : .default) { results = found }
             searchError = nil
         } catch {

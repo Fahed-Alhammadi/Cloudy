@@ -18,13 +18,31 @@ final class FileActions {
     var sharing: FileNode?
     /// Files on their way to the trash: screens leave them out of their lists at once (see `trash`).
     var gone = Set<Int64>()
+    /// Those of `gone` the server has dealt with. A screen notes them when it asks for its list and calls `forget`
+    /// when that list arrives: only a list asked for after the server's answer is sure to be without them. (Clearing
+    /// `gone` after a reload that failed put the file back on screen, from the old list.)
+    private(set) var confirmed = Set<Int64>()
+
+    @MainActor
+    func forget(_ ids: Set<Int64>) {
+        guard !ids.isEmpty else { return }
+        gone.subtract(ids)
+        confirmed.subtract(ids)
+    }
     var leaving: FileNode?
     /// Whether the user may rename, move or delete a file here (edit on its folder); the screen sets it. Read-only
     /// shares only offer the other actions, the same as on the web and Android.
     var canModify: (FileNode) -> Bool = { _ in true }
+    /// The Favorites list sets this: a file whose star is removed leaves the list in the same step.
+    var unstarredLeave = false
     /// Multi-select: started from a file's menu ("Select"); taps then tick files.
     var selecting = false
     var selection = Set<Int64>()
+    /// The selection as a List takes it. Outside multi-select it stays empty: a List also "selects" the row that was
+    /// tapped to open a folder, and that row then stayed gray after coming back (Favorites, Shared with you).
+    var ticked: Binding<Set<Int64>> {
+        Binding(get: { self.selection }, set: { if self.selecting { self.selection = $0 } })
+    }
     var downloading: FileNode?
     var previewURL: URL?
     var shareItem: ShareItem?
@@ -144,9 +162,9 @@ final class FileActions {
                 }
             }
             if failed.count < nodes.count { removed += 1 }
+            // The screen's next list no longer has them; it forgets them then, so a file restored later shows again.
+            confirmed.formUnion(ids.subtracting(failed))
             await changed()
-            // The reload no longer lists them; forget them so a file restored later shows again.
-            gone.subtract(ids)
         }
     }
 
@@ -168,6 +186,27 @@ final class FileActions {
         }
     }
 
+    /// Adds or removes the file's star. In the Favorites list a file that loses its star leaves at once (`gone`), before
+    /// the server answers; it comes back if the server refused.
+    @MainActor
+    func setFavorite(_ node: FileNode, _ on: Bool) {
+        let leaves = unstarredLeave && !on
+        if leaves { withAnimation { _ = gone.insert(node.id) } }
+        Task {
+            do {
+                try await API.shared.setFavorite(node.id, on)
+                if on { starred += 1 }
+            } catch {
+                self.error = errorText(error)
+                if leaves { withAnimation { _ = gone.remove(node.id) } }
+                return
+            }
+            // The screen's next list no longer has it; it forgets it then, so a file starred again later shows.
+            if leaves { confirmed.insert(node.id) }
+            await changed()
+        }
+    }
+
     /// Whether a text file's content may be saved: the server's own answer when the listing has one (shared with you,
     /// search results), otherwise the same edit permission as rename/move/delete.
     func canEditContent(_ node: FileNode) -> Bool { node.canEdit ?? canModify(node) }
@@ -175,14 +214,11 @@ final class FileActions {
     /// Only the owner can share a file (the server answers 403 to everyone else).
     func isOwner(_ node: FileNode) -> Bool { node.owner == nil || node.owner == Session.shared.user?.id }
 
-    /// Context-menu / swipe actions for a row. `selectable`: false where the file is not part of a list that can be
-    /// multi-selected (Home's favorites strip), so "Select" is left out.
+    /// Context-menu / swipe actions for a row.
     @MainActor @ViewBuilder
-    func menu(for node: FileNode, selectable: Bool = true) -> some View {
+    func menu(for node: FileNode) -> some View {
         let modify = canModify(node)
-        if selectable {
-            Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
-        }
+        Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
         if !node.isDir {
             Button { self.open(node) } label: { Label("Open", systemImage: "eye") }
         }
@@ -190,12 +226,7 @@ final class FileActions {
         if isOwner(node) {
             Button { self.sharing = node } label: { Label("Share", systemImage: "person.crop.circle.badge.plus") }
         }
-        Button {
-            self.run {
-                try await API.shared.setFavorite(node.id, !node.isFavorite)
-                if !node.isFavorite { self.starred += 1 }
-            }
-        } label: {
+        Button { self.setFavorite(node, !node.isFavorite) } label: {
             node.isFavorite ? Label("Remove from favorites", systemImage: "star.slash") : Label("Add to favorites", systemImage: "star")
         }
         Divider()
@@ -351,10 +382,9 @@ struct ActionsButton: View {
     let node: FileNode
     let actions: FileActions
     var circle = false
-    var selectable = true
 
     var body: some View {
-        Menu { actions.menu(for: node, selectable: selectable) } label: {
+        Menu { actions.menu(for: node) } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(circle ? Color.primary : Color.secondary)
@@ -411,13 +441,9 @@ struct FileRow: View {
 }
 
 /// A grid tile with an image thumbnail (or the file's icon on its type's tint), like Android's NodeGrid.
-/// `inStrip`: a tile of Home's favorites strip. It is a shortcut, not a row of a list: it has no star (all of them are
-/// favorites), is not ticked in multi-select (it waits, dimmed, until the selection is over), and keeps room for two
-/// lines of name so every tile in the row is the same height.
 struct FileTile: View {
     let node: FileNode
     let actions: FileActions
-    var inStrip = false
     @State private var image: UIImage?
     @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .caption) private var glyph: CGFloat = 40 // tiles widen with the text size, the icon follows
@@ -440,7 +466,7 @@ struct FileTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 3) {
-                        if node.isFavorite && !inStrip {
+                        if node.isFavorite {
                             Image(systemName: "star.fill").foregroundStyle(TypeColor.favorite)
                                 .transition(.scale(scale: 0.2).combined(with: .opacity))
                         }
@@ -449,22 +475,20 @@ struct FileTile: View {
                     .font(.caption2)
                     .padding(5)
                     // On a photo the marks need their own ground to stay readable.
-                    .background { if image != nil && ((node.isFavorite && !inStrip) || node.shared == true) { Capsule().fill(.regularMaterial) } }
+                    .background { if image != nil && (node.isFavorite || node.shared == true) { Capsule().fill(.regularMaterial) } }
                     .padding(4)
                     .animation(.spring(duration: 0.35, bounce: 0.45), value: node.isFavorite)
                 }
             Text(node.name)
                 .font(.caption)
-                .lineLimit(2, reservesSpace: inStrip)
+                .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
         }
         .contentShape(Rectangle())
         let isSelected = actions.selection.contains(node.id)
         Group {
-            if actions.selecting && inStrip {
-                tile.opacity(0.4)
-            } else if actions.selecting {
+            if actions.selecting {
                 Button {
                     if isSelected { actions.selection.remove(node.id) } else { actions.selection.insert(node.id) }
                 } label: { tile.opacity(isSelected ? 1 : 0.7).scaleEffect(isSelected ? 0.94 : 1) }
@@ -476,11 +500,9 @@ struct FileTile: View {
             }
         }
         .buttonStyle(.plain)
-        .contextMenu { if !actions.selecting { actions.menu(for: node, selectable: !inStrip) } }
+        .contextMenu { if !actions.selecting { actions.menu(for: node) } }
         .overlay(alignment: .topTrailing) {
-            if actions.selecting && inStrip {
-                EmptyView()
-            } else if actions.selecting {
+            if actions.selecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
                     .foregroundStyle(isSelected ? Color.white : Color.secondary, isSelected ? Color.solidAccent : Color.clear)
@@ -490,7 +512,7 @@ struct FileTile: View {
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             } else {
-                ActionsButton(node: node, actions: actions, circle: true, selectable: !inStrip)
+                ActionsButton(node: node, actions: actions, circle: true)
                     .transition(.opacity)
             }
         }

@@ -1,5 +1,19 @@
 import SwiftUI
 
+/// The Favorites tab: the user's favorites as a list (folders first, then files, by name). A folder opens inside the tab.
+struct FavoritesTab: View {
+    @Binding var path: [Route]
+    @State private var selecting = false
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            NodeListView(kind: .favorites, selecting: $selecting)
+                .toolbar { if !selecting { ProfileToolbarItem() } }
+                .withRoutes()
+        }
+    }
+}
+
 /// The Shared tab: what other people share with you and what you share, behind one two-way switch. The chosen side
 /// lives in `MainView`, so it is remembered while the app runs.
 struct SharedTab: View {
@@ -10,7 +24,7 @@ struct SharedTab: View {
         NavigationStack {
             Group {
                 switch side {
-                case .withYou: NodeListView(kind: .shared, title: "Shared", selecting: $selecting)
+                case .withYou: NodeListView(kind: .shared, selecting: $selecting)
                 case .byYou: LinksView(title: "Shared")
                 }
             }
@@ -57,25 +71,25 @@ enum ListMemory {
     }
 }
 
-/// Favorites and Shared with you.
+/// The Favorites tab's list, and the Shared tab's "With you".
 struct NodeListView: View {
     let kind: ListKind
-    /// The Shared tab shows this list under its own title and follows whether files are being selected.
-    private let tabTitle: LocalizedStringKey?
-    private let selecting: Binding<Bool>?
+    /// The tab follows whether files are being selected (its own bar items step aside).
+    private let selecting: Binding<Bool>
     @State private var nodes: [FileNode]?
     @State private var loadError: String?
+    @State private var loading: Task<Void, Never>?
+    @State private var waiting: Task<Void, Never>?
     @State private var actions = FileActions()
 
-    init(kind: ListKind, title: LocalizedStringKey? = nil, selecting: Binding<Bool>? = nil) {
+    init(kind: ListKind, selecting: Binding<Bool>) {
         self.kind = kind
-        self.tabTitle = title
         self.selecting = selecting
         _nodes = State(initialValue: ListMemory.nodes[kind])
     }
 
     var body: some View {
-        List(shown, selection: $actions.selection) { node in
+        List(shown, selection: actions.ticked) { node in
             FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node))
         }
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
@@ -85,18 +99,18 @@ struct NodeListView: View {
             else if shown.isEmpty { ContentUnavailableView(emptyText, systemImage: icon, description: Text(emptyHint)) }
         }
         .groupedBackground()
-        .animation(.default, value: shown.map(\.id)) // rows that come and go (unfavorited, deleted, shared) don't jump
-        .navigationTitle(tabTitle ?? title)
+        .navigationTitle(title)
         .refreshable { await load() }
         .task {
             actions.changed = { await load() }
             actions.canModify = { $0.owner == Session.shared.user?.id } // others' files: their folder isn't ours to change
+            actions.unstarredLeave = kind == .favorites // a star removed here takes its row along at once
             await load()
         }
         .onLiveChange(shares: kind == .shared, any: kind != .shared) { Task { await load() } }
         .fileActions(actions)
         .selectionMode(actions, items: shown, canModify: actions.canModify)
-        .onChange(of: actions.selecting) { _, on in selecting?.wrappedValue = on }
+        .onChange(of: actions.selecting) { _, on in selecting.wrappedValue = on }
     }
 
     /// Files moved to the trash leave at once (`actions.gone`), before the server answers.
@@ -105,7 +119,7 @@ struct NodeListView: View {
     private var title: LocalizedStringKey {
         switch kind {
         case .favorites: "Favorites"
-        case .shared: "Shared with you"
+        case .shared: "Shared"
         }
     }
 
@@ -118,7 +132,7 @@ struct NodeListView: View {
 
     private var emptyHint: LocalizedStringKey {
         switch kind {
-        case .favorites: "Mark files as favorites from their ⋯ menu to find them here."
+        case .favorites: "Star a file or folder to find it here."
         case .shared: "Files and folders other people share with you show up here."
         }
     }
@@ -140,17 +154,40 @@ struct NodeListView: View {
         return String(localized: "From \(owner)")
     }
 
+    /// One load at a time, in the order they were asked for: an answer asked for before a change (a delete, a star
+    /// removed) must not arrive after the newer one's and put the row back on screen. At most one more waits behind
+    /// the one that is running, and everyone who asks meanwhile shares it (it has not asked the server yet, so its
+    /// answer covers them): a burst of live updates is one more request, not a queue of them.
     private func load() async {
+        if let waiting { return await waiting.value }
+        let previous = loading
+        let task = Task { @MainActor in
+            await previous?.value
+            waiting = nil
+            await fetch()
+        }
+        waiting = task
+        loading = task
+        await task.value
+    }
+
+    private func fetch() async {
         let me = Session.shared.user?.id
+        let confirmed = actions.confirmed
         do {
+            let fresh: [FileNode]
             switch kind {
-            case .favorites: nodes = try await API.shared.favorites()
-            case .shared: nodes = try await API.shared.sharedWithMe()
+            case .favorites: fresh = try await API.shared.favorites()
+            case .shared: fresh = try await API.shared.sharedWithMe()
             }
+            actions.forget(confirmed)
+            // Rows that came or went (starred, deleted, shared) slide in and out; the first load just shows.
+            withAnimation(nodes == nil ? nil : .default) { nodes = fresh }
             // An answer that arrives after sign-out is not kept for the next account.
             if me == Session.shared.user?.id { ListMemory.nodes[kind] = nodes }
             loadError = nil
         } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
         } catch {
             loadError = errorText(error)
         }

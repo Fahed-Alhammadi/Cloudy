@@ -2,18 +2,14 @@ import SwiftUI
 import PhotosUI
 import VisionKit
 
-/// The round "+" at the bottom of a folder (and of Home, for the top folder), like Android's floating button, with
-/// everything it starts: the photo picker, the file importer, the document scanner, and the prompts for a new folder
-/// or a new text file. One place, so a folder's screen and Home add things in exactly the same way.
+/// The round "+" at the bottom of a folder, like Android's floating button, with everything it starts: the photo
+/// picker, the file importer, the document scanner, and the prompts for a new folder or a new text file.
 struct AddMenu: ViewModifier {
     /// The folder new things go to.
     let folder: Int64
     let actions: FileActions
     /// False while the screen can't add (files are being selected, a read-only share): the button shrinks away.
     let shows: Bool
-    /// Home opens a folder it has just made (through its own navigation path); a folder's own screen shows the new
-    /// one in its list.
-    var onNewFolder: ((FileNode) -> Void)? = nil
 
     @Environment(Uploads.self) private var uploads
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -54,10 +50,7 @@ struct AddMenu: ViewModifier {
                 DispatchQueue.main.async { withAnimation(.snappy(duration: 0.3)) { lift = 0 } }
             }
             .textPrompt("New folder", isPresented: $newFolder, text: $newName, action: "Create") { name in
-                actions.run {
-                    let made = try await API.shared.mkdir(folder, name)
-                    onNewFolder?(made)
-                }
+                actions.run { _ = try await API.shared.mkdir(folder, name) }
             }
             .textPrompt("New text file", isPresented: $newText, text: $newName, action: "Create") { name in
                 let file = name.contains(".") ? name : name + ".txt"
@@ -158,8 +151,8 @@ struct AddMenu: ViewModifier {
 
 extension View {
     /// The round "+" and its add flows for `folder`; see `AddMenu`.
-    func addMenu(to folder: Int64, actions: FileActions, shows: Bool, onNewFolder: ((FileNode) -> Void)? = nil) -> some View {
-        modifier(AddMenu(folder: folder, actions: actions, shows: shows, onNewFolder: onNewFolder))
+    func addMenu(to folder: Int64, actions: FileActions, shows: Bool) -> some View {
+        modifier(AddMenu(folder: folder, actions: actions, shows: shows))
     }
 }
 

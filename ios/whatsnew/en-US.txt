@@ -1,6 +1,6 @@
-• New Home tab: your favorites on top, then the files you changed last under Today, This week and Earlier. The + button adds photos, files, scans and folders from there too.
+• The tabs are now Files, Favorites and Shared. The app opens on your files, and Favorites has its own tab: star a file or folder to find it there. The Recent list is gone.
 • Shared shows both sides in one tab: With you and By you.
 • Search looks through every folder at once.
-• Settings opens from your profile picture. Everything about your account (password, devices, sign out, delete account) is on one Account page.
+• Settings and your account (password, devices, sign out, delete account) open from your profile picture, at the top of Files, Favorites and Shared.
 • File sizes and dates now read the same as on the web.
 • Many small files, such as a pick of photos or a folder's worth of documents, upload much faster: Cloudy sends them together instead of one by one (needs server 2.3 or later).
