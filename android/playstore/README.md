@@ -15,9 +15,9 @@ Upload the files in their numbered order. All of them are made by `render.py` fr
 | `android-xr-screenshots/` | Android XR screenshots | 3840 × 2160 PNG (16:9) | 8 |
 | `raw/{phone,tablet-7-inch,tablet-10-inch,desktop,xr}/` | *Not for Play.* The plain emulator captures (sources) | | 9 each |
 
-Every set tells the same story: 01 Files · 02 Photos grid · 03 Photo backup · 04 Sharing · 05 Home · 06 Shared ·
+Every set tells the same story: 01 Files · 02 Photos grid · 03 Photo backup · 04 Sharing · 05 Favorites · 06 Shared ·
 07 Editor · 08 Dark theme. The desktop and Android XR sets still show the four-tab app (05 Recent): their captures were
-not retaken for the Home · Files · Shared layout, and `render.py` skips a set that lacks a capture.
+not retaken for the Files · Favorites · Shared layout, and `render.py` skips a set that lacks a capture.
 
 `render.py` also refreshes the website's copies in `Website/screenshots/` (committed): `android/framed/*.jpg`
 (540 × 960, the site's Android band + README), `feature-graphic.png` (the site's og:image), `android/phone/*.png` and

@@ -150,7 +150,6 @@ class Api(private val session: Session) {
     suspend fun copy(id: Long, parentId: Long): FileNode = decode(sendJson("POST", "/api/nodes/$id/copy", buildJsonObject { put("parentId", parentId) }))
     suspend fun delete(id: Long) { send("DELETE", "/api/nodes/$id") }
     suspend fun setFavorite(id: Long, fav: Boolean) { send(if (fav) "POST" else "DELETE", "/api/nodes/$id/favorite") }
-    suspend fun recent(): List<FileNode> = decode(send("GET", "/api/recent"))
     suspend fun favorites(): List<FileNode> = decode(send("GET", "/api/favorites"))
     suspend fun search(q: String): List<FileNode> = decode(send("GET", "/api/search?q=${enc(q)}"))
     suspend fun sharedWithMe(): List<FileNode> = decode(send("GET", "/api/shares/incoming"))

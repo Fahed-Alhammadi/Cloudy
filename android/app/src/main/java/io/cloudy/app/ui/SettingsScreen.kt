@@ -111,7 +111,7 @@ fun SettingsScreen(nav: NavController) {
                 StorageMeter(u, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
             }
             SettingsGroup {
-                SettingsEntry(stringResource(R.string.available_offline), Icons.Outlined.CloudDone, SettingColor.Purple) { nav.navigate("list/offline") }
+                SettingsEntry(stringResource(R.string.available_offline), Icons.Outlined.CloudDone, SettingColor.Purple) { nav.navigate("offline") }
                 SettingsEntry(stringResource(R.string.deleted_files), Icons.Outlined.Delete, SettingColor.Gray) { nav.navigate("trash") }
             }
             SettingsGroup {

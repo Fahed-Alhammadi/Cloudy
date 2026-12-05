@@ -58,6 +58,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.navigation.NavController
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -280,7 +284,7 @@ fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center)
 
 /**
  * Centered icon (on a soft brand-tinted disc) and text; [onRetry] adds a "Try again" button (for load errors),
- * [title] a line above the text (Home's invitation to add the first files).
+ * [title] a line above the text (the empty Favorites tab).
  * Scrolls, so it also fits a short landscape window and keeps pull-to-refresh working around it.
  */
 @Composable
@@ -376,8 +380,8 @@ fun StorageMeter(user: User?, modifier: Modifier = Modifier) {
 }
 
 /**
- * The signed-in user's picture as a button that opens Settings: at the end of Home's search bar, in the Shared tab's
- * top bar, and at the bottom of the navigation rail.
+ * The signed-in user's picture as a button that opens Settings: in the top bar of every tab's first screen, or at
+ * the bottom of the navigation rail when there is one.
  */
 @Composable
 fun ProfileButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -388,6 +392,14 @@ fun ProfileButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
         Box(Modifier.clearAndSetSemantics { }) { Avatar(user?.displayName ?: "", 32.dp, user?.id, user?.avatar) }
     }
 }
+
+/** The top bar of the Favorites and Shared tabs' first screens: the title, and the profile picture (not with the rail, which has it). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TabTopBar(title: String, nav: NavController) =
+    TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = {
+        if (!hasRail()) ProfileButton(Modifier.padding(end = 4.dp)) { nav.navigate("settings") }
+    })
 
 @Composable
 fun TextPrompt(

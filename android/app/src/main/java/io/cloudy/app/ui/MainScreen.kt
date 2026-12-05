@@ -29,11 +29,11 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -80,14 +80,14 @@ private val NavEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f) // Material "emphasi
 private typealias NavScope = AnimatedContentTransitionScope<NavBackStackEntry>
 
 // The three tabs' own screens. Each has a route of its own, used nowhere else: "files" is the top-level folder as the
-// Files tab, while "files/{id}" is a folder opened from anywhere (also from Home or Shared, on top of that tab). The
-// library files what a tab had open under the tab's route when it is left, and a folder opened from Home under the
-// same route as the Files tab would be brought back in its place.
-private const val HOME = "home"
+// Files tab (the screen the app opens on), while "files/{id}" is a folder opened from anywhere (also from Favorites or
+// Shared, on top of that tab). The library files what a tab had open under the tab's route when it is left, and a
+// folder opened from Favorites under the same route as the Files tab would be brought back in its place.
 private const val FILES = "files"
+private const val FAVORITES = "favorites"
 private const val SHARED = "shared"
 
-private fun NavBackStackEntry.isTab(): Boolean = destination.route.let { it == HOME || it == FILES || it == SHARED }
+private fun NavBackStackEntry.isTab(): Boolean = destination.route.let { it == FILES || it == FAVORITES || it == SHARED }
 
 private fun NavScope.enter(back: Boolean, tabSwitch: Boolean): EnterTransition =
     if (tabSwitch || (initialState.isTab() && targetState.isTab()))
@@ -104,13 +104,14 @@ private class Tab(val route: String, val label: Int, val icon: ImageVector, val 
 
 // Outlined at rest, filled when selected (Material): the current tab reads at a glance, not by color alone.
 private val TABS = listOf(
-    Tab(HOME, R.string.tab_home, Icons.Outlined.Home, Icons.Filled.Home),
     Tab(FILES, R.string.tab_files, Icons.Outlined.Folder, Icons.Filled.Folder),
+    Tab(FAVORITES, R.string.tab_favorites, Icons.Outlined.StarOutline, Icons.Filled.Star),
     Tab(SHARED, R.string.tab_shared, Icons.Outlined.People, Icons.Filled.People),
 )
 
+/** [shareArrivals] goes up with every share from another app that arrives while the app is open (see below). */
 @Composable
-fun MainScreen(sharedUris: MutableState<List<Uri>>) {
+fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
     val nav = rememberNavController()
     val rootId = Services.session.user.value?.rootId ?: 0
     // Live updates while the app is visible; office file types once per session.
@@ -136,7 +137,7 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>) {
     val useRail = hasRail()
     val showRail = useRail && route != null && route != "preview/{id}"
     // The tab the current screen belongs to: the last tab screen passed on the way here.
-    var currentTab by rememberSaveable { mutableStateOf(HOME) }
+    var currentTab by rememberSaveable { mutableStateOf(FILES) }
     val tabSwitch = remember { booleanArrayOf(false) } // the navigation under way was a tap on a tab (read by the transitions)
     // Bar and rail appear without animation on the first frame (start, rotation, unlock); later changes animate.
     var navReady by remember { mutableStateOf(false) }
@@ -153,20 +154,27 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>) {
         tabSwitch[0] = true
         currentTab = route
         nav.navigate(route) {
-            // Down to Home, the first screen, by its route; what the tab being left had open is kept for its return.
-            popUpTo(HOME) { saveState = true }
+            // Down to the Files tab's first screen, the screen the app starts on, by its route; what the tab being left
+            // had open is kept for its return.
+            popUpTo(FILES) { saveState = true }
             launchSingleTop = true
             restoreState = true
         }
     }
-    // System Back on the first screen of Files or Shared goes to Home the way a tap on its tab does, not by popping
-    // the screen: popped, the library would still hold what Home had open when it was left (with the rail, Home can
-    // be left from inside a folder) and bring that back at some later tap on Home, and what Files had open would be
-    // gone instead of kept. Back on Home itself leaves the app.
-    // Home's own first screen, not a page that was open on top of it when Home was left (with the rail: Settings).
-    val backToHome: @Composable () -> Unit = { BackHandler { select(HOME); nav.popBackStack(HOME, inclusive = false) } }
-    // From Home's "Added to Files": the Files tab, at its first screen (the top-level folder, where the upload went).
-    val showFiles = { select(FILES); nav.popBackStack(FILES, inclusive = false); Unit }
+    // System Back on the first screen of Favorites or Shared goes to Files the way a tap on its tab does, not
+    // by popping the screen: popped, the library would still hold what Files had open when it was left (with the rail,
+    // Files can be left from inside a folder) and bring that back at some later tap on Files, and what the tab being
+    // left had open would be gone instead of kept. Back on Files' first screen leaves the app.
+    // To Files' own first screen, not a folder or page that was open on top of it when Files was left (with the rail).
+    val backToFiles: @Composable () -> Unit = { BackHandler { select(FILES); nav.popBackStack(FILES, inclusive = false) } }
+    // A share from another app that arrives while another tab is open brings the Files tab to the front: its folders
+    // offer to upload what was shared, the other tabs have nowhere to put it. What the tab being left had open is kept
+    // (also an unsaved text), and Files comes back the way it was left. Only arrivals after this screen appeared count:
+    // a fresh start is on Files anyway, and after a rotation the share has been seen already.
+    var seenArrivals by remember { mutableStateOf(shareArrivals) }
+    LaunchedEffect(shareArrivals) {
+        if (shareArrivals != seenArrivals) { seenArrivals = shareArrivals; if (currentTab != FILES) select(FILES) }
+    }
     // The picture on the rail: Settings on top of the current tab; already inside Settings, back to its first screen.
     // (popBackStack answers false when Settings is already the top screen: then nothing must be added.)
     val openSettings = { if (!nav.popBackStack("settings", inclusive = false)) nav.navigate("settings") { launchSingleTop = true } }
@@ -201,11 +209,11 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>) {
                             label = { Text(stringResource(t.label), maxLines = 1) }, onClick = { select(t.route) })
                     }
                     Spacer(Modifier.weight(1f))
-                    // The profile picture, which the screens show on phones (Home's search bar, the Shared tab): it opens Settings.
+                    // The profile picture, which the tabs' first screens show on phones: it opens Settings.
                     ProfileButton(Modifier.padding(bottom = 12.dp), onClick = openSettings)
                 }
             }
-            NavHost(nav, startDestination = HOME, modifier = Modifier.weight(1f).consumeWindowInsets(PaddingValues(start = railWidth)),
+            NavHost(nav, startDestination = FILES, modifier = Modifier.weight(1f).consumeWindowInsets(PaddingValues(start = railWidth)),
                 enterTransition = { enter(back = false, tabSwitch[0]) },
                 exitTransition = { exit(back = false, tabSwitch[0]) },
                 popEnterTransition = { enter(back = true, tabSwitch[0]) },
@@ -215,17 +223,17 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>) {
                 predictivePopEnterTransition = { enter(back = true, tabSwitch[0]) },
                 predictivePopExitTransition = { exit(back = true, tabSwitch[0]) },
             ) {
-                composable(HOME) { HomeScreen(nav, sharedUris, onShowFiles = showFiles) }
+                composable(FILES) { FolderScreen(nav, rootId, sharedUris) }
                 // The handler comes before the screen, so the screen's own (leaving multi-select) is asked first.
-                composable(FILES) { backToHome(); FolderScreen(nav, rootId, sharedUris) }
-                composable(SHARED) { backToHome(); SharedScreen(nav) }
+                composable(FAVORITES) { backToFiles(); FavoritesScreen(nav) }
+                composable(SHARED) { backToFiles(); SharedScreen(nav) }
                 composable("files/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) {
                     FolderScreen(nav, it.arguments!!.getLong("id"), sharedUris)
                 }
                 composable("preview/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) {
                     PreviewScreen(nav, it.arguments!!.getLong("id"))
                 }
-                composable("list/{kind}") { NodeListScreen(nav, it.arguments!!.getString("kind")!!) }
+                composable("offline") { OfflineScreen(nav) }
                 composable("search") { SearchScreen(nav) }
                 composable("trash") { TrashScreen(nav) }
                 composable("settings") { SettingsScreen(nav) }

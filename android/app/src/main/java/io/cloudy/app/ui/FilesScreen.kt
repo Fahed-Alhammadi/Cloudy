@@ -45,8 +45,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -129,6 +127,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -294,22 +293,14 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
     return ok to whole
 }
 
-/** An upload batch that ended: [stored] of its [total] files arrived in [folderId]. */
-class UploadDone(val folderId: Long, val stored: Int, val total: Int)
-
 /**
- * Uploads started from Home and the Files screens. They run in the app's scope, one batch after the other, so going
- * back, opening another folder or rotating the phone doesn't stop them; Home and every folder screen show the progress.
+ * Uploads started from the folder screens. They run in the app's scope, one batch after the other, so going back,
+ * opening another folder or rotating the phone doesn't stop them; every folder screen shows the progress.
  */
 object Uploads {
     val state = UploadState()
-    /** Batches that finished (their folder's screen reloads, also without live updates). */
-    val finished = kotlinx.coroutines.flow.MutableSharedFlow<UploadDone>(extraBufferCapacity = 8)
-    /**
-     * Set by a screen that says itself how a batch ended (Home: "Added to Files" with a way to go there); it answers
-     * whether it did. Otherwise the usual short message says it.
-     */
-    var announce: ((UploadDone) -> Boolean)? = null
+    /** Folder ids whose upload batch finished (their screens reload, also without live updates). */
+    val finished = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 8)
     private val queue = kotlinx.coroutines.sync.Mutex()
     /** Names this process's folder of copies in the cache; whatever an earlier process left there is removed. */
     private val session = System.nanoTime().toString()
@@ -337,9 +328,8 @@ object Uploads {
 
     private suspend fun run(app: Context, parentId: Long, items: List<UploadItem>) {
         val n = queue.withLock { uploadUris(app, parentId, items, state) }
-        val done = UploadDone(parentId, n, items.size)
-        finished.tryEmit(done)
-        if (announce?.invoke(done) != true) toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
+        finished.tryEmit(parentId)
+        toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
     }
 
     private fun copyShared(app: Context, uris: List<Uri>): List<UploadItem> {
@@ -403,15 +393,14 @@ suspend fun openExternally(context: Context, node: FileNode) {
     }
 }
 
-// ---------------------------------------------------------------- adding files (Home and the folder screens)
+// ---------------------------------------------------------------- adding files (the folder screens)
 
 /**
  * The + button with its menu, and everything the entries start: the pickers, the document scanner and the questions
- * for a new folder or text file, all for [folderId] (on Home: the top-level folder). [onChanged]: something was added
- * here; [onFolderCreated]: a folder was made (Home opens it).
+ * for a new folder or text file, all for [folderId]. [onChanged]: something was added here.
  */
 @Composable
-fun AddButton(folderId: Long, nav: NavController, visible: Boolean, onChanged: () -> Unit, onFolderCreated: (FileNode) -> Unit = {}) {
+fun AddButton(folderId: Long, nav: NavController, visible: Boolean, onChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
@@ -455,7 +444,7 @@ fun AddButton(folderId: Long, nav: NavController, visible: Boolean, onChanged: (
     if (newFolder) TextPrompt(stringResource(R.string.new_folder), stringResource(R.string.new_folder), confirm = stringResource(R.string.create), onDismiss = { newFolder = false }) { name ->
         newFolder = false
         scope.launch {
-            runCatching { Services.api.mkdir(folderId, name) }.onSuccess(onFolderCreated).onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }
+            runCatching { Services.api.mkdir(folderId, name) }.onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }
             onChanged()
         }
     }
@@ -503,11 +492,11 @@ fun UploadBanner() {
 
 /** Files another app handed over ("Share to Cloudy"), waiting for a place: offers to upload them into [folderId]. */
 @Composable
-fun SharedUploadRow(sharedUris: MutableState<List<Uri>>, folderId: Long, label: Int = R.string.upload_shared_here) {
+fun SharedUploadRow(sharedUris: MutableState<List<Uri>>, folderId: Long) {
     val context = LocalContext.current
     if (sharedUris.value.isEmpty()) return
     ListItem(
-        headlineContent = { Text(stringResource(label, sharedUris.value.size)) },
+        headlineContent = { Text(stringResource(R.string.upload_shared_here, sharedUris.value.size)) },
         leadingContent = { Icon(Icons.Outlined.UploadFile, null) },
         trailingContent = {
             Row {
@@ -563,7 +552,7 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
     LaunchedEffect(folderId) { load() }
     // Live updates: reload when this folder changes on any device (short delay batches bursts like uploads).
     LaunchedEffect(folderId) { Live.events.filter { Live.affects(it, folderId) }.collectLatest { delay(400); load() } }
-    LaunchedEffect(folderId) { Uploads.finished.filter { it.folderId == folderId }.collect { load() } }
+    LaunchedEffect(folderId) { Uploads.finished.filter { it == folderId }.collect { load() } }
     val reload: () -> Unit = { scope.launch { load() } }
     val canEdit = listing?.perm != "read" && !offlineMode
 
@@ -581,6 +570,8 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
                 actions = {
                     IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
                     ViewActions(grid, sort, onGrid = { grid = it; viewPrefs.grid = it }, onSort = { sort = it; viewPrefs.sort = it })
+                    // The Files tab's first screen, like every tab's: the picture opens Settings (the rail has it otherwise).
+                    if (isRoot && !hasRail()) ProfileButton(Modifier.padding(end = 4.dp)) { nav.navigate("settings") }
                 },
             )
         },
@@ -595,14 +586,17 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
             if (canEdit) SharedUploadRow(sharedUris, folderId)
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }) {
                 val l = listing
+                val empty: @Composable () -> Unit = {
+                    EmptyState(Icons.Outlined.FolderOpen, stringResource(if (canEdit) R.string.empty_folder_tap else R.string.empty_folder))
+                }
                 when {
                     error != null && l == null -> EmptyState(Icons.Outlined.CloudOff, error!!, onRetry = reload)
                     l == null -> Loading()
-                    l.children.isNullOrEmpty() -> EmptyState(Icons.Outlined.FolderOpen, stringResource(if (canEdit) R.string.empty_folder_tap else R.string.empty_folder))
+                    l.children.isNullOrEmpty() -> empty()
                     else -> {
                         // Sorted once per listing and order, not on every redraw (upload progress redraws this often).
                         val sorted = remember(l.children, sort) { sortNodes(l.children, sort) }
-                        NodeList(sorted, nav, canModify = { canEdit }, reload = reload, scope = scope, grid = grid, onSelecting = { selecting = it })
+                        NodeList(sorted, nav, canModify = { canEdit }, reload = reload, scope = scope, grid = grid, onSelecting = { selecting = it }, empty = empty)
                     }
                 }
             }
@@ -624,9 +618,8 @@ fun openNode(nav: NavController, node: FileNode) {
  * multi-select: then taps tick files and the bar at the bottom acts on all of them. [onSelecting] lets the screen
  * hide its + button meanwhile.
  *
- * For Home (list only): [header] scrolls away with the rows and gets a function that opens the actions of a file it
- * shows itself (the favorites strip); [section] names the heading a row belongs under, and a heading is shown
- * wherever that name changes, so [items] must come grouped.
+ * A deleted file leaves the list in the same step, before the server has answered and the list was read again (it
+ * comes back when the server refuses); with [unstarLeaves] (the Favorites list) so does one that loses its star.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -641,18 +634,23 @@ fun NodeList(
     subtitlePerson: ((FileNode) -> Triple<String, String, String?>?)? = null,
     grid: Boolean = false,
     onSelecting: (Boolean) -> Unit = {},
-    header: (@Composable (actions: (FileNode) -> Unit) -> Unit)? = null,
-    section: ((FileNode) -> String)? = null,
+    unstarLeaves: Boolean = false,
+    /** Shown instead of a blank screen when the last row is on its way out (deleted, or its star removed). */
+    empty: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     // The open actions sheet (and its dialog, see NodeActions) survives rotation.
     var sheetFor by rememberSaveable(stateSaver = jsonSaver<FileNode>()) { mutableStateOf<FileNode?>(null) }
+    // Rows on their way out (see above). Once a newer list no longer has them, they are forgotten here.
+    var leaving by remember { mutableStateOf(emptySet<Long>()) }
+    val shown = remember(items, leaving) { if (leaving.isEmpty()) items else items.filter { it.id !in leaving } }
+    LaunchedEffect(items) { if (leaving.isNotEmpty()) leaving = leaving intersect items.mapTo(HashSet()) { it.id } }
     // Selected ids survive rotation; files that disappear (deleted on another device) drop out by themselves.
     var selectedIds by rememberSaveable { mutableStateOf(listOf<Long>()) }
     // As a set: looking every row up in the list made "Select all" slow in a big folder (rows × selected).
     val selectedSet = remember(selectedIds) { selectedIds.toHashSet() }
-    val selected = remember(selectedSet, items) { items.filter { it.id in selectedSet } }
+    val selected = remember(selectedSet, shown) { shown.filter { it.id in selectedSet } }
     val selecting = selected.isNotEmpty()
     var bulk by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(selecting) { onSelecting(selecting) }
@@ -664,14 +662,18 @@ fun NodeList(
         if (selecting) toggle(n) else sheetFor = n
     }
     val open: (FileNode) -> Unit = { if (selecting) toggle(it) else openNode(nav, it) }
-    /** Runs [action] on each node, then clears the selection and reloads; failures are counted, not fatal. */
-    fun bulkAct(nodes: List<FileNode>, action: suspend (FileNode) -> Unit) {
+    /**
+     * Runs [action] on each node, then clears the selection and reloads; failures are counted, not fatal. [leave]:
+     * the action removes the files, so their rows go at once (and those it fails for come back).
+     */
+    fun bulkAct(nodes: List<FileNode>, leave: Boolean = false, action: suspend (FileNode) -> Unit) {
         selectedIds = emptyList()
+        if (leave) leaving = leaving + nodes.map { it.id }
         // In the app's scope: in the screen's own, rotating the phone or leaving the folder stopped it half-way.
         // reload() does nothing once the screen is gone.
         val app = context.applicationContext
         Services.appScope.launch {
-            val failed = nodes.count { n -> runCatching { action(n) }.isFailure }
+            val failed = nodes.count { n -> runCatching { action(n) }.onFailure { if (leave) leaving = leaving - n.id }.isFailure }
             if (failed > 0) toast(app, app.getString(R.string.n_failed, failed))
             reload()
         }
@@ -717,48 +719,35 @@ fun NodeList(
     }
 
     Box(Modifier.fillMaxSize()) {
+        if (shown.isEmpty()) empty()
         // Switching between list and grid cross-fades; rows glide to their new place when files come, go or are re-sorted.
-        AnimatedContent(grid, transitionSpec = { (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.98f)) togetherWith fadeOut(tween(90)) },
+        else AnimatedContent(grid, transitionSpec = { (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.98f)) togetherWith fadeOut(tween(90)) },
             label = "list or grid") { asGrid ->
-        if (asGrid) NodeGrid(items, onOpen = open, onActions = { longPress(it) }, selected = if (selecting) selectedSet else null)
+        if (asGrid) NodeGrid(shown, onOpen = open, onActions = { longPress(it) }, selected = if (selecting) selectedSet else null)
         // Room at the end so the last row's ⋮ is never stuck under the + button or the selection bar.
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
-            if (header != null) item(key = "header", contentType = "header") { header { sheetFor = it } }
-            if (section == null) items(items, key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
-            else {
-                // One run of rows per heading; the names come in order, so a new name starts a new run.
-                var from = 0
-                while (from < items.size) {
-                    val name = section(items[from])
-                    var to = from + 1
-                    while (to < items.size && section(items[to]) == name) to++
-                    item(key = "section:$name", contentType = "section") { SectionHeading(name, Modifier.animateItem()) }
-                    items(items.subList(from, to), key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
-                    from = to
-                }
-            }
+            items(shown, key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
         }
         }
         AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) { SelectionBar(
             // The count stays while the bar slides away (the selection is already empty then).
             count = selected.size.takeIf { it > 0 } ?: lastCount[0],
             onClose = { selectedIds = emptyList() },
-            onSelectAll = { selectedIds = items.map { it.id } },
+            onSelectAll = { selectedIds = shown.map { it.id } },
             onSend = {
                 val files = selected.filter { !it.isDir }
                 if (files.isEmpty()) toast(context, context.getString(R.string.send_files_only))
                 else scope.launch { runCatching { sendManyToApp(context, files) }.onFailure { toast(context, it.message ?: context.getString(R.string.failed)) } }
             },
-            onFavorite = { bulkAct(selected.filter { !it.favorite }) { Services.api.setFavorite(it.id, true) } },
+            onFavorite = { bulkAct(selected.filter { !it.favorite }) { star(it, true) } },
             onMove = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulk = "move" }),
             // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
-            onDelete = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable) { Services.api.delete(it.id) } }),
+            onDelete = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable, leave = true) { trash(it) } }),
         ) }
     }
     sheetFor?.let { node ->
-        // "Select" only for a file that is a row here: one from the header (a favorite on Home) has nothing to tick.
-        val isRow = remember(node.id, items) { items.any { it.id == node.id } }
-        NodeActions(node, nav, canModify(node), reload, scope, onSelect = if (isRow) ({ selectedIds = listOf(node.id) }) else null) { sheetFor = null }
+        NodeActions(node, nav, canModify(node), reload, scope, onSelect = { selectedIds = listOf(node.id) }, unstarLeaves = unstarLeaves,
+            onLeaving = { on -> leaving = if (on) leaving + node.id else leaving - node.id }) { sheetFor = null }
     }
     when (bulk) {
         "move" -> FolderPicker(stringResource(R.string.move_copy_n, modifiable.size), modifiable.map { it.id }.toSet(), onDismiss = { bulk = null }) { dest, copy ->
@@ -768,9 +757,29 @@ fun NodeList(
     }
 }
 
+/** Moves a file or folder to the trash, and takes it out of the lists the app has in memory (no screen shows it again before it has reloaded). */
+private suspend fun trash(node: FileNode) {
+    Services.api.delete(node.id)
+    ListCache.forget(node.id)
+}
+
+/** Sets or removes a star, and tells the Favorites list (see [ListCache.starred]). */
+private suspend fun star(node: FileNode, on: Boolean) {
+    Services.api.setFavorite(node.id, on)
+    ListCache.starred(node.id, on)
+}
+
+/**
+ * The actions of one file or folder, as a sheet. In a list, [onLeaving] takes the row out at once (true) when an
+ * action removes the file from that list (delete, leaving a share, and with [unstarLeaves] removing the star), and
+ * puts it back (false) when the server refused.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: () -> Unit, scope: CoroutineScope, onSelect: (() -> Unit)? = null, onClose: () -> Unit) {
+fun NodeActions(
+    node: FileNode, nav: NavController, canModify: Boolean, reload: () -> Unit, scope: CoroutineScope, onSelect: (() -> Unit)? = null,
+    unstarLeaves: Boolean = false, onLeaving: (Boolean) -> Unit = {}, onClose: () -> Unit,
+) {
     val context = LocalContext.current
     val app = context.applicationContext // for work that goes on after this screen is gone
     val me by Services.session.user.collectAsStateWithLifecycle()
@@ -803,12 +812,17 @@ fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: 
         }
     }
 
-    fun act(block: suspend () -> Unit) {
+    /** [leave]: the action takes the file out of the list it is shown in. */
+    fun act(leave: Boolean = false, block: suspend () -> Unit) {
         onClose()
+        if (leave) onLeaving(true)
         // In the app's scope: in the screen's own, rotating the phone or leaving the folder stopped the action (making
         // a folder available offline ended half-way). reload() does nothing once the screen is gone.
         Services.appScope.launch {
-            try { block() } catch (e: Exception) { toast(app, e.message ?: app.getString(R.string.failed)) }
+            try { block() } catch (e: Exception) {
+                if (leave) onLeaving(false)
+                toast(app, e.message ?: app.getString(R.string.failed))
+            }
             reload()
         }
     }
@@ -840,16 +854,16 @@ fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: 
         // Links and people in one sheet (it replaced "Share link", "Share with people" and "Manage sharing").
         if (isOwner) Item(R.string.share, Icons.Outlined.PersonAdd) { dialog = "share" }
         Item(if (node.favorite) R.string.remove_favorite else R.string.add_favorite, if (node.favorite) Icons.Outlined.StarOutline else Icons.Outlined.Star) {
-            act { Services.api.setFavorite(node.id, !node.favorite) }
+            act(leave = unstarLeaves && node.favorite) { star(node, !node.favorite) }
         }
         if (canModify) {
             Item(R.string.rename, Icons.Outlined.Edit) { dialog = "rename" }
             Item(R.string.move_or_copy, Icons.AutoMirrored.Outlined.DriveFileMove) { dialog = "move" }
             // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
-            Item(R.string.delete, Icons.Outlined.Delete, danger = true) { act { Services.api.delete(node.id) } }
+            Item(R.string.delete, Icons.Outlined.Delete, danger = true) { act(leave = true) { trash(node) } }
         }
         node.shareId?.takeIf { node.shareType == "user" }?.let { sid ->
-            Item(R.string.leave_share, Icons.Outlined.Delete, danger = true) { act { Services.api.deleteShare(sid) } }
+            Item(R.string.leave_share, Icons.Outlined.Delete, danger = true) { act(leave = true) { Services.api.deleteShare(sid) } }
         }
         Spacer(Modifier.heightIn(min = 24.dp))
     }
@@ -860,12 +874,6 @@ fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: 
         "share" -> SharingSheet(node) { act {} } // reloads: the row's "shared" mark may have changed
     }
 }
-
-/** A plain heading over a run of rows (Home: Today, This week, Earlier; the favorites strip uses the same). */
-@Composable
-fun SectionHeading(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPick: (Long, Boolean) -> Unit) {
@@ -902,21 +910,26 @@ fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPic
 
 // ---------------------------------------------------------------- list screens
 
-/** A list of files from anywhere, on its own screen: Favorites (Home's "See all") and Available offline (Settings). */
+/** The Favorites tab: starred files and folders (folders first, by name) as a list. A folder opens on top of the tab. */
+@Composable
+fun FavoritesScreen(nav: NavController) {
+    Scaffold(topBar = { TabTopBar(stringResource(R.string.tab_favorites), nav) }) { pad -> NodeListContent(nav, "favorites", Modifier.padding(pad)) }
+}
+
+/** Available offline (from Settings): the files and folders kept on this phone, on a screen of their own. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NodeListScreen(nav: NavController, kind: String) {
-    val title = mapOf("favorites" to R.string.favorites, "offline" to R.string.available_offline)[kind]?.let { stringResource(it) } ?: kind
+fun OfflineScreen(nav: NavController) {
     Scaffold(topBar = {
-        TopAppBar(title = { Text(title) }, navigationIcon = {
+        TopAppBar(title = { Text(stringResource(R.string.available_offline)) }, navigationIcon = {
             IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
         })
-    }) { pad -> NodeListContent(nav, kind, Modifier.padding(pad)) }
+    }) { pad -> NodeListContent(nav, "offline", Modifier.padding(pad)) }
 }
 
 /**
  * The files of one [kind] ("favorites", "shared-in", "shared-out", "offline"): the last known list at once, refreshed
- * in the background and on live updates. Also the two sides of the Shared tab.
+ * in the background and on live updates. The Favorites tab, the two sides of the Shared tab, and Available offline.
  */
 @Composable
 fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modifier) {
@@ -951,13 +964,20 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
     LaunchedEffect(kind) {
         if (kind != "offline") Live.events.filter { it.folders.isNotEmpty() || it.shares }.collectLatest { delay(400); load() }
     }
-    Box(modifier.fillMaxSize()) {
+    // A star set or removed in the app (the server sends no live update for it); the first value is the count as it is now.
+    LaunchedEffect(kind) { if (kind == "favorites") ListCache.stars.drop(1).collectLatest { load() } }
+    var refreshing by remember { mutableStateOf(false) }
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }, modifier = modifier.fillMaxSize()) {
         val list = items
+        val empty: @Composable () -> Unit = {
+            if (kind == "favorites") EmptyState(Icons.Outlined.StarOutline, stringResource(R.string.favorites_empty_text), title = stringResource(R.string.favorites_empty_title))
+            else EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.nothing_here))
+        }
         when {
             error != null && list == null -> EmptyState(Icons.Outlined.CloudOff, error!!) { scope.launch { load() } }
             list == null -> Loading()
-            list.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.nothing_here))
-            else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, subtitle = { n ->
+            list.isEmpty() -> empty()
+            else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, unstarLeaves = kind == "favorites", empty = empty, subtitle = { n ->
                 when (kind) {
                     "shared-in" -> context.getString(if (n.canEdit == true) R.string.from_owner_can_edit else R.string.from_owner, n.ownerName ?: n.owner)
                     "shared-out" -> context.getString(R.string.with_targets, outgoing[n.id] ?: "")
@@ -1005,7 +1025,7 @@ fun SearchScreen(nav: NavController) {
                 q.isNotBlank() && searched != q.trim() && shown.isEmpty() -> Loading()
                 error != null && q.isNotBlank() -> EmptyState(Icons.Outlined.CloudOff, error!!)
                 q.isNotBlank() && shown.isEmpty() -> EmptyState(Icons.Outlined.Search, stringResource(R.string.no_matches))
-                // Results include files shared with you: only your own can be renamed, moved or deleted (as in Recent).
+                // Results include files shared with you: only your own can be renamed, moved or deleted (as in Favorites).
                 else -> NodeList(shown, nav, canModify = { it.owner == me?.id }, reload = { reloadKey++ }, scope = scope,
                     subtitle = { it.path?.trim('/')?.ifEmpty { null } ?: filesLabel })
             }
