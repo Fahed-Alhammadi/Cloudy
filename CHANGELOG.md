@@ -11,6 +11,18 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.4.1 (2026-12-05)
+
+**A calmer web app.** A design pass over the web app; nothing to do before updating, and nothing changes in what it
+does.
+
+- Spacing, control heights and icon sizes are consistent across pages; menu, buttons, tabs and labels use the
+  regular weight, bold is kept for headings and the open folder.
+- The sign-in page shows a plain night sky with a few stars instead of colour washes.
+- In the dark theme the page and panels are close to neutral grey instead of blue.
+- In grid view file tiles are plain; the file type's colour stays on its icon.
+- Empty folders and pages show a quieter icon.
+
 ## 2.4.0 (2026-12-04)
 
 **Docker secrets.** The first administrator's name and password and `DATABASE_URL` can now be read from a file: add
