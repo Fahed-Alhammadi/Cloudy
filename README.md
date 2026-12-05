@@ -67,7 +67,7 @@ and notarized by Apple, so it opens without warnings. The Windows installer isn'
 "Unknown publisher" the first time; choose "More info" → "Run anyway". The app updates itself.
 
 <p align="center">
-  <img src="Website/screenshots/desktop/desktop.png" alt="The Cloudy desktop app: sync status, the folders being synced and recent changes" height="340">
+  <img src="Website/screenshots/desktop/desktop.png" alt="The Cloudy desktop app: an account with its sync status, sync folder and the folders being synced" height="340">
   <img src="Website/screenshots/desktop/settings.png" alt="Settings in the Cloudy desktop app: start at login, updates with the automatic updates switch, and About" height="340">
 </p>
 

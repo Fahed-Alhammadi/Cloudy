@@ -42,8 +42,10 @@ demo mode for the status bar (clock 09:41, full Wi-Fi with `-e fully true`, full
 (as done for app version 1.16): `adb shell wm size 1200x1920; adb shell wm density 320` for the 7-inch set,
 `wm size 1600x2560` + `wm density 320` + `wm user-rotation lock 1` for the 10-inch set, then
 `wm size reset; wm density reset; wm user-rotation lock 0`. Photo backup creates a "Camera Uploads" folder when it is
-switched on: take `photos.png` last and delete that folder again. All five sets were retaken for app version 1.19
-(Files · Recent · Shared · More). On desktop and XR the hosts trick also works (`adb root` is allowed); on XR use the
+switched on, and its job runs at once (it uploads what the gallery holds and adds a "Last run" line): switch it on
+from the screen, answer "Only new ones", capture within a second, switch it off, and delete that folder again. A
+`wm size` change resets demo mode (a second signal icon appears): send the demo commands again after it. All five sets
+were retaken for app version 1.19 (Files · Recent · Shared · More); the phone and 7-inch sets again for 1.23.1. On desktop and XR the hosts trick also works (`adb root` is allowed); on XR use the
 app's own back arrow, and scroll the short panel to reach "Weekly planning.md". The desktop and XR images are big (4 and
 8 GB): install with `sdkmanager "system-images;android-34;android-desktop;arm64-v8a" "system-images;android-34;google-xr;arm64-v8a"`
 and uninstall again afterwards. On XR the system starts in dark mode (`cmd uimode night no`), Back closes the panel (use
