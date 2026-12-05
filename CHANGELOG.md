@@ -11,6 +11,21 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.5.0 (2026-12-06)
+
+**Photo backup from the iPhone while the app is closed.** A new way to upload one file in one request, which the
+iPhone app (1.24 and later, on iOS 27) hands to iOS so photos and videos are sent in the background. Nothing to do
+before updating.
+
+- New: `PUT /api/nodes/<folder>/files/<name>` stores the request's body as a file in that folder. It is safe to send
+  twice: a file with the same content under that name (or under the second name given as `?alt=`) is not stored
+  again, and an existing file is never replaced (another name is taken instead). `/api/me` announces it as
+  `uploadFile`.
+- Behind a reverse proxy that limits request sizes (nginx `client_max_body_size`, for example), videos larger than
+  the limit are refused in the background; the iPhone app then uploads them in pieces the next time it is opened.
+  Raise the limit if you want long videos to go up in the background too.
+- Web app, Android app and desktop app: no change.
+
 ## 2.4.1 (2026-12-05)
 
 **A calmer web app.** A design pass over the web app; nothing to do before updating, and nothing changes in what it
