@@ -41,8 +41,8 @@
 | App | What it does | Get it |
 |---|---|---|
 | Web | Files, sharing, administration | Built into every server |
-| Android (phones and tablets) | Files, recent and shared files, offline files, photo backup, document scanner | <a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
-| iPhone | Files with Quick Look, Cloudy in Apple's Files app, "Share to Cloudy" from any app, document scanner, sharing, recent and shared files, Face ID lock | Beta: [join on TestFlight](https://testflight.apple.com/join/X1M6sYZm) (App Store soon) |
+| Android (phones and tablets) | Files, favorites and shared files, offline files, photo backup, document scanner | <a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
+| iPhone | Files with Quick Look, Cloudy in Apple's Files app, "Share to Cloudy" from any app, document scanner, sharing, favorites and shared files, Face ID lock | Beta: [join on TestFlight](https://testflight.apple.com/join/X1M6sYZm) (App Store soon) |
 | Mac, Windows, Linux | Keeps a folder on your computer in sync with your files | [Releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest) |
 
 ### Android app
@@ -88,8 +88,8 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
   Nemo, Caja, Dolphin) show what is synced, still syncing or could not be synced. It runs in the menu bar or system
   tray.
 - **Phone apps:** browse, preview and share files, send them to other apps and receive files from any app's share
-  sheet ("Share to Cloudy"), scan documents to PDF, text editing, app lock, a Home tab with your favorites and latest
-  files, and a Shared tab. Android also has
+  sheet ("Share to Cloudy"), scan documents to PDF, text editing, app lock, a Favorites tab for the files and folders
+  you starred, and a Shared tab. Android also has
   offline files and automatic photo backup; on the iPhone, Cloudy also appears in Apple's Files app.
 - **Live updates:** file lists in the browser, the phone apps and the desktop app update by themselves when files
   change anywhere (another device, a share).

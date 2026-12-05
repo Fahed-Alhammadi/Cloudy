@@ -28,7 +28,7 @@ Website/screenshots/
 
 Save them in `Store/Google Play/raw/<form>/`, where every form uses the same file names: `files.png`, `grid.png`
 (Photos folder as a grid), `preview.png` (text editor), `sharing.png` (the sharing sheet of a folder), `photos.png`
-(Settings → Photo backup), `home.png`, `shared.png` (the Home and Shared tabs), `settings.png` (Settings, behind the
+(Settings → Photo backup), `favorites.png`, `shared.png` (the Favorites and Shared tabs), `settings.png` (Settings, behind the
 profile picture), `dark.png` (Files in the dark theme). Forms: `phone/` (1080×2400,
 Pixel 7, API 35), `tablet-7-inch/` (1200×1920, "Nexus 7 2013", API 35), `tablet-10-inch/` (2560×1600, "pixel_tablet",
 API 35, landscape), `desktop/` (2560×1440 JPEG, "desktop_medium" + android-desktop image API 34, 3840×2160 scaled, the app
@@ -45,7 +45,7 @@ demo mode for the status bar (clock 09:41, full Wi-Fi with `-e fully true`, full
 switched on, and its job runs at once (it uploads what the gallery holds and adds a "Last run" line): switch it on
 from the screen, answer "Only new ones", capture within a second, switch it off, and delete that folder again. A
 `wm size` change resets demo mode (a second signal icon appears): send the demo commands again after it. The phone,
-7-inch and 10-inch sets show the Home · Files · Shared app (retaken 2026-12-05, 10-inch on the phone emulator); the desktop
+7-inch and 10-inch sets show the Files · Favorites · Shared app (retaken 2026-12-05, 10-inch on the phone emulator); the desktop
 and XR sets are still from app version 1.19 (Files · Recent · Shared · More) and `render.py` skips them until retaken. On desktop and XR the hosts trick also works (`adb root` is allowed); on XR use the
 app's own back arrow, and scroll the short panel to reach "Weekly planning.md". The desktop and XR images are big (4 and
 8 GB): install with `sdkmanager "system-images;android-34;android-desktop;arm64-v8a" "system-images;android-34;google-xr;arm64-v8a"`
