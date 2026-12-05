@@ -1,2 +1,5 @@
-• Uploading many small files at once is much faster: the app now sends them together in a few requests instead of one by one (with a Cloudy server that supports it). Photo backup sends small pictures such as screenshots the same way.
-• Built with the latest Android tools.
+• New Home tab: your favorites and the files you changed last, under Today, This week and Earlier. Search and + are right there.
+• Shared is one tab: files shared with you, and files you share.
+• Settings open from your profile picture. An Account page has your picture, password, devices, log out and delete account.
+• Sharing is one sheet: links, a new link, people and groups.
+• Many small files upload much faster (needs server 2.3 or later).

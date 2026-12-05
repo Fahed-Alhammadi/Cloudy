@@ -83,7 +83,7 @@ fun LockScreen() {
 }
 
 /**
- * More → Change password: the current one, then the new one twice (8+ characters, as on the web). This phone stays
+ * Account → Change password: the current one, then the new one twice (8+ characters, as on the web). This phone stays
  * signed in (its device token isn't the password); the server signs out the browsers signed in to the account.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -142,7 +142,7 @@ fun ChangePasswordScreen(nav: NavController) {
     }
 }
 
-/** More → Devices: every token signed in to the account, revocable (except this phone's). */
+/** Account → Devices: every token signed in to the account, revocable (except this phone's). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesScreen(nav: NavController) {
@@ -181,7 +181,7 @@ fun DevicesScreen(nav: NavController) {
                                     p.lastUsedAt?.let { stringResource(R.string.device_last_used, formatDate(it)) } ?: stringResource(R.string.device_never_used),
                                 ).joinToString("\n"))
                             },
-                            // This phone signs out with More → Log out instead.
+                            // This phone signs out with Account → Log out instead.
                             trailingContent = { if (!p.current) TextButton(onClick = { revoking = p }) { Text(stringResource(R.string.revoke), color = MaterialTheme.colorScheme.error) } },
                         )
                     }

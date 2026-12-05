@@ -65,7 +65,7 @@ private val Stars = listOf(
 )
 
 /**
- * More → About Cloudy, the same as the iPhone app's: one bold element — the website's night-sky panel with the logo,
+ * Settings → About Cloudy, the same as the iPhone app's: one bold element — the website's night-sky panel with the logo,
  * name, copyright line (the README's footer) and version — then Help, Send feedback and Rate Cloudy, then the website
  * and the privacy policy.
  */

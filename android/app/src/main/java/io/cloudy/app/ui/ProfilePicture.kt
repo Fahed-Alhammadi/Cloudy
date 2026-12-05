@@ -106,7 +106,7 @@ private fun pictureError(context: Context, e: Throwable): String =
     else e.message ?: context.getString(R.string.failed)
 
 /**
- * The signed-in user's picture (More screen) with a camera badge. Tapping it chooses a new picture (Android's photo
+ * The signed-in user's picture (Account page) with a camera badge. Tapping it chooses a new picture (Android's photo
  * picker: no permission needed), shows it as others will see it, and saves it; with a picture, a sheet also offers
  * Remove. Same flow and words as the web's Settings → Profile picture.
  */
