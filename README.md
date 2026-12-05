@@ -88,7 +88,8 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
   Nemo, Caja, Dolphin) show what is synced, still syncing or could not be synced. It runs in the menu bar or system
   tray.
 - **Phone apps:** browse, preview and share files, send them to other apps and receive files from any app's share
-  sheet ("Share to Cloudy"), scan documents to PDF, text editing, app lock, Recent and Shared tabs. Android also has
+  sheet ("Share to Cloudy"), scan documents to PDF, text editing, app lock, a Home tab with your favorites and latest
+  files, and a Shared tab. Android also has
   offline files and automatic photo backup; on the iPhone, Cloudy also appears in Apple's Files app.
 - **Live updates:** file lists in the browser, the phone apps and the desktop app update by themselves when files
   change anywhere (another device, a share).
