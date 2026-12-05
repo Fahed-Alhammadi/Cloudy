@@ -30,9 +30,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +44,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -63,15 +63,10 @@ import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.LinkOff
-import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PersonAdd
-import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.UploadFile
@@ -90,10 +85,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -124,18 +116,12 @@ import io.cloudy.app.data.ApiException
 import io.cloudy.app.data.SafeName
 import androidx.compose.ui.res.stringResource
 import androidx.compose.material.icons.outlined.DocumentScanner
-import androidx.compose.material3.Switch
-import android.app.DatePickerDialog
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.NodeListing
 import io.cloudy.app.data.Live
 import io.cloudy.app.data.ListCache
-import io.cloudy.app.data.Share
-import io.cloudy.app.data.Sharees
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -308,14 +294,22 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
     return ok to whole
 }
 
+/** An upload batch that ended: [stored] of its [total] files arrived in [folderId]. */
+class UploadDone(val folderId: Long, val stored: Int, val total: Int)
+
 /**
- * Uploads started from the Files screens. They run in the app's scope, one batch after the other, so going back,
- * opening another folder or rotating the phone doesn't stop them; every folder screen shows the progress.
+ * Uploads started from Home and the Files screens. They run in the app's scope, one batch after the other, so going
+ * back, opening another folder or rotating the phone doesn't stop them; Home and every folder screen show the progress.
  */
 object Uploads {
     val state = UploadState()
-    /** Folder ids whose upload batch finished (their screens reload, also without live updates). */
-    val finished = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    /** Batches that finished (their folder's screen reloads, also without live updates). */
+    val finished = kotlinx.coroutines.flow.MutableSharedFlow<UploadDone>(extraBufferCapacity = 8)
+    /**
+     * Set by a screen that says itself how a batch ended (Home: "Added to Files" with a way to go there); it answers
+     * whether it did. Otherwise the usual short message says it.
+     */
+    var announce: ((UploadDone) -> Boolean)? = null
     private val queue = kotlinx.coroutines.sync.Mutex()
     /** Names this process's folder of copies in the cache; whatever an earlier process left there is removed. */
     private val session = System.nanoTime().toString()
@@ -343,8 +337,9 @@ object Uploads {
 
     private suspend fun run(app: Context, parentId: Long, items: List<UploadItem>) {
         val n = queue.withLock { uploadUris(app, parentId, items, state) }
-        finished.tryEmit(parentId)
-        toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
+        val done = UploadDone(parentId, n, items.size)
+        finished.tryEmit(done)
+        if (announce?.invoke(done) != true) toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
     }
 
     private fun copyShared(app: Context, uris: List<Uri>): List<UploadItem> {
@@ -408,6 +403,121 @@ suspend fun openExternally(context: Context, node: FileNode) {
     }
 }
 
+// ---------------------------------------------------------------- adding files (Home and the folder screens)
+
+/**
+ * The + button with its menu, and everything the entries start: the pickers, the document scanner and the questions
+ * for a new folder or text file, all for [folderId] (on Home: the top-level folder). [onChanged]: something was added
+ * here; [onFolderCreated]: a folder was made (Home opens it).
+ */
+@Composable
+fun AddButton(folderId: Long, nav: NavController, visible: Boolean, onChanged: () -> Unit, onFolderCreated: (FileNode) -> Unit = {}) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var menuOpen by remember { mutableStateOf(false) }
+    // Open dialogs survive rotation (TextPrompt keeps what was typed).
+    var newFolder by rememberSaveable { mutableStateOf(false) }
+    var newTextFile by rememberSaveable { mutableStateOf(false) }
+    var scanned by rememberSaveable { mutableStateOf<Uri?>(null) } // a scanned PDF waiting for its name
+
+    fun startUpload(uris: List<Uri>, nameFor: (Uri) -> String? = { null }) = Uploads.start(context, folderId, uris, nameFor)
+    // Outside the part that hides: a picker that is open while the button goes away (the folder turned read-only,
+    // the server dropped out) still delivers what was picked.
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { startUpload(it) }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { startUpload(it) }
+    val scan = rememberDocumentScanner { scanned = it }
+
+    AnimatedVisibility(visible, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box {
+        // The brand blue with white on it, in both themes: the tonal default was a pale button in light mode.
+        FloatingActionButton(onClick = { menuOpen = true }, modifier = Modifier.sideInsets(),
+            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
+            Icon(Icons.Filled.Add, stringResource(R.string.add))
+        }
+        DropdownMenu(menuOpen, { menuOpen = false }) {
+            DropdownMenuItem({ Text(stringResource(R.string.upload_media)) }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) }, onClick = {
+                menuOpen = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            })
+            DropdownMenuItem({ Text(stringResource(R.string.upload_files)) }, leadingIcon = { Icon(Icons.Outlined.UploadFile, null) }, onClick = {
+                menuOpen = false; pickFiles.launch(arrayOf("*/*"))
+            })
+            DropdownMenuItem({ Text(stringResource(R.string.scan_document)) }, leadingIcon = { Icon(Icons.Outlined.DocumentScanner, null) }, onClick = {
+                menuOpen = false; scan()
+            })
+            DropdownMenuItem({ Text(stringResource(R.string.new_folder)) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = {
+                menuOpen = false; newFolder = true
+            })
+            DropdownMenuItem({ Text(stringResource(R.string.new_text_file)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.NoteAdd, null) }, onClick = {
+                menuOpen = false; newTextFile = true
+            })
+        }
+    } }
+
+    if (newFolder) TextPrompt(stringResource(R.string.new_folder), stringResource(R.string.new_folder), confirm = stringResource(R.string.create), onDismiss = { newFolder = false }) { name ->
+        newFolder = false
+        scope.launch {
+            runCatching { Services.api.mkdir(folderId, name) }.onSuccess(onFolderCreated).onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }
+            onChanged()
+        }
+    }
+    scanned?.let { pdf ->
+        val stamp = rememberSaveable { LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm")) }
+        TextPrompt(stringResource(R.string.scan_save_title), stringResource(R.string.scan_default_name, stamp), confirm = stringResource(R.string.upload),
+            onDismiss = { scanned = null }) { name ->
+            scanned = null
+            startUpload(listOf(pdf)) { if (name.endsWith(".pdf", ignoreCase = true)) name else "$name.pdf" }
+        }
+    }
+    if (newTextFile) TextPrompt(stringResource(R.string.new_text_file), "Notes.txt", confirm = stringResource(R.string.create), onDismiss = { newTextFile = false }) { name ->
+        newTextFile = false
+        val fileName = if ('.' in name) name else "$name.txt"
+        scope.launch {
+            runCatching { Services.api.createTextFile(folderId, fileName) }
+                .onSuccess { onChanged(); nav.navigate("preview/${it.id}") }
+                .onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }
+        }
+    }
+}
+
+/** The running upload above the list: the file being sent, how many are left, and a bar. */
+@Composable
+fun UploadBanner() {
+    val uploads = Uploads.state
+    AnimatedVisibility(uploads.name != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        // The last name stays while the banner closes (uploads.name is already null then).
+        val last = remember { arrayOf<Any>("", 1) }
+        uploads.name?.let { last[0] = it; last[1] = uploads.remaining }
+        val lastName = last[0] as String
+        // A new file starts its bar at zero (keyed by name) instead of sweeping back from the last one's end.
+        val progress by androidx.compose.runtime.key(lastName) { animateFloatAsState(uploads.progress, label = "upload") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.UploadFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                Text(stringResource(R.string.uploading_name, lastName, last[1] as Int), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(2.dp)), drawStopIndicator = {}, gapSize = 0.dp)
+            }
+        }
+    }
+}
+
+/** Files another app handed over ("Share to Cloudy"), waiting for a place: offers to upload them into [folderId]. */
+@Composable
+fun SharedUploadRow(sharedUris: MutableState<List<Uri>>, folderId: Long, label: Int = R.string.upload_shared_here) {
+    val context = LocalContext.current
+    if (sharedUris.value.isEmpty()) return
+    ListItem(
+        headlineContent = { Text(stringResource(label, sharedUris.value.size)) },
+        leadingContent = { Icon(Icons.Outlined.UploadFile, null) },
+        trailingContent = {
+            Row {
+                TextButton(onClick = { sharedUris.value = emptyList() }) { Text(stringResource(R.string.dismiss)) }
+                TextButton(onClick = { val u = sharedUris.value; sharedUris.value = emptyList(); Uploads.startShared(context, folderId, u) }) { Text(stringResource(R.string.upload)) }
+            }
+        },
+    )
+}
+
 // ---------------------------------------------------------------- folder screen
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -420,16 +530,10 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
     var offlineMode by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
-    // Open dialogs survive rotation (TextPrompt keeps what was typed).
-    var newFolder by rememberSaveable { mutableStateOf(false) }
-    var newTextFile by rememberSaveable { mutableStateOf(false) }
-    var scanned by rememberSaveable { mutableStateOf<Uri?>(null) } // a scanned PDF waiting for its name
     var selecting by remember { mutableStateOf(false) }
     val viewPrefs = remember { ViewPrefs(context) }
     var grid by remember { mutableStateOf(viewPrefs.grid) }
     var sort by remember { mutableStateOf(viewPrefs.sort) }
-    val uploads = Uploads.state
 
     /** The server can't be reached: show the folder as it was saved for offline use, if it was. */
     suspend fun unreachable(why: String?) {
@@ -459,14 +563,9 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
     LaunchedEffect(folderId) { load() }
     // Live updates: reload when this folder changes on any device (short delay batches bursts like uploads).
     LaunchedEffect(folderId) { Live.events.filter { Live.affects(it, folderId) }.collectLatest { delay(400); load() } }
-    LaunchedEffect(folderId) { Uploads.finished.filter { it == folderId }.collect { load() } }
+    LaunchedEffect(folderId) { Uploads.finished.filter { it.folderId == folderId }.collect { load() } }
     val reload: () -> Unit = { scope.launch { load() } }
     val canEdit = listing?.perm != "read" && !offlineMode
-
-    fun startUpload(uris: List<Uri>, nameFor: (Uri) -> String? = { null }) = Uploads.start(context, folderId, uris, nameFor)
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { startUpload(it) }
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { startUpload(it) }
-    val scan = rememberDocumentScanner { scanned = it }
 
     val known = listing?.node ?: ListCache.node(folderId)
     // The Files tab keeps its title also before anything has loaded (first start without a connection).
@@ -485,63 +584,15 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
                 },
             )
         },
-        floatingActionButton = {
-            AnimatedVisibility(canEdit && !selecting, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box {
-                FloatingActionButton(onClick = { menuOpen = true }, modifier = Modifier.sideInsets()) { Icon(Icons.Filled.Add, stringResource(R.string.add)) }
-                DropdownMenu(menuOpen, { menuOpen = false }) {
-                    DropdownMenuItem({ Text(stringResource(R.string.upload_media)) }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) }, onClick = {
-                        menuOpen = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    })
-                    DropdownMenuItem({ Text(stringResource(R.string.upload_files)) }, leadingIcon = { Icon(Icons.Outlined.UploadFile, null) }, onClick = {
-                        menuOpen = false; pickFiles.launch(arrayOf("*/*"))
-                    })
-                    DropdownMenuItem({ Text(stringResource(R.string.scan_document)) }, leadingIcon = { Icon(Icons.Outlined.DocumentScanner, null) }, onClick = {
-                        menuOpen = false; scan()
-                    })
-                    DropdownMenuItem({ Text(stringResource(R.string.new_folder)) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = {
-                        menuOpen = false; newFolder = true
-                    })
-                    DropdownMenuItem({ Text(stringResource(R.string.new_text_file)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.NoteAdd, null) }, onClick = {
-                        menuOpen = false; newTextFile = true
-                    })
-                }
-            } }
-        },
+        floatingActionButton = { AddButton(folderId, nav, visible = canEdit && !selecting, onChanged = reload) },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (offlineMode) Text(stringResource(R.string.offline_mode), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
             if (listing?.perm == "read") Text(stringResource(R.string.read_only_folder), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
-            AnimatedVisibility(uploads.name != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                // The last name stays while the banner closes (uploads.name is already null then).
-                val last = remember { arrayOf<Any>("", 1) }
-                uploads.name?.let { last[0] = it; last[1] = uploads.remaining }
-                val lastName = last[0] as String
-                // A new file starts its bar at zero (keyed by name) instead of sweeping back from the last one's end.
-                val progress by androidx.compose.runtime.key(lastName) { animateFloatAsState(uploads.progress, label = "upload") }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)).padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.UploadFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                        Text(stringResource(R.string.uploading_name, lastName, last[1] as Int), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(2.dp)), drawStopIndicator = {}, gapSize = 0.dp)
-                    }
-                }
-            }
-            if (sharedUris.value.isNotEmpty() && canEdit) {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.upload_shared_here, sharedUris.value.size)) },
-                    leadingContent = { Icon(Icons.Outlined.UploadFile, null) },
-                    trailingContent = {
-                        Row {
-                            TextButton(onClick = { sharedUris.value = emptyList() }) { Text(stringResource(R.string.dismiss)) }
-                            TextButton(onClick = { val u = sharedUris.value; sharedUris.value = emptyList(); Uploads.startShared(context, folderId, u) }) { Text(stringResource(R.string.upload)) }
-                        }
-                    },
-                )
-            }
+            UploadBanner()
+            if (canEdit) SharedUploadRow(sharedUris, folderId)
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }) {
                 val l = listing
                 when {
@@ -555,27 +606,6 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
                     }
                 }
             }
-        }
-    }
-    if (newFolder) TextPrompt(stringResource(R.string.new_folder), stringResource(R.string.new_folder), confirm = stringResource(R.string.create), onDismiss = { newFolder = false }) { name ->
-        newFolder = false
-        scope.launch { runCatching { Services.api.mkdir(folderId, name) }.onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }; load() }
-    }
-    scanned?.let { pdf ->
-        val stamp = rememberSaveable { LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm")) }
-        TextPrompt(stringResource(R.string.scan_save_title), stringResource(R.string.scan_default_name, stamp), confirm = stringResource(R.string.upload),
-            onDismiss = { scanned = null }) { name ->
-            scanned = null
-            startUpload(listOf(pdf)) { if (name.endsWith(".pdf", ignoreCase = true)) name else "$name.pdf" }
-        }
-    }
-    if (newTextFile) TextPrompt(stringResource(R.string.new_text_file), "Notes.txt", confirm = stringResource(R.string.create), onDismiss = { newTextFile = false }) { name ->
-        newTextFile = false
-        val fileName = if ('.' in name) name else "$name.txt"
-        scope.launch {
-            runCatching { Services.api.createTextFile(folderId, fileName) }
-                .onSuccess { load(); nav.navigate("preview/${it.id}") }
-                .onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }
         }
     }
 }
@@ -593,6 +623,10 @@ fun openNode(nav: NavController, node: FileNode) {
  * Files as a list or grid. Tap opens; long-press (or ⋮) shows the actions, whose first entry "Select" starts
  * multi-select: then taps tick files and the bar at the bottom acts on all of them. [onSelecting] lets the screen
  * hide its + button meanwhile.
+ *
+ * For Home (list only): [header] scrolls away with the rows and gets a function that opens the actions of a file it
+ * shows itself (the favorites strip); [section] names the heading a row belongs under, and a heading is shown
+ * wherever that name changes, so [items] must come grouped.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -607,6 +641,8 @@ fun NodeList(
     subtitlePerson: ((FileNode) -> Triple<String, String, String?>?)? = null,
     grid: Boolean = false,
     onSelecting: (Boolean) -> Unit = {},
+    header: (@Composable (actions: (FileNode) -> Unit) -> Unit)? = null,
+    section: ((FileNode) -> String)? = null,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -646,6 +682,40 @@ fun NodeList(
     if (selected.isNotEmpty()) { lastCount[0] = selected.size; lastCount[1] = if (modifiable.isEmpty()) 0 else 1 }
     val barCanModify = lastCount[1] == 1
 
+    @Composable
+    fun LazyItemScope.FileRow(node: FileNode) {
+        val isSelected = node.id in selectedSet
+        val rowColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface, label = "row")
+        ListItem(
+            modifier = Modifier.animateItem().combinedClickable(onClick = { open(node) }, onLongClick = { longPress(node) }),
+            colors = ListItemDefaults.colors(containerColor = rowColor),
+            leadingContent = {
+                // Same footprint for the tile and the checkbox, so names don't shift when selection starts.
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    Crossfade(selecting, label = "tile or checkbox") { on -> if (on) Checkbox(isSelected, onCheckedChange = { toggle(node) }) else FileTile(node) }
+                }
+            },
+            headlineContent = { Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+            supportingContent = {
+                val text = subtitle(node) ?: listOfNotNull(formatWhen(node.mtime).ifEmpty { null }, if (node.isDir) null else formatSize(node.size)).joinToString(" · ")
+                val person = subtitlePerson?.invoke(node)
+                if (person == null) Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(person.first, 18.dp, person.second, person.third)
+                    Text(text, Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (node.favorite) Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.size(18.dp))
+                    if (Services.offline.isPinned(node.id)) Icon(Icons.Outlined.CloudDone, stringResource(R.string.available_offline), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    if (node.shared) Icon(Icons.Outlined.People, stringResource(R.string.shared), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    if (!selecting) IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            },
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         // Switching between list and grid cross-fades; rows glide to their new place when files come, go or are re-sorted.
         AnimatedContent(grid, transitionSpec = { (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.98f)) togetherWith fadeOut(tween(90)) },
@@ -653,37 +723,19 @@ fun NodeList(
         if (asGrid) NodeGrid(items, onOpen = open, onActions = { longPress(it) }, selected = if (selecting) selectedSet else null)
         // Room at the end so the last row's ⋮ is never stuck under the + button or the selection bar.
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
-            items(items, key = { it.id }) { node ->
-                val isSelected = node.id in selectedSet
-                val rowColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface, label = "row")
-                ListItem(
-                    modifier = Modifier.animateItem().combinedClickable(onClick = { open(node) }, onLongClick = { longPress(node) }),
-                    colors = ListItemDefaults.colors(containerColor = rowColor),
-                    leadingContent = {
-                        // Same footprint for the tile and the checkbox, so names don't shift when selection starts.
-                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                            Crossfade(selecting, label = "tile or checkbox") { on -> if (on) Checkbox(isSelected, onCheckedChange = { toggle(node) }) else FileTile(node) }
-                        }
-                    },
-                    headlineContent = { Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
-                    supportingContent = {
-                        val text = subtitle(node) ?: listOfNotNull(formatWhen(node.mtime).ifEmpty { null }, if (node.isDir) null else formatSize(node.size)).joinToString(" · ")
-                        val person = subtitlePerson?.invoke(node)
-                        if (person == null) Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        else Row(verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(person.first, 18.dp, person.second, person.third)
-                            Text(text, Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    },
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (node.favorite) Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.size(18.dp))
-                            if (Services.offline.isPinned(node.id)) Icon(Icons.Outlined.CloudDone, stringResource(R.string.available_offline), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            if (node.shared) Icon(Icons.Outlined.People, stringResource(R.string.shared), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            if (!selecting) IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        }
-                    },
-                )
+            if (header != null) item(key = "header", contentType = "header") { header { sheetFor = it } }
+            if (section == null) items(items, key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
+            else {
+                // One run of rows per heading; the names come in order, so a new name starts a new run.
+                var from = 0
+                while (from < items.size) {
+                    val name = section(items[from])
+                    var to = from + 1
+                    while (to < items.size && section(items[to]) == name) to++
+                    item(key = "section:$name", contentType = "section") { SectionHeading(name, Modifier.animateItem()) }
+                    items(items.subList(from, to), key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
+                    from = to
+                }
             }
         }
         }
@@ -703,7 +755,11 @@ fun NodeList(
             onDelete = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable) { Services.api.delete(it.id) } }),
         ) }
     }
-    sheetFor?.let { node -> NodeActions(node, nav, canModify(node), reload, scope, onSelect = { selectedIds = listOf(node.id) }) { sheetFor = null } }
+    sheetFor?.let { node ->
+        // "Select" only for a file that is a row here: one from the header (a favorite on Home) has nothing to tick.
+        val isRow = remember(node.id, items) { items.any { it.id == node.id } }
+        NodeActions(node, nav, canModify(node), reload, scope, onSelect = if (isRow) ({ selectedIds = listOf(node.id) }) else null) { sheetFor = null }
+    }
     when (bulk) {
         "move" -> FolderPicker(stringResource(R.string.move_copy_n, modifiable.size), modifiable.map { it.id }.toSet(), onDismiss = { bulk = null }) { dest, copy ->
             bulk = null
@@ -781,11 +837,8 @@ fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: 
         Item(if (node.isDir) R.string.save_as_zip else R.string.save_to_device, Icons.Outlined.Download) { saveAs.launch(node.name + if (node.isDir) ".zip" else "") }
         if (Services.offline.isPinned(node.id)) Item(R.string.remove_offline, Icons.Outlined.CloudOff) { act { Services.offline.unpin(node.id) } }
         else Item(R.string.make_offline, Icons.Outlined.DownloadForOffline) { act { Services.offline.pin(node); toast(app, app.getString(R.string.available_offline)) } }
-        if (isOwner) {
-            Item(R.string.share_link, Icons.Outlined.Link) { dialog = "link" }
-            Item(R.string.share_people, Icons.Outlined.PersonAdd) { dialog = "people" }
-            if (node.shared) Item(R.string.manage_sharing, Icons.Outlined.ManageAccounts) { dialog = "shares" }
-        }
+        // Links and people in one sheet (it replaced "Share link", "Share with people" and "Manage sharing").
+        if (isOwner) Item(R.string.share, Icons.Outlined.PersonAdd) { dialog = "share" }
         Item(if (node.favorite) R.string.remove_favorite else R.string.add_favorite, if (node.favorite) Icons.Outlined.StarOutline else Icons.Outlined.Star) {
             act { Services.api.setFavorite(node.id, !node.favorite) }
         }
@@ -804,11 +857,15 @@ fun NodeActions(node: FileNode, nav: NavController, canModify: Boolean, reload: 
     when (dialog) {
         "rename" -> TextPrompt(stringResource(R.string.rename), node.name, confirm = stringResource(R.string.rename), onDismiss = onClose) { name -> act { Services.api.rename(node.id, name) } }
         "move" -> FolderPicker(stringResource(R.string.move_copy_title, node.name), setOf(node.id), onDismiss = onClose) { dest, copy -> act { if (copy) Services.api.copy(node.id, dest) else Services.api.move(node.id, dest) } }
-        "link" -> LinkDialog(node, onClose)
-        "people" -> PeopleDialog(node, onClose)
-        "shares" -> SharesDialog(node) { act {} }
+        "share" -> SharingSheet(node) { act {} } // reloads: the row's "shared" mark may have changed
     }
 }
+
+/** A plain heading over a run of rows (Home: Today, This week, Earlier; the favorites strip uses the same). */
+@Composable
+fun SectionHeading(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPick: (Long, Boolean) -> Unit) {
@@ -843,199 +900,37 @@ fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPic
     )
 }
 
-@Composable
-fun LinkDialog(node: FileNode, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var password by rememberSaveable { mutableStateOf("") }
-    var expires by rememberSaveable { mutableStateOf<LocalDate?>(null) } // last day the link works
-    var allowUpload by rememberSaveable { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    // The server refuses link passwords under 4 characters (1.19+); said here, before sending. A blank one
-    // means no password (it is not sent).
-    val passwordTooShort = password.isNotBlank() && password.length < 4
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.share_link)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.link_anyone, node.name))
-                OutlinedTextField(password, { password = it }, label = { Text(stringResource(R.string.link_password)) }, singleLine = true,
-                    isError = passwordTooShort,
-                    supportingText = if (passwordTooShort) { { Text(stringResource(R.string.link_password_short)) } } else null)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        val d = expires ?: LocalDate.now().plusDays(7)
-                        DatePickerDialog(context, { _, y, m, dd -> expires = LocalDate.of(y, m + 1, dd) }, d.year, d.monthValue - 1, d.dayOfMonth)
-                            .apply { datePicker.minDate = System.currentTimeMillis() }.show()
-                    }) {
-                        Text(expires?.let { stringResource(R.string.link_expires_on, it.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))) }
-                            ?: stringResource(R.string.link_expires_never))
-                    }
-                    if (expires != null) IconButton(onClick = { expires = null }) { Icon(Icons.Outlined.LinkOff, stringResource(R.string.link_remove_expiry)) }
-                }
-                // Public upload into shared folders (a "file drop"); files can't take uploads.
-                if (node.isDir) SwitchRow(stringResource(R.string.link_allow_upload), allowUpload) { allowUpload = it }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy && !passwordTooShort, onClick = {
-                busy = true
-                scope.launch {
-                    try {
-                        val s = Services.api.createLink(node.id, password, expires?.toString(), allowUpload && node.isDir)
-                        shareText(context, Services.api.url(s.url ?: ""))
-                        onDismiss()
-                    } catch (e: Exception) { toast(context, e.message ?: context.getString(R.string.failed)); busy = false }
-                }
-            }) { Text(stringResource(R.string.create_and_share)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-/** Lists a node's links and user/group shares, so they can be re-sent or stopped. */
-@Composable
-fun SharesDialog(node: FileNode, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var shares by remember { mutableStateOf<List<Share>?>(null) }
-    var stopping by remember { mutableStateOf<Share?>(null) }
-    suspend fun load() { shares = runCatching { Services.api.shares(node.id) }.getOrElse { toast(context, it.message ?: context.getString(R.string.failed)); emptyList() } }
-    LaunchedEffect(node.id) { load() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.sharing_title, node.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        text = {
-            val list = shares
-            when {
-                list == null -> Loading()
-                list.isEmpty() -> Text(stringResource(R.string.not_shared_anymore))
-                else -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                    list.forEach { sh ->
-                        val link = sh.type == "link"
-                        ListItem(
-                            leadingContent = {
-                                when (sh.type) {
-                                    "user" -> Avatar(sh.shareWithName ?: sh.shareWith ?: "", 40.dp, sh.shareWith, sh.shareWithAvatar)
-                                    "group" -> Icon(Icons.Outlined.Groups, null)
-                                    else -> Icon(Icons.Outlined.Link, null)
-                                }
-                            },
-                            headlineContent = {
-                                Text(when (sh.type) {
-                                    "link" -> stringResource(R.string.public_link)
-                                    "group" -> stringResource(R.string.group_name, sh.shareWith ?: "")
-                                    else -> sh.shareWithName?.ifBlank { null } ?: sh.shareWith ?: "" // the name; the dialog is too narrow for "Name (id)"
-                                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            supportingContent = {
-                                Text(listOfNotNull(
-                                    if (sh.canEdit) stringResource(R.string.share_can_edit) else if (link) null else stringResource(R.string.share_read_only),
-                                    if (sh.hasPassword) stringResource(R.string.share_password) else null,
-                                    sh.expiresAt?.let { stringResource(R.string.share_expires, formatWhen(it)) }, // the day is enough here
-                                ).joinToString(" · ").ifEmpty { stringResource(R.string.share_anyone) })
-                            },
-                            trailingContent = {
-                                Row {
-                                    if (link && sh.url != null) IconButton(onClick = { shareText(context, Services.api.url(sh.url)) }) { Icon(Icons.Outlined.Share, stringResource(R.string.send_link)) }
-                                    IconButton(onClick = { stopping = sh }) { Icon(Icons.Outlined.LinkOff, stringResource(R.string.stop_sharing), tint = MaterialTheme.colorScheme.error) }
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
-    )
-    stopping?.let { sh ->
-        ConfirmDialog(stringResource(R.string.stop_sharing),
-            if (sh.type == "link") stringResource(R.string.stop_link_text) else stringResource(R.string.stop_user_text, sh.shareWith ?: "", node.name),
-            stringResource(R.string.stop_sharing), { stopping = null }) {
-            stopping = null
-            scope.launch {
-                runCatching { Services.api.deleteShare(sh.id) }.onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }
-                load()
-            }
-        }
-    }
-}
-
-@Composable
-fun PeopleDialog(node: FileNode, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var target by rememberSaveable { mutableStateOf("") }
-    var canEdit by rememberSaveable { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var suggestions by remember { mutableStateOf<Sharees?>(null) }
-    LaunchedEffect(target) {
-        delay(250) // one lookup per pause in typing, not per letter
-        if (target.length >= 1) runCatching { Services.api.sharees(target.removePrefix("group:")) }.onSuccess { s ->
-            suggestions = s
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.share_people)) },
-        text = {
-            Column {
-                OutlinedTextField(target, { target = it }, label = { Text(stringResource(R.string.username_or_group)) }, singleLine = true)
-                // People with their picture, then groups; five at most.
-                val people = suggestions?.users.orEmpty().take(5)
-                people.forEach { u ->
-                    Row(Modifier.fillMaxWidth().clickable { target = u.id }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(u.displayName.ifBlank { u.id }, 32.dp, u.id, u.avatar)
-                        Text(if (u.displayName.isBlank()) u.id else "${u.displayName} (${u.id})", Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                suggestions?.groups.orEmpty().take(5 - people.size).forEach { g ->
-                    Row(Modifier.fillMaxWidth().clickable { target = "group:${g.id}" }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Groups, null) }
-                        Text(stringResource(R.string.group_name, g.id), Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Row(Modifier.fillMaxWidth().toggleable(canEdit, role = androidx.compose.ui.semantics.Role.Checkbox) { canEdit = it },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(canEdit, onCheckedChange = null, Modifier.padding(12.dp)); Text(stringResource(R.string.can_edit))
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = target.isNotBlank() && !busy, onClick = {
-                busy = true // a second tap would share twice
-                scope.launch {
-                    try { Services.api.shareWith(node.id, target.trim(), canEdit); toast(context, context.getString(R.string.shared_toast)); onDismiss() }
-                    catch (e: Exception) { toast(context, e.message ?: context.getString(R.string.failed)) }
-                    busy = false
-                }
-            }) { Text(stringResource(R.string.share)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
 // ---------------------------------------------------------------- list screens
 
+/** A list of files from anywhere, on its own screen: Favorites (Home's "See all") and Available offline (Settings). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-/** A list of files from anywhere (Recent, Shared, Favorites…). As a bottom-bar tab ([isTab]) it has no Back button. */
-fun NodeListScreen(nav: NavController, kind: String, isTab: Boolean = false) {
+fun NodeListScreen(nav: NavController, kind: String) {
+    val title = mapOf("favorites" to R.string.favorites, "offline" to R.string.available_offline)[kind]?.let { stringResource(it) } ?: kind
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(title) }, navigationIcon = {
+            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+        })
+    }) { pad -> NodeListContent(nav, kind, Modifier.padding(pad)) }
+}
+
+/**
+ * The files of one [kind] ("favorites", "shared-in", "shared-out", "offline"): the last known list at once, refreshed
+ * in the background and on live updates. Also the two sides of the Shared tab.
+ */
+@Composable
+fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf(ListCache.list(kind)) }
     var error by remember { mutableStateOf<String?>(null) }
     val me by Services.session.user.collectAsStateWithLifecycle()
-    val title = mapOf("recent" to R.string.recent, "favorites" to R.string.favorites, "shared-in" to R.string.shared_with_you,
-        "shared-out" to R.string.shared_by_you, "offline" to R.string.available_offline)[kind]?.let { stringResource(it) } ?: kind
     val linkWord = stringResource(R.string.link_word)
     var outgoing by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
 
     suspend fun load() {
         try {
             items = when (kind) {
-                "recent" -> Services.api.recent()
                 "favorites" -> Services.api.favorites()
                 "shared-in" -> Services.api.sharedWithMe()
                 "shared-out" -> Services.api.sharedByMe().also { list ->
@@ -1056,25 +951,19 @@ fun NodeListScreen(nav: NavController, kind: String, isTab: Boolean = false) {
     LaunchedEffect(kind) {
         if (kind != "offline") Live.events.filter { it.folders.isNotEmpty() || it.shares }.collectLatest { delay(400); load() }
     }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(title) }, navigationIcon = {
-            if (!isTab) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-        })
-    }) { pad ->
-        Box(Modifier.padding(pad)) {
-            val list = items
-            when {
-                error != null && list == null -> EmptyState(Icons.Outlined.CloudOff, error!!) { scope.launch { load() } }
-                list == null -> Loading()
-                list.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.nothing_here))
-                else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, subtitle = { n ->
-                    when (kind) {
-                        "shared-in" -> context.getString(if (n.canEdit == true) R.string.from_owner_can_edit else R.string.from_owner, n.ownerName ?: n.owner)
-                        "shared-out" -> context.getString(R.string.with_targets, outgoing[n.id] ?: "")
-                        else -> null
-                    }
-                }, subtitlePerson = if (kind == "shared-in") { n -> Triple(n.ownerName ?: n.owner, n.owner, n.ownerAvatar) } else null)
-            }
+    Box(modifier.fillMaxSize()) {
+        val list = items
+        when {
+            error != null && list == null -> EmptyState(Icons.Outlined.CloudOff, error!!) { scope.launch { load() } }
+            list == null -> Loading()
+            list.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.nothing_here))
+            else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, subtitle = { n ->
+                when (kind) {
+                    "shared-in" -> context.getString(if (n.canEdit == true) R.string.from_owner_can_edit else R.string.from_owner, n.ownerName ?: n.owner)
+                    "shared-out" -> context.getString(R.string.with_targets, outgoing[n.id] ?: "")
+                    else -> null
+                }
+            }, subtitlePerson = if (kind == "shared-in") { n -> Triple(n.ownerName ?: n.owner, n.owner, n.ownerAvatar) } else null)
         }
     }
 }

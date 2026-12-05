@@ -81,6 +81,17 @@ import androidx.compose.ui.unit.dp
 import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.cloudy.app.data.User
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -160,7 +171,7 @@ object TypeColor {
 /** The favorite star: amber that still reads on white (the iPhone app uses the same). */
 val FavoriteColor = Color(0xFFE5A50A)
 
-/** More screen icon colors (Android Settings style); the iPhone app uses the same hue per entry where it has one. */
+/** Icon colors of the Settings and Account screens (Android Settings style); the iPhone app uses the same hue per entry where it has one. */
 object SettingColor {
     val Blue = Color(0xFF1A73E8)
     val Sky = Color(0xFF0288D1)
@@ -226,10 +237,11 @@ fun avatarColor(name: String): Color = AVATAR_COLORS[Math.floorMod(name.hashCode
 fun Avatar(name: String, size: Dp = 40.dp, userId: String? = null, version: String? = null) {
     val initials = name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase().ifEmpty { "?" }
     val color = avatarColor(name).forTheme()
-    // The circle has a fixed size, so the initials ignore the font scale (they would no longer fit).
+    // The circle has a fixed size, so the initials ignore the font scale (they would no longer fit), and so does their
+    // line: at a large font scale the surrounding style's taller line pushed them out of the middle of a small circle.
     val fontSize = with(LocalDensity.current) { (size * 0.38f).toSp() }
     Box(Modifier.size(size).clip(CircleShape).background(color.copy(alpha = if (isSystemInDarkTheme()) 0.3f else 0.16f)), contentAlignment = Alignment.Center) {
-        Text(initials, color = color, fontWeight = FontWeight.SemiBold, fontSize = fontSize, maxLines = 1)
+        Text(initials, color = color, fontWeight = FontWeight.SemiBold, fontSize = fontSize, lineHeight = fontSize * 1.2f, maxLines = 1)
         if (userId != null && version != null) {
             AsyncImage(Services.api.avatarUrl(userId, version), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         }
@@ -267,18 +279,21 @@ fun shareText(context: Context, text: String) {
 fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 
 /**
- * Centered icon (on a soft brand-tinted disc) and text; [onRetry] adds a "Try again" button (for load errors).
+ * Centered icon (on a soft brand-tinted disc) and text; [onRetry] adds a "Try again" button (for load errors),
+ * [title] a line above the text (Home's invitation to add the first files).
  * Scrolls, so it also fits a short landscape window and keeps pull-to-refresh working around it.
  */
 @Composable
-fun EmptyState(icon: ImageVector, text: String, onRetry: (() -> Unit)? = null) =
+fun EmptyState(icon: ImageVector, text: String, title: String? = null, onRetry: (() -> Unit)? = null) =
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(88.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                 Icon(icon, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
             }
+            if (title != null) Text(title, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(top = 20.dp).widthIn(max = 320.dp))
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(top = 16.dp).widthIn(max = 320.dp))
+                modifier = Modifier.padding(top = if (title != null) 8.dp else 16.dp).widthIn(max = 320.dp))
             if (onRetry != null) androidx.compose.material3.FilledTonalButton(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) {
                 Text(stringResource(R.string.try_again))
             }
@@ -302,8 +317,77 @@ fun wideWindow(): Boolean = windowSize().width >= 600.dp
 @Composable
 fun shortWindow(): Boolean = windowSize().let { it.height < 480.dp && it.width > it.height }
 
+/**
+ * Wide windows and phones on their side have the navigation rail at the side instead of the bar at the bottom (see
+ * MainScreen). The rail carries the profile picture then, so the screens leave theirs out.
+ */
+@Composable
+fun hasRail(): Boolean = wideWindow() || shortWindow()
+
 /** Keeps forms and settings at a comfortable line length on wide windows, centered (lists of files use the full width). */
 fun Modifier.readableWidth(max: Dp = 720.dp): Modifier = wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = max)
+
+// ---------------------------------------------------------------- settings look (Settings, Account, Photo backup)
+
+/** A card of rows, like one section of Android's Settings (sections have no header labels). */
+@Composable
+fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    // [modifier] comes after the clip, so a card that is one button (the account card) ripples inside its corners.
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerLowest).then(modifier), content = content)
+
+/** Rows inside a [SettingsGroup] show the card behind them. */
+@Composable
+fun settingsRowColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
+
+/** Each entry has its own color, like Android's Settings: a pastel circle with the glyph in the deeper shade. */
+@Composable
+fun SettingsBadge(icon: ImageVector, color: Color, bg: Color? = null) {
+    val tint = if (bg != null) color else color.forTheme()
+    Box(Modifier.size(36.dp).clip(CircleShape).background(bg ?: tint.copy(alpha = if (isSystemInDarkTheme()) 0.22f else 0.14f)),
+        contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
+}
+
+/** A row that opens another screen: badge, label, an optional line under it, and the arrow. */
+@Composable
+fun SettingsEntry(label: String, icon: ImageVector, color: Color, summary: String? = null, onClick: () -> Unit) =
+    ListItem(modifier = Modifier.clickable(onClick = onClick), colors = settingsRowColors(), leadingContent = { SettingsBadge(icon, color) },
+        headlineContent = { Text(label) }, supportingContent = summary?.let { { Text(it) } },
+        trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline) })
+
+/** A row for something that can't be taken back (log out, delete account): red label on the error tones. */
+@Composable
+fun SettingsDangerEntry(label: String, icon: ImageVector, onClick: () -> Unit) =
+    ListItem(modifier = Modifier.clickable(onClick = onClick), colors = settingsRowColors(),
+        leadingContent = { SettingsBadge(icon, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.errorContainer) },
+        headlineContent = { Text(label, color = MaterialTheme.colorScheme.error) })
+
+/** Storage used, with a bar when the account has a quota (the account card in Settings, the Account page). */
+@Composable
+fun StorageMeter(user: User?, modifier: Modifier = Modifier) {
+    val used = user?.used ?: 0
+    val quota = user?.quotaBytes
+    Column(modifier) {
+        if (quota != null && quota > 0) LinearProgressIndicator(progress = { (used.toFloat() / quota).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).height(8.dp).clip(RoundedCornerShape(4.dp)), drawStopIndicator = {}, gapSize = 0.dp)
+        Text(if (quota != null) stringResource(R.string.storage_used_of, formatSize(used), formatSize(quota)) else stringResource(R.string.storage_used, formatSize(used)),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * The signed-in user's picture as a button that opens Settings: at the end of Home's search bar, in the Shared tab's
+ * top bar, and at the bottom of the navigation rail.
+ */
+@Composable
+fun ProfileButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val user by Services.session.user.collectAsStateWithLifecycle()
+    val label = stringResource(R.string.settings)
+    IconButton(onClick, modifier.semantics { contentDescription = label }) {
+        // TalkBack says "Settings", not the initials in the circle.
+        Box(Modifier.clearAndSetSemantics { }) { Avatar(user?.displayName ?: "", 32.dp, user?.id, user?.avatar) }
+    }
+}
 
 @Composable
 fun TextPrompt(

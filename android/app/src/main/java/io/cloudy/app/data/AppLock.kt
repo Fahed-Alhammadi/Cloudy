@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Optional app lock (More → App lock): fingerprint, face or the phone's screen lock, asked when the app
+ * Optional app lock (Settings → App lock): fingerprint, face or the phone's screen lock, asked when the app
  * starts and when it comes back after [TIMEOUT_MS] in the background. Purely local; the token stays.
  */
 object AppLock {

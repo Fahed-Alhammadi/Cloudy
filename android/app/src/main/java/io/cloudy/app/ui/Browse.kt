@@ -121,70 +121,83 @@ fun ViewActions(grid: Boolean, sort: String, onGrid: (Boolean) -> Unit, onSort: 
 private val THUMB_TYPES = Regex("^(image/(jpeg|png|gif|webp|avif|heic|heif|tiff)|application/pdf)$")
 
 /** Tiles with image thumbnails; tap opens, long-press or ⋮ shows the actions. [selected] non-null = selection mode. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NodeGrid(items: List<FileNode>, onOpen: (FileNode) -> Unit, onActions: (FileNode) -> Unit, selected: Set<Long>? = null) {
-    val user by Services.session.user.collectAsStateWithLifecycle()
-    val serverThumbs = user?.thumbnails == true
     // Bigger tiles on tablets (a 10-inch screen would otherwise show ten tiny columns).
     LazyVerticalGrid(GridCells.Adaptive(if (wideWindow()) 148.dp else 112.dp), Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 88.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(items, key = { it.id }) { node ->
-            val isSelected = selected?.contains(node.id) == true
-            val isImage = node.mime.startsWith("image/") && node.size in 1..20_000_000
-            // The server's small thumbnail (pictures and PDFs, server 1.19+) instead of the whole picture: a grid of
-            // photos loads a few hundred KB instead of many MB. A picture without one (BMP, a file the server could not
-            // read, an older server) falls back to the picture itself; anything else to its icon.
-            val thumb = serverThumbs && node.size > 0 && THUMB_TYPES.matches(node.mime)
-            var stage by remember(node.id, node.etag, thumb) { mutableIntStateOf(if (thumb) 0 else 1) } // 0 thumbnail, 1 picture, 2 icon
-            val local = if (isImage) Services.offline.localFile(node) else null
-            val model: Any? = when {
-                local != null -> local
-                stage == 0 -> Services.api.thumbUrl(node)
-                stage == 1 && isImage -> Services.api.downloadUrl(node.id, inline = true)
-                else -> null
+            NodeTile(node, Modifier.animateItem(), onOpen = { onOpen(node) }, onActions = { onActions(node) },
+                selecting = selected != null, isSelected = selected?.contains(node.id) == true)
+        }
+    }
+}
+
+/**
+ * One file as a tile: its picture (or type icon) with the name under it. In the grid and in Home's favorites strip
+ * ([favoriteBadge] off there: every tile would carry the star).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun NodeTile(
+    node: FileNode, modifier: Modifier = Modifier, onOpen: () -> Unit, onActions: () -> Unit,
+    selecting: Boolean = false, isSelected: Boolean = false, favoriteBadge: Boolean = true,
+) {
+    val user by Services.session.user.collectAsStateWithLifecycle()
+    val serverThumbs = user?.thumbnails == true
+    val isImage = node.mime.startsWith("image/") && node.size in 1..20_000_000
+    // The server's small thumbnail (pictures and PDFs, server 1.19+) instead of the whole picture: a grid of
+    // photos loads a few hundred KB instead of many MB. A picture without one (BMP, a file the server could not
+    // read, an older server) falls back to the picture itself; anything else to its icon.
+    val thumb = serverThumbs && node.size > 0 && THUMB_TYPES.matches(node.mime)
+    var stage by remember(node.id, node.etag, thumb) { mutableIntStateOf(if (thumb) 0 else 1) } // 0 thumbnail, 1 picture, 2 icon
+    val local = if (isImage) Services.offline.localFile(node) else null
+    val model: Any? = when {
+        local != null -> local
+        stage == 0 -> Services.api.thumbUrl(node)
+        stage == 1 && isImage -> Services.api.downloadUrl(node.id, inline = true)
+        else -> null
+    }
+    var loaded by remember(model) { mutableStateOf(false) }
+    val tileColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, label = "tile")
+    Column(modifier.clip(RoundedCornerShape(18.dp))
+        .background(tileColor)
+        .combinedClickable(onClick = onOpen, onLongClick = onActions)
+        // While selecting, TalkBack says whether each tile is ticked (the list rows have a checkbox for it).
+        .then(if (selecting) Modifier.semantics { this.selected = isSelected } else Modifier)
+        .padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
+            .background(iconFor(node).second.forTheme().copy(alpha = if (isSystemInDarkTheme()) 0.22f else 0.12f)),
+            contentAlignment = Alignment.Center) {
+            // The icon shows until the preview has loaded (Coil downsamples and caches), and stays if there is none.
+            if (model == null || !loaded) FileIcon(node, Modifier.fillMaxSize(0.4f))
+            if (model != null) AsyncImage(model, node.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { if (local == null) stage = if (stage == 0 && isImage) 1 else 2 })
+            // Badges and the ⋮ button sit on small discs, so they stay readable on any photo.
+            val disc = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+            val pinned = Services.offline.isPinned(node.id)
+            val starred = node.favorite && favoriteBadge
+            if (starred || pinned) Row(Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(disc).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (starred) Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.size(16.dp))
+                if (pinned) Icon(Icons.Outlined.CloudDone, stringResource(R.string.available_offline), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
             }
-            var loaded by remember(model) { mutableStateOf(false) }
-            val tileColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, label = "tile")
-            Column(Modifier.animateItem().clip(RoundedCornerShape(18.dp))
-                .background(tileColor)
-                .combinedClickable(onClick = { onOpen(node) }, onLongClick = { onActions(node) })
-                // While selecting, TalkBack says whether each tile is ticked (the list rows have a checkbox for it).
-                .then(if (selected != null) Modifier.semantics { this.selected = isSelected } else Modifier)
-                .padding(4.dp)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
-                    .background(iconFor(node).second.forTheme().copy(alpha = if (isSystemInDarkTheme()) 0.22f else 0.12f)),
-                    contentAlignment = Alignment.Center) {
-                    // The icon shows until the preview has loaded (Coil downsamples and caches), and stays if there is none.
-                    if (model == null || !loaded) FileIcon(node, Modifier.fillMaxSize(0.4f))
-                    if (model != null) AsyncImage(model, node.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                        onSuccess = { loaded = true },
-                        onError = { if (local == null) stage = if (stage == 0 && isImage) 1 else 2 })
-                    // Badges and the ⋮ button sit on small discs, so they stay readable on any photo.
-                    val disc = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
-                    val pinned = Services.offline.isPinned(node.id)
-                    if (node.favorite || pinned) Row(Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(disc).padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (node.favorite) Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.size(16.dp))
-                        if (pinned) Icon(Icons.Outlined.CloudDone, stringResource(R.string.available_offline), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                    }
-                    if (selected != null) Icon(
-                        if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null,
-                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape).background(disc).size(24.dp),
-                    // 48 dp to tap, a 28 dp disc to look at.
-                    ) else Box(Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onActions(node) },
-                        contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(28.dp).clip(CircleShape).background(if (model != null) disc else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                        }
-                    }
+            if (selecting) Icon(
+                if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null,
+                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape).background(disc).size(24.dp),
+            // 48 dp to tap, a 28 dp disc to look at.
+            ) else Box(Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onActions),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(if (model != null) disc else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
-                Text(node.name, Modifier.fillMaxWidth().padding(top = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             }
         }
+        Text(node.name, Modifier.fillMaxWidth().padding(top = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

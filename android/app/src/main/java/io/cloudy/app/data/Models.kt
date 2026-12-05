@@ -32,7 +32,7 @@ data class BatchResult(val node: FileNode? = null, val status: Int = 0, val erro
 @Serializable
 data class BatchAnswer(val results: List<BatchResult>)
 
-/** A device token (Settings → Devices on the web, More → Devices here). */
+/** A device token (Settings → Devices on the web, Account → Devices here). */
 @Serializable
 data class AppPassword(
     val id: Long,

@@ -11,7 +11,8 @@ A native Android app (Kotlin, Jetpack Compose) for your Cloudy server. Requires 
 - Keep files and folders **available offline**. They're downloaded and refreshed when they change.
 - **Photo backup:** new camera-roll photos and videos upload to a folder (default `Camera Uploads`), Wi-Fi only
   if you choose.
-- **Recent** and **Shared** tabs: the files you opened lately, and everything shared with you.
+- Three tabs: **Home** (your favorites and the files changed lately), **Files** and **Shared** (with you / by you).
+  Settings and your account open from your profile picture.
 - **Document scanner** to PDF, grid view, search filters, app lock, a list of signed-in devices.
 - Installed and updated through Google Play.
 

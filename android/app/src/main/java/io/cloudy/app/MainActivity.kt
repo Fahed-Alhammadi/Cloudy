@@ -22,7 +22,7 @@ import io.cloudy.app.ui.MainScreen
 
 // FragmentActivity (a ComponentActivity) because the app lock's BiometricPrompt needs one.
 class MainActivity : FragmentActivity() {
-    /** Files handed to us via "Share to Cloudy"; the Files screen offers to upload them. */
+    /** Files handed to us via "Share to Cloudy"; Home and every folder you can add to offer to upload them. */
     val sharedUris = mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
