@@ -71,6 +71,14 @@ versions(node_id, blob, size, mtime)   ← the previous blob on each overwrite
   The server stores them in one transaction (one lock of the tree, one size update per folder) and answers a result
   per file, so one refused file does not stop the others. A folder of 14,000 small files went from about 4 minutes
   to well under one in the desktop app; older apps and servers keep using one upload per file.
+- **One file in one request** (server 2.5+): `PUT /api/nodes/<folder>/files/<name>` takes the file's bytes as the
+  body, of any length and without saying it first (announced in `/api/me` as `uploadFile`). It is for senders that
+  can't do the chunked upload, such as a phone's system uploader for photo backup, and it is safe to send twice:
+  a file of that name with the same content (size and SHA-256) is the answer and nothing is stored (200); any other
+  file or folder of that name stays, and the new one is stored under `?alt=<name>` by the same rule, or under a
+  free name such as `name (2).jpg` (201). It never replaces a file and never makes a version. The answer is the
+  file as a folder lists it, with its id and `new` or `same` also in the headers `X-Cloudy-Node` and
+  `X-Cloudy-Stored`. `OPTIONS` on that address answers 501: the server does not take resumable uploads there.
 
 ## 3. Sharing and permissions
 

@@ -482,6 +482,193 @@ check('recipient can browse (read)', s == 200 and data['perm'] == 'read' and dat
 s, _ = bobc.req('POST', f'/api/nodes/{fid}/folders', {'name': 'nope'})
 check('read-only share blocks writes', s == 403)
 
+print('== one file per request, safe to repeat (PUT /api/nodes/:id/files/:name)')
+import urllib.parse, http.client, unicodedata
+s, me_ = admin.req('GET', '/api/me')
+check('/api/me announces uploadFile', s == 200 and me_.get('uploadFile') is True, me_.get('uploadFile'))
+s, pf = admin.req('POST', f'/api/nodes/{fid}/folders', {'name': 'put'})
+pfid = pf['id']
+enc = lambda n: urllib.parse.quote(n, safe='')
+def put(client, folder, name, data, alt=None, headers=None):
+    """→ (status, node or error, X-Cloudy-Node, X-Cloudy-Stored)"""
+    st, body, hd = client.req('PUT', f'/api/nodes/{folder}/files/{enc(name)}' + (f'?alt={enc(alt)}' if alt is not None else ''), data,
+                              headers={'Content-Type': 'image/jpeg', **(headers or {})}, raw=True)
+    return st, (json.loads(body) if body else body), hd.get('X-Cloudy-Node'), hd.get('X-Cloudy-Stored')
+put_names = lambda folder=None: sorted(c['name'] for c in admin.req('GET', f'/api/nodes/{folder or pfid}')[1]['children'])
+versions_of = lambda i: admin.req('GET', f'/api/nodes/{i}/versions')[1]
+s, p1, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'photo one')
+listed = next((c for c in admin.req('GET', f'/api/nodes/{pfid}')[1]['children'] if c['name'] == 'IMG_0001.JPG'), None)
+check('a new file: 201, the node as the folder lists it', s == 201 and p1 == listed and p1['sha256'] == hashlib.sha256(b'photo one').hexdigest()
+      and p1['size'] == 9 and p1['mime'] == 'image/jpeg', (s, p1, listed))
+check('...and its id and "new" in the headers', hn == str(p1.get('id')) and hs == 'new', (hn, hs))
+s, again, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'photo one')
+check('the same request again: 200 "same" with that file', s == 200 and again == p1 and hn == str(p1['id']) and hs == 'same', (s, again, hn, hs))
+check('...still one file, no version, the folder counts it once', put_names() == ['IMG_0001.JPG'] and versions_of(p1['id']) == []
+      and admin.req('GET', f'/api/nodes/{pfid}')[1]['node']['size'] == 9, put_names())
+s, p2, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'another photo')
+check('other content under that name, no alt: stored as "name (2)", the first file untouched', s == 201 and p2.get('name') == 'IMG_0001 (2).JPG' and hs == 'new'
+      and hn == str(p2.get('id')) and admin.req('GET', f"/api/nodes/{p1['id']}/download", raw=True)[1] == b'photo one' and versions_of(p1['id']) == [], (s, p2))
+s, r, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'another photo')
+check('...and that request again finds it there (no "(3)")', s == 200 and r.get('id') == p2.get('id') and hs == 'same' and len(put_names()) == 2, (s, r, put_names()))
+s, p3, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'a third photo', alt='IMG_0001 7F3A.JPG')
+check('with alt: stored as alt', s == 201 and p3.get('name') == 'IMG_0001 7F3A.JPG' and hs == 'new', (s, p3))
+s, r, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'a third photo', alt='IMG_0001 7F3A.JPG')
+check('...again: 200 "same" with the alt file', s == 200 and r == p3 and hn == str(p3['id']) and hs == 'same' and len(put_names()) == 3, (s, r, hn, hs))
+s, r, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'photo one', alt='IMG_0001 7F3A.JPG')
+check('the name wins over alt when it holds the content', s == 200 and r.get('id') == p1['id'] and hs == 'same', (s, r))
+s, p4, hn, hs = put(admin, pfid, 'IMG_0001.JPG', b'a fourth photo', alt='IMG_0001 7F3A.JPG')
+check('alt taken by a different file: "alt (2)"', s == 201 and p4.get('name') == 'IMG_0001 7F3A (2).JPG' and hs == 'new', (s, p4))
+s, r, hn, hs = put(admin, pfid, 'new.jpg', b'fresh', alt='IMG_0001.JPG')
+check('a free name is used whatever alt holds', s == 201 and r.get('name') == 'new.jpg', (s, r))
+admin.req('POST', f'/api/nodes/{pfid}/folders', {'name': 'Album'})
+s, r, hn, hs = put(admin, pfid, 'Album', b'not a folder', alt='Album.jpg')
+s2, r2, _, hs2 = put(admin, pfid, 'Album', b'not a folder')
+s3, r3, _, hs3 = put(admin, pfid, 'Album', b'not a folder', alt='Album.jpg')
+check('a folder of that name: goes to alt, or to a free name without one', s == 201 and r.get('name') == 'Album.jpg' and s2 == 201 and r2.get('name') == 'Album (2)'
+      and s3 == 200 and r3.get('id') == r.get('id') and hs3 == 'same', (s, r, s2, r2, s3, r3))
+odd = ['two words.jpg', 'ünï 写真 صورة.heic', '100% (2) + #1 & a=b;c?.png', 'IMG (2).JPG', 'a+b.mov']
+got = [put(admin, pfid, n, n.encode()) for n in odd]
+rep = [put(admin, pfid, n, n.encode()) for n in odd]
+check('names with spaces, other scripts, %, +, #, ?, & and "(2)" arrive as sent', [g[1].get('name') for g in got] == odd and all(g[0] == 201 for g in got)
+      and set(odd) <= set(put_names()), [g[:2] for g in got])
+check('...and each sent again is "same"', all(r[0] == 200 and r[3] == 'same' and r[1].get('id') == g[1].get('id') for r, g in zip(rep, got)), [r[:2] for r in rep])
+s, r, hn, hs = put(admin, pfid, 'a+b.mov', b'different', alt='c+d e.mov')
+check('a "+" in alt is a plus sign, a %20 a space', s == 201 and r.get('name') == 'c+d e.mov', (s, r))
+nfd = unicodedata.normalize('NFD', 'Café é.jpg')
+s, r, hn, hs = put(admin, pfid, nfd, b'cafe')
+s2, r2, _, hs2 = put(admin, pfid, nfd, b'cafe')
+check('a name in another Unicode form is stored in NFC, and found again', s == 201 and r.get('name') == unicodedata.normalize('NFC', nfd) and s2 == 200 and hs2 == 'same', (s, r, s2))
+s, e0, hn, hs = put(admin, pfid, 'empty.dat', b'')
+s2, r2, _, hs2 = put(admin, pfid, 'empty.dat', b'')
+s3, r3, _, hs3 = put(admin, pfid, 'empty.dat', b'x')
+check('an empty body is an empty file; again "same"; one byte is another file', s == 201 and e0.get('size') == 0 and e0.get('sha256') == hashlib.sha256(b'').hexdigest()
+      and s2 == 200 and hs2 == 'same' and s3 == 201 and r3.get('name') == 'empty (2).dat', (s, e0, s2, s3, r3))
+def put_chunked(name, pieces):
+    """The body without a Content-Length (Transfer-Encoding: chunked)."""
+    u = urllib.parse.urlsplit(BASE)
+    c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30)
+    c.putrequest('PUT', f'/api/nodes/{pfid}/files/{enc(name)}')
+    for k, v in {'X-Cloudy-Request': '1', 'Cookie': '; '.join(f'{k.name}={k.value}' for k in admin.jar), 'Transfer-Encoding': 'chunked'}.items(): c.putheader(k, v)
+    c.endheaders()
+    for piece in pieces: c.send(b'%x\r\n%s\r\n' % (len(piece), piece))
+    c.send(b'0\r\n\r\n')
+    resp = c.getresponse(); body = resp.read(); c.close()
+    return resp.status, json.loads(body), resp.getheader('X-Cloudy-Stored')
+pieces = [os.urandom(70000), b'tail', os.urandom(300000)]
+s, r, hs = put_chunked('stream.bin', pieces)
+s2, r2, hs2 = put_chunked('stream.bin', [b''.join(pieces)[:1000], b''.join(pieces)[1000:]])
+check('a body without Content-Length (chunked encoding) is stored whole', s == 201 and r.get('size') == 370004 and r.get('sha256') == hashlib.sha256(b''.join(pieces)).hexdigest()
+      and admin.req('GET', f"/api/nodes/{r['id']}/download", raw=True)[1] == b''.join(pieces), (s, r))
+check('...and sent again in other pieces is "same"', s2 == 200 and hs2 == 'same' and r2.get('id') == r.get('id'), (s2, r2, hs2))
+# Sent twice at the same moment (the system's retry meeting the first try): one file.
+twin = os.urandom(200000)
+out = [None] * 6
+ts = [threading.Thread(target=lambda i=i: out.__setitem__(i, put(admin, pfid, 'twin.mov', twin, alt='twin alt.mov'))) for i in range(6)]
+[t.start() for t in ts]; [t.join() for t in ts]
+check('the same file six times at once: stored once, the others "same"', sorted(o[0] for o in out) == [200] * 5 + [201] and len({o[2] for o in out}) == 1
+      and [n for n in put_names() if n.startswith('twin')] == ['twin.mov'] and versions_of(out[0][1]['id']) == [], [o[0::2] for o in out])
+total = sum(c['size'] for c in admin.req('GET', f'/api/nodes/{pfid}')[1]['children'])
+check('the folder size counts every stored file once', admin.req('GET', f'/api/nodes/{pfid}')[1]['node']['size'] == total, total)
+s, r, _, _ = put(admin, pfid, 'a/b.jpg', b'x')
+s2, r2, _, _ = put(admin, pfid, 'ok.jpg', b'x', alt=' bad.jpg')
+s3 = admin.req('PUT', f'/api/nodes/{pfid}/files/%ZZ', b'x')[0]
+s4, r4, _, _ = put(admin, pfid, 'ok.jpg', b'x', alt='')
+check('bad name, bad alt, bad encoding, empty alt: 400 and nothing stored', (s, s2, s3, s4) == (400, 400, 400, 400) and 'ok.jpg' not in put_names(), (s, r, s2, r2, s3, s4, r4))
+s, r, _, _ = put(bobc, fid, 'bob.jpg', b'b')
+check('into a read-only share: 403', s == 403 and r.get('error') == 'Read-only', (s, r))
+s, _, _, _ = put(bobc, root, 'bob.jpg', b'b')
+s2, _, _, _ = put(admin, 999999999, 'x.jpg', b'x')
+check('into a folder the user cannot see, or that does not exist: 404', s == 404 and s2 == 404, (s, s2))
+s, r, _, _ = put(admin, p1['id'], 'x.jpg', b'x')
+check('into a file: 409', s == 409, (s, r))
+s, _, _, _ = put(admin, pfid, 'x.jpg', b'x', headers={'X-Cloudy-Request': '0'})
+s2, _, _, _ = put(Client(), pfid, 'x.jpg', b'x')
+check('without the X-Cloudy-Request header: 403; without sign-in: 401', s == 403 and s2 == 401 and 'x.jpg' not in put_names(), (s, s2))
+s, body, hd = Client().req('OPTIONS', f'/api/nodes/{pfid}/files/{enc("IMG 1.JPG")}', headers={'X-Cloudy-Request': '0'}, raw=True)
+check('OPTIONS on that address: 501 with no body, without sign-in or the header', s == 501 and body == b'', (s, body))
+check('OPTIONS elsewhere is as before', Client().req('OPTIONS', f'/api/nodes/{pfid}/files', headers={'X-Cloudy-Request': '0'})[0] == 403
+      and admin.req('OPTIONS', f'/api/nodes/{pfid}/files')[0] == 405 and admin.req('OPTIONS', f'/api/nodes/{pfid}')[0] == 405)
+s, bm = bobc.req('GET', '/api/me')
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': bm['used'] + 100})
+s, r, _, _ = put(bobc, bm['rootId'], 'too-big.jpg', b'x' * 101)
+u = urllib.parse.urlsplit(BASE)
+c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30)
+c.request('PUT', f"/api/nodes/{bm['rootId']}/files/too-big-stream.jpg", body=iter([b'x' * 60, b'y' * 60]),
+          headers={'X-Cloudy-Request': '1', 'Cookie': '; '.join(f'{k.name}={k.value}' for k in bobc.jar)})
+sc = c.getresponse(); sc.read(); c.close()
+s2, fits, _, _ = put(bobc, bm['rootId'], 'fits.jpg', b'x' * 100)
+s3, r3, _, hs3 = put(bobc, bm['rootId'], 'fits.jpg', b'x' * 100)
+s4, r4, _, _ = put(bobc, bm['rootId'], 'fits.jpg', b'y' * 100)
+bob_names = [c['name'] for c in bobc.req('GET', f"/api/nodes/{bm['rootId']}")[1]['children']]
+check('over the quota: 507, with a length or without', s == 507 and r.get('error') == 'Storage quota exceeded' and sc.status == 507
+      and not any(n.startswith('too-big') for n in bob_names), (s, r, sc.status))
+check('what fits is stored; sent again with the quota used up it is "same", other content is 507', s2 == 201 and s3 == 200 and hs3 == 'same'
+      and r3.get('id') == fits.get('id') and s4 == 507 and bob_names.count('fits.jpg') == 1 and 'fits (2).jpg' not in bob_names, (s2, s3, hs3, s4, r4))
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': 0})
+bobc.req('DELETE', f"/api/nodes/{fits.get('id')}")
+s, td = admin.req('POST', f'/api/nodes/{pfid}/folders', {'name': 'gone'})
+s, inner = admin.req('POST', f"/api/nodes/{td['id']}/folders", {'name': 'inner'})
+admin.req('DELETE', f"/api/nodes/{td['id']}")
+s, r, _, _ = put(admin, td['id'], 'late.jpg', b'x')
+s2, r2, _, _ = put(admin, inner['id'], 'late.jpg', b'x')
+check('into a folder in the trash (or inside one): 409', s == 409 and s2 == 409 and r.get('error') == 'Target folder no longer exists', (s, r, s2, r2))
+
+# A name that could not be had the first time and is free now: the file stored meanwhile is still the answer.
+s, f2 = admin.req('POST', f'/api/nodes/{pfid}/folders', {'name': 'freed'})
+f2id = f2['id']
+s, ax, _, _ = put(admin, f2id, 'A.JPG', b'first in A')
+s, ay, _, _ = put(admin, f2id, 'A.JPG', b'second in A', alt='A k.JPG')
+s, bx, _, _ = put(admin, f2id, 'B.JPG', b'first in B')
+s, by, _, _ = put(admin, f2id, 'B.JPG', b'second in B')
+admin.req('DELETE', f"/api/nodes/{ax['id']}"); admin.req('DELETE', f"/api/nodes/{bx['id']}")
+s, r, _, hs = put(admin, f2id, 'A.JPG', b'second in A', alt='A k.JPG')
+s2, r2, _, hs2 = put(admin, f2id, 'B.JPG', b'second in B')
+check('the name is free again: the copy under alt, or under "(2)", is still "same"', s == 200 and hs == 'same' and r.get('id') == ay.get('id')
+      and s2 == 200 and hs2 == 'same' and r2.get('id') == by.get('id') and put_names(f2id) == ['A k.JPG', 'B (2).JPG'], (s, r, s2, r2, put_names(f2id)))
+s, r, _, hs = put(admin, f2id, 'A.JPG', b'third in A', alt='A k.JPG')
+check('...and other content takes the free name', s == 201 and r.get('name') == 'A.JPG', (s, r))
+long_name = 'n' * 240 + 'é' * 5 + '.jpg'  # 254 bytes
+s, l1, _, _ = put(admin, f2id, long_name, b'long one')
+s2, l2, _, _ = put(admin, f2id, long_name, b'long two')
+s3, l3, _, hs3 = put(admin, f2id, long_name, b'long two')
+check('a numbered name is cut to fit 255 bytes, and found again', s == 201 and s2 == 201 and l2.get('name', '').endswith(' (2).jpg')
+      and len(l2['name'].encode()) <= 255 and s3 == 200 and hs3 == 'same' and l3.get('id') == l2.get('id'), (s, s2, l2.get('name'), s3))
+def put_raw(client, path, head, parts=(), between=None):
+    """A request written by hand: `head` headers, then `parts` of the body with `between()` called after the first."""
+    u = urllib.parse.urlsplit(BASE)
+    c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30)
+    c.putrequest('PUT', path)
+    for k, v in {'X-Cloudy-Request': '1', 'Cookie': '; '.join(f'{k.name}={k.value}' for k in client.jar), **head}.items(): c.putheader(k, v)
+    c.endheaders()
+    for i, part in enumerate(parts):
+        c.send(part)
+        if i == 0 and between: between()
+    resp = c.getresponse(); resp.read(); c.close()
+    return resp.status
+check('no Content-Length and no chunks: 411, and no empty file', put_raw(admin, f'/api/nodes/{f2id}/files/nolength.jpg', {}) == 411
+      and 'nolength.jpg' not in put_names(f2id))
+# Signed out while the body is on its way: nothing is stored.
+late = Client()
+late.req('POST', '/api/login', {'user': bob, 'password': 'bob-pass-123'})
+s, lm = late.req('GET', '/api/me')
+def sign_out():
+    time.sleep(0.3)  # the first half has arrived
+    Client.req(late, 'POST', '/api/logout')
+st = put_raw(late, f"/api/nodes/{lm['rootId']}/files/late.jpg", {'Content-Length': '2000'}, [b'x' * 1000, b'y' * 1000], sign_out)
+check('signed out before the last byte arrived: 401, nothing stored', st == 401
+      and 'late.jpg' not in [c['name'] for c in bobc.req('GET', f"/api/nodes/{lm['rootId']}")[1]['children']], st)
+# The quota is used up and the file sits under a numbered name: sent again it is still "same".
+s, bm = bobc.req('GET', '/api/me')
+s, q1, _, _ = put(bobc, bm['rootId'], 'q.jpg', b'a' * 50)
+s, q2, _, _ = put(bobc, bm['rootId'], 'q.jpg', b'b' * 50)
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': bobc.req('GET', '/api/me')[1]['used']})
+s, r, _, hs = put(bobc, bm['rootId'], 'q.jpg', b'b' * 50)
+s2, r2, _, _ = put(bobc, bm['rootId'], 'q.jpg', b'c' * 50)
+check('quota used up, the copy under "q (2)": "same"; other bytes of that length: 507', q2.get('name') == 'q (2).jpg' and s == 200 and hs == 'same'
+      and r.get('id') == q2.get('id') and s2 == 507, (q2.get('name'), s, hs, s2, r2))
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': 0})
+for n in (q1, q2): bobc.req('DELETE', f"/api/nodes/{n.get('id')}")
+
 print('== many small files in one request (batch upload)')
 def batch(client, files):
     manifest = json.dumps({'files': [{k: v for k, v in f.items() if k != 'data'} | {'size': len(f['data'])} for f in files]})
