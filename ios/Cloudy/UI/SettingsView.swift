@@ -14,6 +14,10 @@ struct SettingsView: View {
     @State private var turningOnLock = false
     /// Turning the lock on failed and Face ID is switched off for Cloudy in the Settings app.
     @State private var biometryDenied = false
+    /// Space taken by the files kept offline, added up off the main thread; nil until known.
+    @State private var offlineBytes: Int64?
+    private let offline = Offline.shared
+    private let backup = Backup.shared
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -39,6 +43,21 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    NavigationLink(value: Route.offline) {
+                        LabeledContent {
+                            // Shown once copies take space; nothing while there are none.
+                            if let offlineBytes, offlineBytes > 0 { Text(formatSize(offlineBytes)) }
+                        } label: {
+                            SettingsLabel("Available offline", icon: "arrow.down.circle.fill", color: .settingsPurple)
+                        }
+                    }
+                    NavigationLink(value: Route.backup) {
+                        LabeledContent {
+                            Text(backup.settings.enabled ? "On" : "Off")
+                        } label: {
+                            SettingsLabel("Photo backup", icon: "camera.fill", color: .settingsPink)
+                        }
+                    }
                     NavigationLink(value: Route.trash) { SettingsLabel("Trash", icon: "trash.fill", color: .settingsGray) }
                 }
                 if canUseAppLock {
@@ -72,6 +91,8 @@ struct SettingsView: View {
             .refreshable { await session.refresh() }
             // A picture or name changed on the web shows when Settings opens, as on Android.
             .task { await session.refresh() }
+            // Again whenever something was downloaded or removed.
+            .task(id: offline.changes) { offlineBytes = await offline.usedBytes() }
         }
     }
 
@@ -147,6 +168,8 @@ extension Color {
     static let settingsGreen = Color(red: 0x2F / 255, green: 0xA8 / 255, blue: 0x4F / 255)
     static let settingsGray = Color(red: 0x8E / 255, green: 0x8E / 255, blue: 0x93 / 255)
     static let settingsIndigo = Color(red: 0x58 / 255, green: 0x56 / 255, blue: 0xD6 / 255)
+    static let settingsPurple = Color(red: 0xAF / 255, green: 0x52 / 255, blue: 0xDE / 255)
+    static let settingsPink = Color(red: 0xFF / 255, green: 0x2D / 255, blue: 0x55 / 255)
 }
 
 /// A row label with a white symbol on a colored rounded square, like the Settings app (and growing with the text like there).

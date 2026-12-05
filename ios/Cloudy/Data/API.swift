@@ -9,6 +9,10 @@ struct APIError: LocalizedError {
     var status: Int
     var message: String
     var twoFactor = false
+    /// The answer carried the Cloudy server's own `{error}`. Without it something else answered at that address: a
+    /// reverse proxy while the server restarts, the sign-in page of a Wi-Fi, another device on another network. What
+    /// such an answer says about the account or its files (signed out, not found) is not acted on.
+    var said = false
     var errorDescription: String? { message }
 }
 
@@ -67,13 +71,16 @@ final class API: @unchecked Sendable {
     private func check(_ data: Data, _ res: URLResponse, path: String) throws {
         guard let http = res as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 && !path.hasPrefix("/api/auth/") {
+            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let said = body?["error"] is String
+            // Signed out only on the server's own word: a 401 from whatever else answers at this address (the app
+            // opened on another network) used to sign the user out, with no way back in until the server was reachable.
+            if http.statusCode == 401 && said && !path.hasPrefix("/api/auth/") {
                 let cb = onUnauthorized
                 DispatchQueue.main.async { cb() }
             }
-            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let msg = body?["error"] as? String ?? "HTTP \(http.statusCode)"
-            throw APIError(status: http.statusCode, message: msg, twoFactor: body?["twoFactor"] as? Bool ?? false)
+            throw APIError(status: http.statusCode, message: msg, twoFactor: body?["twoFactor"] as? Bool ?? false, said: said)
         }
     }
 
@@ -222,12 +229,25 @@ final class API: @unchecked Sendable {
         let req = try request("GET", "/api/nodes/\(id)/download")
         let (tmp, res) = try await http.download(for: req)
         if let h = res as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
-            throw APIError(status: h.statusCode, message: String(localized: "Download failed (HTTP \(h.statusCode))"))
+            // (What was downloaded is the error's body: small when it is the server's.)
+            let size = (try? tmp.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            let body = size > 4096 ? nil : (try? Data(contentsOf: tmp)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            try? FileManager.default.removeItem(at: tmp)
+            throw APIError(status: h.statusCode, message: String(localized: "Download failed (HTTP \(h.statusCode))"), said: body?["error"] is String)
         }
         let fm = FileManager.default
         try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? fm.removeItem(at: dest)
         try fm.moveItem(at: tmp, to: dest)
+    }
+
+    /// Sends a file as the body of a request made elsewhere (photo backup: `PUT /api/nodes/<folder>/files/<name>`,
+    /// the same request iOS sends by itself while the app is closed), streamed from disk. The answer comes with its
+    /// status: 200 says the server already had the file, 201 that it stored it.
+    func sendFile(_ request: URLRequest, file: URL) async throws -> (data: Data, status: Int) {
+        let (data, res) = try await http.upload(for: request, fromFile: file)
+        try check(data, res, path: request.url?.path ?? "")
+        return (data, (res as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
     /// Resumable chunked upload of a local file; returns the new node id (nil: the file arrived, but the response that

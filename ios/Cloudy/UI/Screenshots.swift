@@ -9,8 +9,15 @@ import UIKit
 /// through the app for the App Store preview video; screens follow it via `.tour` notifications.
 /// `CLOUDY_SCRIPT` = `<seconds>:<step>;…` plays any steps, to look at states and motion without tapping:
 /// `tab:<n>`, `folder:<id>:<name>` and `text:<id>:<name>` (on the Files tab), `route:favorites` (the Favorites tab),
-/// `settings` (the Settings sheet), `route:account|trash|about|devices|password` (that screen inside Settings), `close`
+/// `settings` (the Settings sheet), `route:account|trash|offline|backup|about|devices|password` (that screen inside Settings), `close`
 /// (the sheet), `shared:with|by` (the Shared tab's side), `search:<text>`, `pop` (every stack back to its first screen),
+/// `pin:<name>` and `unpin:<name>` (makes the top folder's file or folder of that name available offline, or removes
+/// its copy; logs "CLOUDY pin …" when the download is over),
+/// `backup:switch` (taps Photo backup's switch, with the page open: iOS asks for the photo library), `backup:ask` (shows
+/// its "Existing photos" question), and without the page: `backup:on:all`, `backup:on:new` (switches it on with that
+/// answer; access must have been given, e.g. `xcrun simctl privacy <device> grant photos io.cloudy.app`), `backup:now`,
+/// `backup:off`, `backup:videos:on|off`, `backup:wifi:on|off`, `backup:folder:<name>` (a folder of the top folder);
+/// each run logs "CLOUDY backup: <result>" at its end,
 /// `grid` (list ↔ grid), `sort:name|date|size|flip`, `select:<n>` (multi-select with the first n files ticked), `done`,
 /// `landscape`, `portrait`.
 /// Example: `2:tab:1;1:tab:2;1:route:account;2:close;1:landscape`.
@@ -148,6 +155,8 @@ enum Screenshots {
         case sort(String)
         case select(Int)
         case done
+        /// For the Photo backup page: "switch" or "ask".
+        case backup(String)
     }
 
     /// Things to do once the first screen is up: rotate, play `CLOUDY_SCRIPT`.
@@ -168,7 +177,7 @@ enum Screenshots {
             case "text": step = .files([.text(FileNode(id: Int64(arg) ?? 0, name: name, isDir: false))])
             case "route":
                 // Account, and what is reached through it, are screens of the Settings sheet.
-                let inSettings: [String: [Route]] = ["account": [.account], "trash": [.trash], "about": [.about],
+                let inSettings: [String: [Route]] = ["account": [.account], "trash": [.trash], "offline": [.offline], "backup": [.backup], "about": [.about],
                                                      "devices": [.account, .devices], "password": [.account, .password]]
                 step = arg == "favorites" ? .tab(AppTab.favorites.rawValue) : inSettings[arg].map { .settings($0) }
             case "settings": step = .settings([])
@@ -181,9 +190,64 @@ enum Screenshots {
             case "select": step = .select(Int(arg) ?? 1)
             case "done": step = .done
             case "landscape", "portrait": await rotate(landscape: p[1] == "landscape")
+            case "pin", "unpin": await offline(pin: p[1] == "pin", name: name.isEmpty ? arg : arg + ":" + name)
+            case "backup": if arg == "switch" || arg == "ask" { step = .backup(arg) } else { await backup(arg, name) }
             default: break
             }
             if let step { await MainActor.run { NotificationCenter.default.post(name: .tour, object: step) } }
+        }
+    }
+
+    /// `pin:<name>` / `unpin:<name>`: the menu's "Make available offline" / "Remove offline copy" for the item of that
+    /// name in the top folder, without tapping.
+    private static func offline(pin: Bool, name: String) async {
+        // The account's details (and with them the top folder) may still be on their way.
+        var root: Int64 = 0, tries = 0
+        while root == 0, tries < 50 {
+            root = await MainActor.run { Session.shared.rootId }
+            if root == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            tries += 1
+        }
+        guard let node = (try? await API.shared.node(root))?.children?.first(where: { $0.name == name }) else {
+            NSLog("CLOUDY pin: \"%@\" is not in the top folder", name)
+            return
+        }
+        guard pin else { return await MainActor.run { Offline.shared.unpin(node.id) } }
+        let download = await MainActor.run { Offline.shared.pin(node) }
+        Task {
+            do { try await download.value; NSLog("CLOUDY pin: \"%@\" is available offline", name) }
+            catch { NSLog("CLOUDY pin: \"%@\" failed: %@", name, errorText(error)) }
+        }
+    }
+
+    /// `backup:<what>[:<value>]`: Photo backup's switches and button, without tapping.
+    private static func backup(_ what: String, _ value: String) async {
+        // Switching on needs the account's details (they name the account the backup belongs to).
+        var tries = 0
+        while await MainActor.run(body: { Session.shared.rootId }) == 0, tries < 50 {
+            try? await Task.sleep(for: .milliseconds(100))
+            tries += 1
+        }
+        let folder: FileNode?
+        if what == "folder" {
+            let root = await MainActor.run { Session.shared.rootId }
+            folder = (try? await API.shared.node(root))?.children?.first(where: { $0.isDir && $0.name == value })
+            if folder == nil { NSLog("CLOUDY backup: no folder \"%@\" in the top folder", value) }
+        } else {
+            folder = nil
+        }
+        await MainActor.run {
+            let backup = Backup.shared
+            backup.checkAccess()
+            switch what {
+            case "on": backup.turnOn(all: value == "all")
+            case "off": backup.turnOff()
+            case "now": backup.run(asked: true)
+            case "videos": backup.setIncludeVideos(value == "on")
+            case "wifi": backup.setWifiOnly(value == "on")
+            case "folder": if let folder { backup.setFolder(id: folder.id, name: folder.name) }
+            default: break
+            }
         }
     }
 

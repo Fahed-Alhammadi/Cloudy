@@ -11,7 +11,8 @@ extension Notification.Name {
 /// Live updates: one Server-Sent Events stream while the app is in the foreground. Screens listen for
 /// `.cloudyChange` and reload when their folder changed. Duplicate or early events just cause a reload.
 enum Live {
-    /// The first stream of this launch needs no resync: the screens have just loaded.
+    /// The first stream of this launch needs no resync: the screens have just loaded. Unless the server could not be
+    /// reached then: the screens show an error or what is kept offline, and load once it answers.
     @MainActor private static var connectedBefore = false
 
     /// Runs until the task is cancelled; reconnects after network errors.
@@ -34,6 +35,7 @@ enum Live {
                 return // signed out, or a server without live updates
             } catch {
                 // network error: retry below
+                await MainActor.run { connectedBefore = true }
             }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
         }
@@ -74,15 +76,24 @@ enum FileCache {
         return root.appendingPathComponent("\(node.id)-\(tag)", isDirectory: true).appendingPathComponent(name, isDirectory: false)
     }
 
-    /// Returns a local copy, downloading it when missing.
+    /// Returns a local copy, downloading it when missing. A file kept offline ("Available offline") opens from that
+    /// copy when it is this version, and also when it is an older one but the server can't be reached.
     static func fetch(_ node: FileNode) async throws -> URL {
+        if let kept = Offline.shared.localFile(node) { return kept }
         let dest = url(for: node)
         let fm = FileManager.default
         if fm.fileExists(atPath: dest.path) {
             try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.deletingLastPathComponent().path)
             return dest
         }
-        try await API.shared.download(node.id, to: dest)
+        do {
+            try await API.shared.download(node.id, to: dest)
+        } catch {
+            guard !node.isDir, serverUnreachable(error) else { throw error }
+            await Offline.shared.ready()
+            guard let kept = Offline.shared.savedCopy(node.id) else { throw error }
+            return kept
+        }
         // Older versions of this file (other etags) are not needed any more.
         let keep = dest.deletingLastPathComponent().lastPathComponent
         for dir in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where dir.hasPrefix("\(node.id)-") && dir != keep {

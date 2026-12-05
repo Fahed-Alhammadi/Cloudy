@@ -162,6 +162,8 @@ final class FileActions {
                 }
             }
             if failed.count < nodes.count { removed += 1 }
+            // What was kept offline of them goes too: the file is in the trash now.
+            Offline.shared.unpin(ids.subtracting(failed))
             // The screen's next list no longer has them; it forgets them then, so a file restored later shows again.
             confirmed.formUnion(ids.subtracting(failed))
             await changed()
@@ -207,6 +209,20 @@ final class FileActions {
         }
     }
 
+    /// "Make available offline" / "Remove offline copy". The mark shows (or goes) at once; the download runs in the
+    /// background, also after this screen is left, and only what stopped it comes back here.
+    @MainActor
+    func setOffline(_ node: FileNode, _ on: Bool) {
+        guard on else {
+            withAnimation { Offline.shared.unpin(node.id) }
+            return
+        }
+        let download = Offline.shared.pin(node)
+        Task {
+            do { try await download.value } catch is CancellationError {} catch { self.error = errorText(error) }
+        }
+    }
+
     /// Whether a text file's content may be saved: the server's own answer when the listing has one (shared with you,
     /// search results), otherwise the same edit permission as rename/move/delete.
     func canEditContent(_ node: FileNode) -> Bool { node.canEdit ?? canModify(node) }
@@ -228,6 +244,11 @@ final class FileActions {
         }
         Button { self.setFavorite(node, !node.isFavorite) } label: {
             node.isFavorite ? Label("Remove from favorites", systemImage: "star.slash") : Label("Add to favorites", systemImage: "star")
+        }
+        if Offline.shared.isPinned(node.id) {
+            Button { self.setOffline(node, false) } label: { Label("Remove offline copy", systemImage: "xmark.circle") }
+        } else {
+            Button { self.setOffline(node, true) } label: { Label("Make available offline", systemImage: "arrow.down.circle") }
         }
         Divider()
         if modify {
@@ -452,6 +473,7 @@ struct FileTile: View {
 
     var body: some View {
         let (icon, color) = fileIcon(node)
+        let pinned = Offline.shared.isPinned(node.id)
         let tile = VStack(spacing: 6) {
             Color(.secondarySystemGroupedBackground)
                 .aspectRatio(1, contentMode: .fit)
@@ -470,14 +492,16 @@ struct FileTile: View {
                             Image(systemName: "star.fill").foregroundStyle(TypeColor.favorite)
                                 .transition(.scale(scale: 0.2).combined(with: .opacity))
                         }
+                        if pinned { OfflineMark().transition(.scale(scale: 0.2).combined(with: .opacity)) }
                         if node.shared == true { Image(systemName: "person.2.fill").foregroundStyle(.secondary) }
                     }
                     .font(.caption2)
                     .padding(5)
                     // On a photo the marks need their own ground to stay readable.
-                    .background { if image != nil && (node.isFavorite || node.shared == true) { Capsule().fill(.regularMaterial) } }
+                    .background { if image != nil && (node.isFavorite || pinned || node.shared == true) { Capsule().fill(.regularMaterial) } }
                     .padding(4)
                     .animation(.spring(duration: 0.35, bounce: 0.45), value: node.isFavorite)
+                    .animation(.spring(duration: 0.35, bounce: 0.45), value: pinned)
                 }
             Text(node.name)
                 .font(.caption)

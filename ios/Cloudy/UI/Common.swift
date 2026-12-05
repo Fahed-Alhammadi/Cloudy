@@ -139,15 +139,29 @@ struct NodeRow: View {
                     .transition(.scale(scale: 0.2).combined(with: .opacity)) // pops in when the file becomes a favorite
                     .accessibilityLabel(Text("Favorites"))
             }
+            if pinned { OfflineMark().font(.caption).transition(.scale(scale: 0.2).combined(with: .opacity)) }
             if node.shared == true { Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary) }
         }
         .contentShape(Rectangle())
         .animation(.spring(duration: 0.35, bounce: 0.45), value: node.isFavorite)
+        .animation(.spring(duration: 0.35, bounce: 0.45), value: pinned)
     }
+
+    /// Kept on this iPhone ("Make available offline"). Only the pinned item itself is marked, not what is inside a
+    /// pinned folder.
+    private var pinned: Bool { Offline.shared.isPinned(node.id) }
 
     private var defaultSubtitle: String {
         let date = formatDate(node.modified)
         return node.isDir ? date : [date, formatSize(node.bytes)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// The mark on a file or folder that is kept on this iPhone (list rows and grid tiles).
+struct OfflineMark: View {
+    var body: some View {
+        Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
+            .accessibilityLabel(Text("Available offline"))
     }
 }
 
