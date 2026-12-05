@@ -29,7 +29,7 @@ struct UploadBatch: Codable, Hashable {
     var bytes: Int64
 }
 
-/// A device token (Settings → Devices on the web, More → Devices here).
+/// A device token (Settings → Devices on the web, Settings → Account → Devices here).
 struct AppPassword: Codable, Identifiable, Hashable {
     var id: Int64
     var name: String

@@ -1,11 +1,78 @@
 import SwiftUI
 
-/// Favorites, Recent and Shared with you.
+/// The Shared tab: what other people share with you and what you share, behind one two-way switch. The chosen side
+/// lives in `MainView`, so it is remembered while the app runs.
+struct SharedTab: View {
+    @Binding var side: SharedSide
+    @State private var selecting = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch side {
+                case .withYou: NodeListView(kind: .shared, title: "Shared", selecting: $selecting)
+                case .byYou: LinksView(title: "Shared")
+                }
+            }
+            .pinnedBar {
+                Picker("Shared", selection: $side) {
+                    Text("With you").tag(SharedSide.withYou)
+                    Text("By you").tag(SharedSide.byYou)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal).padding(.vertical, 8)
+                .disabled(selecting) // the selection belongs to the list that is showing
+            }
+            .onChange(of: side) { selecting = false }
+            .toolbar { if !selecting { ProfileToolbarItem() } }
+            .withRoutes()
+        }
+    }
+}
+
+enum SharedSide: Hashable { case withYou, byYou }
+
+extension View {
+    /// A control pinned under the navigation bar, above the list (the Shared tab's switch). iOS 26 blurs the rows that
+    /// scroll behind it like those behind the bar itself; earlier versions get the bar's material.
+    @ViewBuilder
+    func pinnedBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top, spacing: 0) { bar() }
+        } else {
+            safeAreaInset(edge: .top, spacing: 0) { bar().background(.bar) }
+        }
+    }
+}
+
+/// The lists as they were last loaded, kept while the app runs: a list opens with what it showed before and refreshes
+/// behind that, so going between "With you" and "By you" does not start with a spinner each time. Emptied on sign-out.
+enum ListMemory {
+    static var nodes: [ListKind: [FileNode]] = [:]
+    static var shares: [Share]?
+
+    static func clear() {
+        nodes = [:]
+        shares = nil
+    }
+}
+
+/// Favorites and Shared with you.
 struct NodeListView: View {
     let kind: ListKind
+    /// The Shared tab shows this list under its own title and follows whether files are being selected.
+    private let tabTitle: LocalizedStringKey?
+    private let selecting: Binding<Bool>?
     @State private var nodes: [FileNode]?
     @State private var loadError: String?
     @State private var actions = FileActions()
+
+    init(kind: ListKind, title: LocalizedStringKey? = nil, selecting: Binding<Bool>? = nil) {
+        self.kind = kind
+        self.tabTitle = title
+        self.selecting = selecting
+        _nodes = State(initialValue: ListMemory.nodes[kind])
+    }
 
     var body: some View {
         List(shown, selection: $actions.selection) { node in
@@ -19,7 +86,7 @@ struct NodeListView: View {
         }
         .groupedBackground()
         .animation(.default, value: shown.map(\.id)) // rows that come and go (unfavorited, deleted, shared) don't jump
-        .navigationTitle(title)
+        .navigationTitle(tabTitle ?? title)
         .refreshable { await load() }
         .task {
             actions.changed = { await load() }
@@ -29,6 +96,7 @@ struct NodeListView: View {
         .onLiveChange(shares: kind == .shared, any: kind != .shared) { Task { await load() } }
         .fileActions(actions)
         .selectionMode(actions, items: shown, canModify: actions.canModify)
+        .onChange(of: actions.selecting) { _, on in selecting?.wrappedValue = on }
     }
 
     /// Files moved to the trash leave at once (`actions.gone`), before the server answers.
@@ -36,7 +104,6 @@ struct NodeListView: View {
 
     private var title: LocalizedStringKey {
         switch kind {
-        case .recent: "Recent"
         case .favorites: "Favorites"
         case .shared: "Shared with you"
         }
@@ -44,7 +111,6 @@ struct NodeListView: View {
 
     private var emptyText: LocalizedStringKey {
         switch kind {
-        case .recent: "No recent files"
         case .favorites: "No favorites yet"
         case .shared: "Nothing shared with you yet"
         }
@@ -52,7 +118,6 @@ struct NodeListView: View {
 
     private var emptyHint: LocalizedStringKey {
         switch kind {
-        case .recent: "Files you add or change show up here."
         case .favorites: "Mark files as favorites from their ⋯ menu to find them here."
         case .shared: "Files and folders other people share with you show up here."
         }
@@ -60,7 +125,6 @@ struct NodeListView: View {
 
     private var icon: String {
         switch kind {
-        case .recent: "clock"
         case .favorites: "star"
         case .shared: "person.2"
         }
@@ -77,12 +141,14 @@ struct NodeListView: View {
     }
 
     private func load() async {
+        let me = Session.shared.user?.id
         do {
             switch kind {
-            case .recent: nodes = try await API.shared.recent()
             case .favorites: nodes = try await API.shared.favorites()
             case .shared: nodes = try await API.shared.sharedWithMe()
             }
+            // An answer that arrives after sign-out is not kept for the next account.
+            if me == Session.shared.user?.id { ListMemory.nodes[kind] = nodes }
             loadError = nil
         } catch is CancellationError {
         } catch {
@@ -91,9 +157,10 @@ struct NodeListView: View {
     }
 }
 
-/// Links and shares the user created ("Shared by you").
+/// Links and shares the user created (the Shared tab's "By you").
 struct LinksView: View {
-    @State private var shares: [Share]?
+    let title: LocalizedStringKey
+    @State private var shares: [Share]? = ListMemory.shares
     @State private var loadError: String?
     @State private var error: String?
     @State private var sharing: FileNode?
@@ -108,7 +175,7 @@ struct LinksView: View {
                         ShareKindTile(type: s.type)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(s.node?.name ?? "").lineLimit(2)
-                            Text(s.type == "link" ? String(localized: "Public link") : String(localized: "With \(s.shareWith ?? "")"))
+                            Text(s.type == "link" ? String(localized: "Public link") : String(localized: "With \(s.shareWithName ?? s.shareWith ?? "")"))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -127,7 +194,7 @@ struct LinksView: View {
         }
         .groupedBackground()
         .animation(.default, value: shares?.map(\.id))
-        .navigationTitle("Shared by you")
+        .navigationTitle(title)
         .refreshable { await load() }
         .task { await load() }
         .sheet(item: $sharing, onDismiss: { Task { await load() } }) { ShareSheetView(node: $0) }
@@ -135,7 +202,15 @@ struct LinksView: View {
     }
 
     private func load() async {
-        do { shares = try await API.shared.sharedByMe(); loadError = nil } catch { loadError = errorText(error) }
+        let me = Session.shared.user?.id
+        do {
+            shares = try await API.shared.sharedByMe()
+            if me == Session.shared.user?.id { ListMemory.shares = shares } // not kept for the next account
+            loadError = nil
+        } catch is CancellationError {
+        } catch {
+            loadError = errorText(error)
+        }
     }
 
     private func remove(_ offsets: IndexSet) {
@@ -204,6 +279,8 @@ struct TrashView: View {
         .animation(.default, value: items?.map(\.id))
         .sensoryFeedback(.success, trigger: removed)
         .navigationTitle("Trash")
+        // Shown inside the Settings sheet, whose pages all have the small title.
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("Empty", role: .destructive) { confirmEmpty = true }.disabled(items?.isEmpty ?? true)
         }

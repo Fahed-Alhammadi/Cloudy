@@ -175,11 +175,14 @@ final class FileActions {
     /// Only the owner can share a file (the server answers 403 to everyone else).
     func isOwner(_ node: FileNode) -> Bool { node.owner == nil || node.owner == Session.shared.user?.id }
 
-    /// Context-menu / swipe actions for a row.
+    /// Context-menu / swipe actions for a row. `selectable`: false where the file is not part of a list that can be
+    /// multi-selected (Home's favorites strip), so "Select" is left out.
     @MainActor @ViewBuilder
-    func menu(for node: FileNode) -> some View {
+    func menu(for node: FileNode, selectable: Bool = true) -> some View {
         let modify = canModify(node)
-        Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
+        if selectable {
+            Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
+        }
         if !node.isDir {
             Button { self.open(node) } label: { Label("Open", systemImage: "eye") }
         }
@@ -348,9 +351,10 @@ struct ActionsButton: View {
     let node: FileNode
     let actions: FileActions
     var circle = false
+    var selectable = true
 
     var body: some View {
-        Menu { actions.menu(for: node) } label: {
+        Menu { actions.menu(for: node, selectable: selectable) } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(circle ? Color.primary : Color.secondary)
@@ -407,9 +411,13 @@ struct FileRow: View {
 }
 
 /// A grid tile with an image thumbnail (or the file's icon on its type's tint), like Android's NodeGrid.
+/// `inStrip`: a tile of Home's favorites strip. It is a shortcut, not a row of a list: it has no star (all of them are
+/// favorites), is not ticked in multi-select (it waits, dimmed, until the selection is over), and keeps room for two
+/// lines of name so every tile in the row is the same height.
 struct FileTile: View {
     let node: FileNode
     let actions: FileActions
+    var inStrip = false
     @State private var image: UIImage?
     @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .caption) private var glyph: CGFloat = 40 // tiles widen with the text size, the icon follows
@@ -432,7 +440,7 @@ struct FileTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 3) {
-                        if node.isFavorite {
+                        if node.isFavorite && !inStrip {
                             Image(systemName: "star.fill").foregroundStyle(TypeColor.favorite)
                                 .transition(.scale(scale: 0.2).combined(with: .opacity))
                         }
@@ -441,20 +449,22 @@ struct FileTile: View {
                     .font(.caption2)
                     .padding(5)
                     // On a photo the marks need their own ground to stay readable.
-                    .background { if image != nil && (node.isFavorite || node.shared == true) { Capsule().fill(.regularMaterial) } }
+                    .background { if image != nil && ((node.isFavorite && !inStrip) || node.shared == true) { Capsule().fill(.regularMaterial) } }
                     .padding(4)
                     .animation(.spring(duration: 0.35, bounce: 0.45), value: node.isFavorite)
                 }
             Text(node.name)
                 .font(.caption)
-                .lineLimit(2)
+                .lineLimit(2, reservesSpace: inStrip)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
         }
         .contentShape(Rectangle())
         let isSelected = actions.selection.contains(node.id)
         Group {
-            if actions.selecting {
+            if actions.selecting && inStrip {
+                tile.opacity(0.4)
+            } else if actions.selecting {
                 Button {
                     if isSelected { actions.selection.remove(node.id) } else { actions.selection.insert(node.id) }
                 } label: { tile.opacity(isSelected ? 1 : 0.7).scaleEffect(isSelected ? 0.94 : 1) }
@@ -466,9 +476,11 @@ struct FileTile: View {
             }
         }
         .buttonStyle(.plain)
-        .contextMenu { if !actions.selecting { actions.menu(for: node) } }
+        .contextMenu { if !actions.selecting { actions.menu(for: node, selectable: !inStrip) } }
         .overlay(alignment: .topTrailing) {
-            if actions.selecting {
+            if actions.selecting && inStrip {
+                EmptyView()
+            } else if actions.selecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
                     .foregroundStyle(isSelected ? Color.white : Color.secondary, isSelected ? Color.solidAccent : Color.clear)
@@ -478,7 +490,7 @@ struct FileTile: View {
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             } else {
-                ActionsButton(node: node, actions: actions, circle: true)
+                ActionsButton(node: node, actions: actions, circle: true, selectable: !inStrip)
                     .transition(.opacity)
             }
         }

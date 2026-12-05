@@ -1,9 +1,9 @@
 import PhotosUI
 import SwiftUI
 
-/// The signed-in user's picture (More) with a camera badge. Tapping it chooses a new picture (the system photo picker:
+/// The signed-in user's picture (Settings → Account) with a camera badge. Tapping it chooses a new picture (the system photo picker:
 /// no permission needed), shows it as others will see it, and saves it; with a picture, a menu also offers Remove.
-/// Same flow and words as the web's Settings → Profile picture and Android's More screen.
+/// Same flow and words as the web's Settings → Profile picture and Android's Account screen.
 struct ProfilePicture: View {
     let user: User
     var size: CGFloat = 52

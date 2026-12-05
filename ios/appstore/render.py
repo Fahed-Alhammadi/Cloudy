@@ -21,10 +21,10 @@ SHOTS = [  # (output, source, title, subtitle)
     ('1-files', 'files', 'Your own cloud,<br>in your pocket', 'Your files and photos on your own server'),
     ('2-photos', 'photos', 'All your files,<br>at a glance', 'Browse, search, upload and preview anything'),
     ('3-sharing', 'share', 'Share in seconds', 'Links with a password and expiry date, or share with people'),
-    ('4-recent', 'recent', 'Pick up where<br>you left off', 'The files you opened or changed lately'),
+    ('4-home', 'home', 'Pick up where<br>you left off', 'Your favorites and the files you changed lately'),
     ('5-shared', 'shared', 'Everything<br>shared with you', 'Folders and files from family and colleagues'),
     ('6-editor', 'editor', 'Edit on the go', 'Open and edit notes and text files anywhere'),
-    ('7-more', 'more', 'Everything<br>in one place', 'Favorites, shared files, trash and settings'),
+    ('7-settings', 'settings', 'Your account,<br>your server', 'Storage, trash and app lock behind your picture'),
 ]
 
 PAGE = '''<!doctype html><meta charset="utf-8"><style>
@@ -83,7 +83,7 @@ p {{ font-size: calc(var(--u) * 4.4); opacity: .88; margin-top: calc(var(--u) * 
   <h1>Your own cloud,<br>in your pocket</h1>
   <p>Your files, photos and sharing on the server you choose. No ads, no tracking.</p>
 </div>
-<div class="phone back l"><img src="file://{raw}/recent.png"></div>
+<div class="phone back l"><img src="file://{raw}/home.png"></div>
 <div class="phone back r"><img src="file://{raw}/share.png"></div>
 <div class="phone c"><img src="file://{raw}/files.png"></div>'''
 

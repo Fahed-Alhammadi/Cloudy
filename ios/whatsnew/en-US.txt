@@ -1,1 +1,6 @@
-• Many small files, such as a pick of photos or a folder's worth of documents, now upload much faster: Cloudy sends them together instead of one by one (needs server 2.3 or later).
+• New Home tab: your favorites on top, then the files you changed last under Today, This week and Earlier. The + button adds photos, files, scans and folders from there too.
+• Shared shows both sides in one tab: With you and By you.
+• Search looks through every folder at once.
+• Settings opens from your profile picture. Everything about your account (password, devices, sign out, delete account) is on one Account page.
+• File sizes and dates now read the same as on the web.
+• Many small files, such as a pick of photos or a folder's worth of documents, upload much faster: Cloudy sends them together instead of one by one (needs server 2.3 or later).

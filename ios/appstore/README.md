@@ -29,7 +29,7 @@ Without a search results asset, the App Store shows the screenshots in search in
 
 **App preview video** (optional, same section, plays before the screenshots;
 [specs](https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications)):
-`preview-886x1920.mp4`: 29 s, 886×1920 portrait, 30 fps, H.264 High 4.0 at ~11 Mbps CBR, silent stereo AAC 256 kbps/48 kHz.
+`preview-886x1920.mp4`: 22 s, 886×1920 portrait, 30 fps, H.264 High 4.0 at ~11 Mbps CBR, silent stereo AAC 256 kbps/48 kHz.
 Upload it next to the screenshots (6.9" and, if you fill it, 6.1"/6.3"); the default poster frame (5 s) shows the Projects folder.
 
 `raw/` holds the plain simulator captures; `render.py` adds the icon, headline and phone frame, and builds the banners from three of them (headless Chrome):
@@ -51,14 +51,21 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    | Capture | Environment (`SIMCTL_CHILD_` + …) |
    |---|---|
    | sign-in skipped | `CLOUDY_SERVER=<url>`, `CLOUDY_TOKEN=<token>` |
-   | a tab | `CLOUDY_TAB=0…3` (Files, Recent, Shared, More) |
-   | a folder / text file / share sheet | `CLOUDY_OPEN=folder:<id>:<name>`, `text:<id>:<name>`, `share:<id>:<name>` |
+   | a tab | `CLOUDY_TAB=0…3` (Home, Files, Shared, Search) |
+   | a folder / text file / share sheet (on the Files tab) | `CLOUDY_OPEN=folder:<id>:<name>`, `text:<id>:<name>`, `share:<id>:<name>` |
+   | Shared → By you | `CLOUDY_SCRIPT=1:shared:by` |
+   | Settings (the sheet behind the profile picture) / its Account page | `CLOUDY_SCRIPT=1:settings` / `CLOUDY_SCRIPT=1:route:account` |
+   | search results | `CLOUDY_SCRIPT=1:search:<text>` |
 
    ```sh
    SIMCTL_CHILD_CLOUDY_SERVER=… SIMCTL_CHILD_CLOUDY_TOKEN=… SIMCTL_CHILD_CLOUDY_TAB=1 \
      xcrun simctl launch --terminate-running-process booted io.cloudy.app
-   xcrun simctl io booted screenshot "Store/Apple Store/raw/recent.png"
+   xcrun simctl io booted screenshot "Store/Apple Store/raw/files.png"
    ```
+
+   The app has had three tabs (Home, Files, Shared) and Settings behind the profile picture since the 2026-12
+   restructure. The set is seven captures: `files.png`, `photos.png`, `share.png`, `home.png`, `shared.png`,
+   `editor.png`, `settings.png` (`SHOTS` in `render.py`; the banner uses `home.png`, `share.png` and `files.png`).
 
 Public links show the server address, so use a real-looking one rather than `localhost:8080`: e.g. publish
 `cloud.local` → 127.0.0.1 with `dns-sd -P "Cloudy demo" _http._tcp local 80 cloud.local 127.0.0.1` and forward port 80
@@ -68,7 +75,7 @@ to 8080. Plain http to `.local` names is allowed by the app.
 
 Debug builds play a scripted tour when launched with
 `CLOUDY_TOUR=<folder id>:<folder name>:<text file id>:<text file name>` (`Screenshots.runTour()`; a fifth part is
-ignored): folder → share sheet → Recent tab → Shared tab → typing in the note. Record it and convert
+ignored): Home → a folder in Files → its share sheet → Shared tab → Home → typing in the note. Record it and convert
 (needs `brew install ffmpeg`):
 
 ```sh
@@ -76,12 +83,14 @@ xcrun simctl io booted recordVideo --codec h264 --mask=ignored --force "Store/Ap
 env SIMCTL_CHILD_CLOUDY_SERVER=… SIMCTL_CHILD_CLOUDY_TOKEN=… "SIMCTL_CHILD_CLOUDY_TOUR=366:Projects:369:Weekly planning.md" \
   xcrun simctl launch booted io.cloudy.app
 # after ~30 s: kill -INT the recorder. The capture ends at the last screen change (~23 s).
-ffmpeg -y -ss 2.0 -i "Store/Apple Store/raw/tour.mov" -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 \
-  -filter_complex "[0:v]scale=886:1926:flags=lanczos,crop=886:1920,tpad=stop_mode=clone:stop_duration=2,fps=30,format=yuv420p[v]" \
-  -map "[v]" -map 1:a -t 23 -c:v libx264 -profile:v high -level:v 4.0 -preset slow -b:v 11M -minrate 11M -maxrate 11M \
+ffmpeg -y -fflags +igndts -i "Store/Apple Store/raw/tour.mov" -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 \
+  -filter_complex "[0:v]fps=30,trim=start=2.55,setpts=PTS-STARTPTS,scale=886:1926:flags=lanczos,crop=886:1920,tpad=stop_mode=clone:stop_duration=4,format=yuv420p[v]" \
+  -map "[v]" -map 1:a -t 22 -c:v libx264 -profile:v high -level:v 4.0 -preset slow -b:v 11M -minrate 11M -maxrate 11M \
   -bufsize 11M -x264-params nal-hrd=cbr:force-cfr=1 -c:a aac -b:a 256k -ar 48000 -ac 2 -movflags +faststart \
   "Store/Apple Store/preview-video/preview-886x1920.mp4"
 ```
 
-`-ss 2.0` skips the app launch; check the first and last frames, since launch time varies (2026-10-31: `-ss 2.3` and
-`stop_duration=3` to reach 29 s). Before taking a new set, move the current one into `Store/Apple Store/_previous/`.
+`trim=start=2.55` skips the app launch; check the first, a middle and the last frame, since launch time varies
+(2026-12-05: 2.55 s and `stop_duration=4` give 22 s). `-fflags +igndts` and `fps=30` before `trim` are needed: the
+simulator's recording has a jump in its decode timestamps, and without them ffmpeg squeezes one part of the tour and
+stretches another (`-ss` before `-i` also loses the opening screen). Before taking a new set, move the current one into `Store/Apple Store/_previous/`.
