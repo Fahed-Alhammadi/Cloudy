@@ -541,7 +541,7 @@ async function usersTab(ctx, rerender) {
   ].filter(Boolean);
   return h('div', { class: 'card first' },
     h('div', { class: 'section-head' },
-      h('h2', {}, t('Users ({n})', { n: users.length })), h('div', { class: 'grow' }),
+      h('h2', {}, t('Users')), h('span', { class: 'count' }, String(users.length)), h('div', { class: 'grow' }),
       h('button', { class: 'btn', onclick: () => userDialog(null, groups, rerender) }, icon('plus'), t('New user')),
       h('button', { class: 'btn primary', onclick: () => inviteDialog(groups, mailOn, rerender) }, icon('userPlus'), t('Invite someone'))),
     invitations.length ? [

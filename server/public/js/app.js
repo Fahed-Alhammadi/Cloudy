@@ -317,7 +317,7 @@ function loginHero() {
   return h('div', { class: 'login-hero' },
     h('img', { class: 'mark', src: '/favicon.svg', alt: '', width: 60, height: 60 }),
     h('h1', {}, 'Cloudy'),
-    h('p', { class: 'tagline' }, t('Your files, on your own server.')));
+    h('p', { class: 'tagline' }, t('Your files, on your own server')));
 }
 
 // ---------------------------------------------------------------- invitations
@@ -394,7 +394,7 @@ async function renderInvite(token, keep = {}, known = null) {
       keepInvite(null);
       history.replaceState(null, '', '/');
       await refreshMe();
-      toast(t('Welcome to Cloudy!'));
+      toast(t('Welcome to Cloudy'));
     } catch (err) {
       // The account exists and this browser is signed in to it: only opening the app failed. Start it afresh (a second
       // try of the form would say the link is used up).
