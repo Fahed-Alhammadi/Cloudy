@@ -6,7 +6,7 @@ import type { IncomingMessage } from 'node:http';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Router, Ctx } from '../http.ts';
-import { json, noContent, readJson, readBuffer, checkName, numId, HttpError, watchIdle } from '../http.ts';
+import { json, noContent, readJson, readBuffer, checkName, numId, decodePath, HttpError, watchIdle } from '../http.ts';
 import { config } from '../config.ts';
 import { q, one, tx, isBusy } from '../db.ts';
 import type { User } from '../auth.ts';
@@ -42,6 +42,19 @@ export const BATCH_BYTES = config.chunkSize - BATCH_MANIFEST - 1;
 const BATCHES_AT_ONCE = 8;
 let batchesRunning = 0;
 
+/** PUT /api/nodes/:id/files/:name (see registerFiles). */
+const FILE_PATH = '/api/nodes/:id/files/:name';
+/** The same address as server.ts tests it for OPTIONS, which is answered before any route. */
+export const FILE_PATH_RE = /^\/api\/nodes\/[^/]+\/files\/[^/]+$/;
+
+/** `?alt=<name>`, percent-decoded as the path is: a "+" is a plus sign, not a space (phones leave it as it is in a query). */
+function altName(url: URL): string | undefined {
+  for (const part of url.search.slice(1).split('&')) {
+    if (part === 'alt' || part.startsWith('alt=')) return checkName(decodePath(part.slice(4)));
+  }
+  return undefined;
+}
+
 export function registerFiles(r: Router, authed: Wrap) {
   r.get('/api/nodes/:id', authed(async ({ res, params }, user) => {
     const { node, acc } = await F.requireAccess(user.id, params.id, 'read');
@@ -73,6 +86,62 @@ export function registerFiles(r: Router, authed: Wrap) {
     const sha256 = createHash('sha256').update(content).digest('hex');
     const { node: created } = await F.writeFile(node, name, file, content.length, { sha256 });
     json(res, (await F.toJson([created], user.id))[0], 201);
+  }));
+
+  // One file as the body of one request, for senders that cannot do the chunked upload below: the system uploader
+  // of a phone (iOS hands a photo or video to the system, which sends it when it likes, and may send it twice).
+  // Safe to repeat: a file of that name with the same content is the answer (200, nothing stored), any other file or
+  // folder of that name stays and this one is stored as `?alt=<name>` (same rule), else under a free numbered name
+  // (F.addFile). Never replaces a file. The sender gets only the answer's headers back, so the result is there too:
+  // X-Cloudy-Node (the id) and X-Cloudy-Stored ("new" with 201, "same" with 200). Announced as `uploadFile` in
+  // /api/me; servers before it answer 404.
+  r.put(FILE_PATH, authed(async ({ req, res, params, url }, user) => {
+    const name = checkName(params.name);
+    const alt = altName(url);
+    const node = await F.getNode(params.id);
+    const acc = node && (await F.access(user.id, node));
+    if (!node || !acc) {
+      // The user's own folder, in the trash: said as that. (404 is what a server without this route answers.)
+      throw node?.owner === user.id ? new HttpError(409, 'Target folder no longer exists') : new HttpError(404, 'Not found');
+    }
+    if (acc.perm === 'read') throw new HttpError(403, 'Read-only');
+    if (!node.is_dir) throw new HttpError(409, 'Not a folder');
+    // A request without a length and without chunks has no body: it used to store an empty file under this name
+    // (and the real one, sent next, went to `alt`).
+    const length = req.headers['content-length'];
+    if (length === undefined && req.headers['transfer-encoding'] === undefined) throw new HttpError(411, 'Length required');
+    // A file sent again is let through a quota that is used up (it may be what filled it): nothing will be stored.
+    // Which file it would be is known only once its bytes are here, so any file of this length in the folder (it may
+    // sit under a numbered name), or the one called `name` or `alt`, opens the door; a new file is still held to the
+    // quota when it is stored (F.addFile).
+    const there = await Promise.all([name, ...(alt === undefined ? [] : [alt])].map((n) => F.childByName(node.id, n)));
+    let known = Math.max(0, ...there.map((n) => (n && !n.is_dir ? Number(n.size) : 0)));
+    const declared = Number(length);
+    if (Number.isSafeInteger(declared) && declared > known && (await one(
+      `SELECT 1 FROM nodes WHERE parent_id = $1 AND size = $2 AND NOT is_dir AND deleted_at IS NULL LIMIT 1`, [node.id, declared],
+    ))) known = declared;
+    const room = await F.storageRoom(node.owner, known);
+    // Said before the bytes are read when the sender gives the length (a phone's video can be gigabytes).
+    if (declared > room.max) throw new HttpError(507, room.message);
+    const { file, size, sha256 } = await F.streamToTemp(req, room).catch((e) => {
+      // A sender that went away mid-file (a phone leaving the Wi-Fi) is not a server error.
+      throw e instanceof HttpError || F.isDiskFull(e) || isBusy(e) ? e : new HttpError(400, 'Upload interrupted');
+    });
+    // A long video takes its time: whoever sent it must still be signed in and still allowed to write here when it
+    // has arrived (signed out meanwhile, account disabled, share withdrawn), as for the last chunk of an upload.
+    const now = (await bearerUser(req)) ?? (await sessionUser(req));
+    const refused = now?.id !== user.id ? new HttpError(401, 'Not logged in')
+      : (await stillAllowed({ parent_id: node.id, user_id: user.id, share_id: null }, node)) ? undefined
+        : new HttpError(403, 'No longer allowed to upload here');
+    if (refused) {
+      await rm(file, { force: true }).catch(() => {});
+      throw refused;
+    }
+    const { node: stored, created } = await F.addFile(node, name, alt, file, size, sha256)
+      .finally(() => rm(file, { force: true }).catch(() => {})); // (already moved into storage, or removed, unless that failed)
+    res.setHeader('X-Cloudy-Node', String(stored.id));
+    res.setHeader('X-Cloudy-Stored', created ? 'new' : 'same');
+    json(res, (await F.toJson([stored], user.id))[0], created ? 201 : 200);
   }));
 
   // Replace a file's content (text editor save).

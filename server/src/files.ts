@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import { config } from './config.ts';
 import { limits } from './limits.ts';
-import { pool, q, one, tx } from './db.ts';
+import { pool, q, one, tx, BUSY_MESSAGE } from './db.ts';
 import type { Db } from './db.ts';
 import { HttpError, watchIdle } from './http.ts';
 import type { IncomingMessage } from 'node:http';
@@ -567,8 +567,11 @@ export async function freeSpace(): Promise<number> {
  * Accounts without a quota had no limit at all, so anyone allowed to upload (a visitor of an upload link too) could
  * fill the disk to the last byte.
  */
-export async function storageRoom(owner: string): Promise<Room> {
-  const [quota, free] = await Promise.all([remainingQuota(owner), freeSpace()]);
+export async function storageRoom(owner: string, atLeast = 0): Promise<Room> {
+  const [left, free] = await Promise.all([remainingQuota(owner), freeSpace()]);
+  // `atLeast`: bytes the quota lets through whatever is left of it (see PUT /api/nodes/:id/files/:name: a file sent
+  // again takes no room). The free space is a limit all the same, the bytes are written to disk first.
+  const quota = Math.max(left, atLeast);
   return free < quota ? { max: free, message: NO_SPACE } : { max: quota, message: OVER_QUOTA };
 }
 
@@ -731,6 +734,109 @@ export async function writeFile(
   // failed clean-up of old versions used to do exactly that to a file that had just been stored.
   await dropBlobs(pruned);
   if (!opts.sha256) queueHash(blob);
+  return out;
+}
+
+const GONE = 'Target folder no longer exists';
+
+/** "base (n).ext" as uniqueName makes it, with `base` cut (at a character) so the whole name fits a file system's 255 bytes. */
+function numbered(base: string, ext: string, n: number): string {
+  const tail = ` (${n})${ext}`;
+  const room = 255 - Buffer.byteLength(tail);
+  if (Buffer.byteLength(base) <= room) return base + tail;
+  const chars = Array.from(base);
+  let bytes = Buffer.byteLength(base);
+  while (chars.length > 1 && bytes > room) bytes -= Buffer.byteLength(chars.pop()!);
+  return chars.join('').trimEnd() + tail;
+}
+
+/**
+ * Stores a finished temp file as a NEW file in `parent`, unless the folder already holds these very bytes
+ * (PUT /api/nodes/:id/files/:name: a phone's system uploader, which sends a photo in one request and may send it
+ * again). Never replaces a file, never makes a version. Decided under the folder's lock, so two identical requests
+ * arriving together end with one file:
+ * - a file called `name`, `alt` (when one is given) or one of the numbered names after them ("name (2).ext", up to
+ *   the first gap) has the same content (size and SHA-256): nothing is stored, that file is the answer (the same
+ *   request again does not add "(3)");
+ * - else it is stored under the first of those names that is free: `name`, `alt`, then the numbered one.
+ * Always takes `file` away (stored, or removed).
+ */
+export async function addFile(
+  parent: Node, name: string, alt: string | undefined, file: string, size: number, sha256: string,
+): Promise<{ node: Node; created: boolean }> {
+  if (!parent.is_dir) {
+    await rm(file, { force: true });
+    throw new HttpError(409, 'Not a folder');
+  }
+  const blob = await adoptBlob(file);
+  /** Files of the same size whose hash could not be computed (their content is gone from the disk): never "the same". */
+  const unreadable = new Set<string>();
+  let out: { node: Node; created: boolean } | undefined;
+  try {
+    // A file of the same size without a stored hash (the background queue has not reached it yet) is hashed between
+    // two tries, not under the lock: reading a long video there would hold up every other write to the owner's files.
+    for (let round = 0; !out; round++) {
+      if (round > 50) throw new HttpError(503, BUSY_MESSAGE);
+      const r = await tx(async (db) => {
+        await lockChain(db, parent.id);
+        // Trashed or deleted since the request's access check: 409, not 404 (which the apps read as "no such route").
+        if (!(await getNode(parent.id, db))) throw new HttpError(409, GONE);
+        await assertLive(db, parent.id).catch((e) => { throw e instanceof HttpError ? new HttpError(409, GONE) : e; });
+        /** Whether `n` is a file with these bytes; `{ hash }` = cannot tell before that blob has been hashed. */
+        const same = async (n: Node): Promise<boolean | { hash: string }> => {
+          if (n.is_dir || !n.blob || Number(n.size) !== size || unreadable.has(n.blob)) return false;
+          const h = await one<{ sha256: string }>(`SELECT sha256 FROM blob_hashes WHERE blob = $1`, [n.blob], db);
+          return h ? h.sha256 === sha256 : { hash: n.blob };
+        };
+        // Every one of these names is asked for the same content first (nothing stored, that file is the answer):
+        // `name`, `alt`, then the numbered names up to the first gap. Stopping at the first free name stored a file
+        // twice when the name it could not have the first time had become free since.
+        const last = alt ?? name;
+        const dot = last.lastIndexOf('.');
+        // (An "extension" of half the name is no extension: the number then goes at the very end.)
+        const [base, ext] = dot > 0 && last.length - dot <= 32 ? [last.slice(0, dot), last.slice(dot)] : [last, ''];
+        let free: string | undefined;
+        for (let i = 0; ; i++) {
+          const candidate = i === 0 ? name : i === 1 ? alt : numbered(base, ext, i);
+          if (candidate === undefined || (i === 1 && candidate === name)) continue;
+          const there = await childByName(parent.id, candidate, db);
+          if (!there) {
+            free ??= candidate;
+            if (i >= 2) break;
+            continue;
+          }
+          const is = await same(there);
+          if (is === true) return { node: there, created: false };
+          if (is !== false) return is;
+        }
+        await checkQuota(db, parent.owner, size);
+        const node = (await one<Node>(
+          `INSERT INTO nodes (owner, parent_id, name, is_dir, size, mime, blob)
+           VALUES ($1, $2, $3, false, $4, $5, $6) RETURNING ${COLS}`,
+          [parent.owner, parent.id, free!, size, mimeOf(free!), blob],
+          db,
+        ))!;
+        await propagate(db, parent.id, size);
+        await saveHash(db, blob, sha256);
+        return { node, created: true };
+      });
+      if (!('hash' in r)) out = r;
+      else {
+        // A blob that cannot be read (gone from the disk, a bad sector, wrong owner) is never "the same": the file is
+        // stored under another name. Thrown on, it answered 500 to every repeat and this name was blocked for good.
+        const known = await hashBlob(r.hash).then(() => one(`SELECT 1 FROM blob_hashes WHERE blob = $1`, [r.hash]), (e) => {
+          if (!(typeof e?.code === 'string' && /^E[A-Z]+$/.test(e.code) && typeof e.syscall === 'string')) throw e;
+        });
+        if (!known) unreadable.add(r.hash);
+      }
+    }
+  } catch (e) {
+    await dropBlobs([blob]);
+    throw e;
+  } finally {
+    unsettled.delete(blob);
+  }
+  if (!out.created) await dropBlobs([blob]); // these bytes are stored already
   return out;
 }
 

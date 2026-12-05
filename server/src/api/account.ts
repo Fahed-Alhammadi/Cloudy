@@ -39,7 +39,9 @@ const TOTP_SETUP_MINUTES = 15;
 export async function meJson(user: User) {
   return { ...(await userJson(user)), rootId: (await rootOf(user.id)).id, trashDays: limits().trashDays, thumbnails: thumbnailsAvailable(),
     // Many small files in one request (POST /api/uploads/batch, server 2.3+); without it the apps send each on its own.
-    uploadBatch: { files: BATCH_FILES, bytes: BATCH_BYTES } };
+    uploadBatch: { files: BATCH_FILES, bytes: BATCH_BYTES },
+    // One file as the body of one request, safe to send twice (PUT /api/nodes/:id/files/:name, server 2.5+).
+    uploadFile: true };
 }
 
 export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => Promise<void>, admin: (h: Authed) => (ctx: Ctx) => Promise<void>) {

@@ -15,7 +15,7 @@ import { registerAccount } from './api/account.ts';
 import { registerAvatars } from './api/avatars.ts';
 import { registerInvitations, expireInvitations } from './api/invitations.ts';
 import { registerPasskeys } from './api/passkeys.ts';
-import { registerFiles, registerUploadChunks, expireUploads, finishStrandedUploads } from './api/files.ts';
+import { registerFiles, registerUploadChunks, expireUploads, finishStrandedUploads, FILE_PATH_RE } from './api/files.ts';
 import { registerShares } from './api/shares.ts';
 import { openStream, startLiveUpdates, closeStreams } from './events.ts';
 import { registerOffice, pruneOfficeCache } from './office.ts';
@@ -142,6 +142,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return void res.end('Bad request\n');
   }
   try {
+    // A phone's system uploader asks OPTIONS before it sends a file, to learn whether the server takes resumable
+    // uploads (the IETF draft). 501 = no: the file then comes in one PUT (api/files.ts). Asked without sign-in or
+    // the app's headers, and it changes nothing, so it is answered before the checks below.
+    if (req.method === 'OPTIONS' && FILE_PATH_RE.test(url.pathname)) {
+      res.writeHead(501, { 'Content-Length': 0 });
+      return void res.end();
+    }
     if (url.pathname.startsWith('/api/')) {
       // CSRF guard: browsers cannot send custom headers cross-site without CORS.
       if (!['GET', 'HEAD'].includes(req.method!) && req.headers['x-cloudy-request'] !== '1') {
