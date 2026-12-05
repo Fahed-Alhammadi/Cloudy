@@ -23,8 +23,10 @@ SHOTS = [  # (output, source, title, subtitle)
     ('3-sharing', 'share', 'Share in seconds', 'Links with a password and expiry date, or share with people'),
     ('4-favorites', 'favorites', 'Your favorites,<br>one tap away', 'Star the files and folders you use most'),
     ('5-shared', 'shared', 'Everything<br>shared with you', 'Folders and files from family and colleagues'),
-    ('6-editor', 'editor', 'Edit on the go', 'Open and edit notes and text files anywhere'),
-    ('7-settings', 'settings', 'Your account,<br>your server', 'Storage, trash and app lock behind your picture'),
+    ('6-photo-backup', 'photo-backup', 'Your photos,<br>backed up', 'New photos and videos go to your own server'),
+    ('7-offline', 'offline', 'There without<br>a connection', 'Keep the files you need on your iPhone'),
+    ('8-editor', 'editor', 'Edit on the go', 'Open and edit notes and text files anywhere'),
+    ('9-settings', 'settings', 'Your account,<br>your server', 'Storage, offline files, photo backup and app lock'),
 ]
 
 PAGE = '''<!doctype html><meta charset="utf-8"><style>

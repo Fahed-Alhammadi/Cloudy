@@ -9,7 +9,7 @@ Ready to upload in App Store Connect → the app's version page → *App Preview
 
 | Slot | Screenshots | Preview video |
 |---|---|---|
-| **iPhone 6.9" Display** (required) | `iphone-6.9/*.png` (7), 1320×2868 | `preview-video/preview-886x1920.mp4` |
+| **iPhone 6.9" Display** (required) | `iphone-6.9/*.png` (9), 1320×2868 | `preview-video/preview-886x1920.mp4` |
 | iPhone 6.1"/6.3" Display (optional: scaled from 6.9" if empty) | `iphone-6.3/*.png`, 1206×2622 | the same `.mp4` (886×1920 is accepted there too) |
 
 **App icon:** not uploaded here. App Store Connect takes it from the build (`AppIcon` 1024×1024, opaque, in
@@ -56,6 +56,7 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    | Shared → By you | `CLOUDY_SCRIPT=1:shared:by` |
    | Settings (the sheet behind the profile picture) / its Account page | `CLOUDY_SCRIPT=1:settings` / `CLOUDY_SCRIPT=1:route:account` |
    | search results | `CLOUDY_SCRIPT=1:search:<text>` |
+| Photo backup switched on / items kept offline (once, before the captures) | `xcrun simctl privacy <device> grant photos io.cloudy.app`, `xcrun simctl addmedia <device> <photos>`, then `CLOUDY_SCRIPT=3:pin:<name>;1:pin:<name>;3:backup:on:all` |
 
    ```sh
    SIMCTL_CHILD_CLOUDY_SERVER=… SIMCTL_CHILD_CLOUDY_TOKEN=… SIMCTL_CHILD_CLOUDY_TAB=1 \
@@ -63,9 +64,10 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    xcrun simctl io booted screenshot "Store/Apple Store/raw/favorites.png"
    ```
 
-   The app has three tabs (Files, Favorites, Shared) and Settings behind the profile picture. The set is seven
+   The app has three tabs (Files, Favorites, Shared) and Settings behind the profile picture. The set is nine
    captures: `files.png` (no variable: the app opens on Files), `photos.png`, `share.png`, `favorites.png`
-   (`CLOUDY_TAB=1`), `shared.png` (`CLOUDY_TAB=2`), `editor.png`, `settings.png` (`SHOTS` in `render.py`; the banner
+   (`CLOUDY_TAB=1`), `shared.png` (`CLOUDY_TAB=2`), `photo-backup.png` (`CLOUDY_SCRIPT=2:route:backup`), `offline.png`
+   (`CLOUDY_SCRIPT=2:route:offline`), `editor.png`, `settings.png` (`SHOTS` in `render.py`; the banner
    uses `favorites.png`, `share.png` and `files.png`).
 
 Public links show the server address, so use a real-looking one rather than `localhost:8080`: e.g. publish
