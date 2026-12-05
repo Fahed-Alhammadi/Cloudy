@@ -49,9 +49,17 @@ The iPhone app works like the Android app above, with these differences:
 
 - **Device name:** the iPhone model (for example "iPhone (iPhone17,1)") labels the device token. The phone's own name is not sent.
 - **Device token:** stored in the iOS Keychain on this device only. It is not synced to iCloud Keychain or included in backups to other devices.
-- **Photos and videos:** you pick them with the system photo picker, so the app only receives the items you select. It cannot read your
-  photo library and has no photo backup. If you save a file to Photos from the share sheet, iOS asks for permission to *add* to your library.
-- **Files:** downloaded copies for preview and sharing are kept in the app's cache, which iOS may clear at any time. Signing out deletes them.
+- **Photos and videos:** when you upload single items you pick them with the system photo picker, so the app only receives the
+  items you select. The app reads your photo library only if you turn on **Photo backup** (Settings → Photo backup): iOS then asks
+  for access to all photos, and the app uploads your photos and videos, as original files, to the folder you chose on your server.
+  On iOS 27 and later iOS itself can send them while the app is closed; they go straight from your iPhone to your server and
+  nowhere else. The app keeps a list of what it has uploaded on the iPhone, so nothing is sent twice: it names photos by the
+  identifiers your iPhone gives them and holds no pictures. Turning Photo backup off or signing out stops the uploads; the
+  list is removed when another account signs in on this iPhone, when you delete your account in the app, or when you delete
+  the app. If you save a file to Photos from the share sheet, iOS asks for permission to *add* to your library.
+- **Files:** downloaded copies for preview and sharing are kept in the app's cache, which iOS may clear at any time. Files and folders
+  you mark **available offline** are kept in the app's private storage until you remove them, and are left out of iCloud and
+  computer backups. Signing out deletes both.
 - **Document scans** use Apple's built-in document camera (VisionKit). The camera is used only while you scan; pages are processed on the
   iPhone and only the finished PDF is uploaded to your server. No Google services are used.
 - **App lock** uses Face ID, Touch ID or your passcode through iOS. The app only learns whether it succeeded.
@@ -63,8 +71,8 @@ The iPhone app works like the Android app above, with these differences:
   your server. Signing out, or turning on the app lock, removes the location and those copies from the iPhone.
 - **Local network:** iOS may ask to allow access to devices on your local network. This is only used to reach a Cloudy server at a local address.
 - **Permissions:** iOS asks for each permission only when you use the feature that needs it: local network when you sign in to a server
-  at a local address, camera when you scan a document, photos when you save a picture to your library, Face ID when you turn on the app
-  lock. Each one is optional and can be changed later in the iOS Settings app. To show the local-network dialog the app briefly announces
+  at a local address, camera when you scan a document, photos when you turn on photo backup or save a picture to your library, Face ID
+  when you turn on the app lock. Each one is optional and can be changed later in the iOS Settings app. To show the local-network dialog the app briefly announces
   and looks for a Bonjour service named `_cloudy._tcp` on your network; nothing is sent to your server or anyone else.
 - The app contains no advertising, analytics or tracking, and does not use Apple's advertising identifier. Apple's privacy policy applies
   to the App Store.
