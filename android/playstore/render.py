@@ -1,5 +1,5 @@
 """Renders the Google Play graphics with headless Chrome (macOS path below).
-Usage: python3 -I android/playstore/render.py [form ...]   (forms: phone tablet-7-inch tablet-10-inch desktop xr; default all)
+Usage: python3 -I android/playstore/render.py [form ...]   (forms: phone tablet-7-inch tablet-10-inch desktop xr foldable; default all)
   The feature graphic and the website copies are always made (they use the phone and 7-inch captures).
 Sources: raw emulator captures in Store/Google Play/raw/ (git-ignored; demo account from ios/appstore/seed.py,
 how to take them: Website/screenshots/README.md):
@@ -8,12 +8,14 @@ how to take them: Website/screenshots/README.md):
   raw/tablet-10-inch/*.png   10-inch tablet, 2560x1600 (Pixel Tablet, API 35)
   raw/desktop/*.jpg          Android desktop, 2560x1440 (desktop_medium, android-desktop API 34)
   raw/xr/*.jpg               Android XR headset view, 2048x2048 (xr_headset_device, google-xr API 34)
+  raw/foldable/*.png         foldable: unfolded 2076x2152, outer-*.png 1080x2424 (phone emulator, wm size; see FOLDABLE)
 Output in Store/Google Play/ (every set: 8 images, the same story):
   phone-screenshots/NN-name.png           1080x1920 (9:16)   Play "Phone screenshots"
   7-inch-tablet-screenshots/NN-name.png   1920x1080 (16:9)   Play "7-inch tablet screenshots"
   10-inch-tablet-screenshots/NN-name.png  1920x1080 (16:9)   Play "10-inch tablet screenshots"
   desktop-screenshots/NN-name.png         1920x1080 (16:9)   Play "Desktop screenshots"
   android-xr-screenshots/NN-name.png      3840x2160 (16:9)   Play "Android XR screenshots"
+  foldable-screenshots/NN-name-AxB.png    1:1 2160x2160, 4:3 2880x2160, 10:16 1350x2160 (7 images)  Play "Foldable screenshots"
   feature-graphic/feature-graphic.png     1024x500           Play "Feature graphic"
 Website copies (committed, Website/screenshots/): android/framed/NN-name.jpg (540x960, site + README),
   feature-graphic.png (og:image), android/phone/*.png and android/tablet-7-inch/{files,grid,settings,dark}.png (raw captures the site shows).
@@ -152,7 +154,7 @@ def wide_device(kind, src, width):
 CANVAS = {'tablet-10-inch': (1920, 1080, 1), 'desktop': (1920, 1080, 1), 'xr': (1920, 1080, 2)}
 
 # Output folder per form factor, named after the Play Console field it is uploaded to (see README.md here).
-OUT = {'phone': 'phone-screenshots', 'tablet-7-inch': '7-inch-tablet-screenshots', 'tablet-10-inch': '10-inch-tablet-screenshots',
+OUT = {'foldable': 'foldable-screenshots', 'phone': 'phone-screenshots', 'tablet-7-inch': '7-inch-tablet-screenshots', 'tablet-10-inch': '10-inch-tablet-screenshots',
        'desktop': 'desktop-screenshots', 'xr': 'android-xr-screenshots'}
 
 WIDE = {  # form factor -> (device kind, capture folder, extension, first headline)
@@ -179,6 +181,57 @@ def wide_shot(form, i, name, kicker, title, sub):
 <div style="position:absolute;right:90px;top:0;bottom:0;display:flex;align-items:center">
 {wide_device(kind, os.path.join(SHOTS, folder, name + '.' + ext), dev_w)}
 </div>''', glow)
+
+
+# Foldable set (Play "Foldable screenshots": 3-8, at least one unfolded 1:1, one unfolded 4:3 and one outer screen 10:16).
+# Captures in raw/foldable/: unfolded = 2076x2152 (Pixel 9 Pro Fold inner screen, density 390), outer-* = 1080x2424
+# (its outer screen, density 420), both on the phone emulator with `wm size`/`wm density`.
+# (capture, aspect, index into SCREENS for the texts); rendered at 2x: 1:1 2160x2160, 4:3 2880x2160, 10:16 1350x2160.
+FOLDABLE = [('files', '4:3', 0), ('grid', '1:1', 1), ('outer-favorites', '10:16', 4), ('sharing', '4:3', 3),
+            ('shared', '1:1', 5), ('preview', '4:3', 6), ('dark', '1:1', 7)]
+FOLD_CANVAS = {'1:1': (1080, 1080), '4:3': (1440, 1080), '10:16': (675, 1080)}
+
+
+def unfolded(src, width, extra=''):
+    """An unfolded book-style foldable around a near-square capture, with a faint crease down the middle."""
+    pad = round(width * 0.026)
+    return (f'<div class="device" style="position:relative;width:{width}px;padding:{pad}px;border-radius:{round(width * .06)}px;{extra}">'
+            f'<img src="file://{src}" style="border-radius:{round(width * .03)}px">'
+            f'<i style="position:absolute;left:50%;top:{pad}px;bottom:{pad}px;width:2px;transform:translateX(-1px);'
+            f'background:linear-gradient(rgba(0,0,0,.05),rgba(0,0,0,.09),rgba(0,0,0,.05))"></i>'
+            f'<i class="cam" style="top:{pad + round(width * .02)}px;left:75%;width:{round(width * .018)}px;height:{round(width * .018)}px"></i></div>')
+
+
+def foldable_shot(i, name, aspect, kicker, title, sub):
+    w, h = FOLD_CANVAS[aspect]
+    src = os.path.join(SHOTS, 'foldable', name + '.png')
+    glow = '30%' if i % 2 else '70%'
+    if aspect == '4:3':
+        return page(w, h, f'''
+{CLOUD.replace('class="cloud"', 'class="cloud" style="left:620px;top:470px;width:900px"')}
+<div style="position:absolute;left:80px;top:0;bottom:0;width:470px;display:flex;flex-direction:column;justify-content:center">
+  <div class="kicker" style="font-size:22px">{kicker}</div>
+  <h1 style="font-size:60px;margin-top:20px">{title}</h1>
+  <p style="font-size:28px;margin-top:20px">{sub}</p>
+</div>
+<div style="position:absolute;right:70px;top:0;bottom:0;display:flex;align-items:center">{unfolded(src, 780)}</div>''', glow)
+    if aspect == '1:1':
+        return page(w, h, f'''
+{CLOUD.replace('class="cloud"', 'class="cloud" style="left:-60px;top:560px;width:1200px"')}
+<div style="position:absolute;left:70px;right:70px;top:64px;text-align:center">
+  <div class="kicker" style="font-size:22px">{kicker}</div>
+  <h1 style="font-size:58px;margin-top:16px">{title}</h1>
+  <p style="font-size:27px;margin-top:14px">{sub}</p>
+</div>
+<div style="position:absolute;left:190px;top:330px">{unfolded(src, 700)}</div>''', glow)
+    return page(w, h, f'''
+{CLOUD.replace('class="cloud"', 'class="cloud" style="left:-60px;top:560px;width:800px"')}
+<div style="position:absolute;left:44px;right:44px;top:62px;text-align:center">
+  <div class="kicker" style="font-size:18px">{kicker}</div>
+  <h1 style="font-size:46px;margin-top:14px">{title}</h1>
+  <p style="font-size:22px;margin-top:14px">{sub}</p>
+</div>
+{phone(src, 132, 340, 411)}''', glow)
 
 
 FEATURE = page(1024, 500, f'''
@@ -229,9 +282,15 @@ def render(html, out, w, h, scale=1):
 
 if __name__ == '__main__':
     import sys
-    forms = sys.argv[1:] or ['phone', 'tablet-7-inch', *WIDE]
+    forms = sys.argv[1:] or ['phone', 'tablet-7-inch', *WIDE, 'foldable']
     # A set whose captures are older than the app's current screens (a capture is missing) is left as it is.
     for d in list(forms):
+        if d == 'foldable':
+            missing = [n for n, *_ in FOLDABLE if not os.path.exists(os.path.join(SHOTS, 'foldable', n + '.png'))]
+            if missing:
+                print(f'skipped foldable: no capture for {", ".join(missing)} in raw/foldable/')
+                forms.remove(d)
+            continue
         folder, ext = (WIDE[d][1], WIDE[d][2]) if d in WIDE else (d, 'png')
         missing = [name for name, *_ in SCREENS if not os.path.exists(os.path.join(SHOTS, folder, f'{name}.{ext}'))]
         if missing:
@@ -246,6 +305,12 @@ if __name__ == '__main__':
         for form in (f for f in WIDE if f in forms):
             w, h, scale = CANVAS[form]
             render(wide_shot(form, i, name, kicker, title, sub), os.path.join(STORE, OUT[form], n), w, h, scale)
+    if 'foldable' in forms:
+        for i, (name, aspect, t) in enumerate(FOLDABLE):
+            _n, kicker, title, sub = SCREENS[t]
+            w, h = FOLD_CANVAS[aspect]
+            out = os.path.join(STORE, OUT['foldable'], f'{i + 1:02d}-{name}-{aspect.replace(":", "x")}.png')
+            render(foldable_shot(i, name, aspect, kicker, title, sub), out, w, h, 2)
     os.makedirs(os.path.join(STORE, 'feature-graphic'), exist_ok=True)
     render(FEATURE, os.path.join(STORE, 'feature-graphic', 'feature-graphic.png'), 1024, 500)
     # Website copies: the feature graphic (og:image), smaller JPEGs of the phone set (site's Android band + README),
