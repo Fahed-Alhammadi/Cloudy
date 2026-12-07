@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from Cloudy-redesign/icons/files/document.svg; do not edit by hand. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M13 4h15l11 11v25a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z" android:fillColor="#FF2563EB" />
+    <path android:pathData="M28 4v8a3 3 0 0 0 3 3h8Z" android:fillColor="#FFFFFFFF" android:fillAlpha="0.35" />
+    <path android:pathData="M16 23h16M16 28.5h16M16 34h10" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.25" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

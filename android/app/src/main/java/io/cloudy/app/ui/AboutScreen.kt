@@ -124,7 +124,7 @@ private fun NightSkyPanel() {
         }
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 36.dp, bottom = 30.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.ic_cloudy_logo), null,
+            Image(painterResource(R.drawable.ic_cloudy_tile), null,
                 Modifier.size(84.dp).shadow(14.dp, RoundedCornerShape(19.dp)).border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(19.dp)))
             Text("Cloudy", Modifier.padding(top = 18.dp), color = Color.White,
                 style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)

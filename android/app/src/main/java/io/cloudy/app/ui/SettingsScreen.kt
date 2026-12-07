@@ -67,12 +67,9 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
-/** The server as people know it: without "https://". */
-private fun serverName() = Services.session.server.substringAfter("://")
-
 /** Storage used and the picture come only from `/api/me`: asked again when Settings or Account opens. */
 @Composable
-private fun RefreshAccount() = LaunchedEffect(Unit) {
+internal fun RefreshAccount() = LaunchedEffect(Unit) {
     runCatching { Services.api.me() }.onSuccess { me ->
         val known = Services.session.user.value ?: return@onSuccess // signed out meanwhile
         Services.session.updateUser(me.copy(rootId = me.rootId.takeIf { r -> r > 0 } ?: known.rootId))
@@ -80,74 +77,7 @@ private fun RefreshAccount() = LaunchedEffect(Unit) {
 }
 
 /**
- * Settings, opened from the profile picture. On top the account as a card that opens the Account page (everything
- * about the account lives there: nothing of it is repeated here); under it the rows in sections without labels, like
- * Android's Settings, with About in its own last section.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SettingsScreen(nav: NavController) {
-    val context = LocalContext.current
-    // Observed, so the storage numbers refreshed by /api/me show without leaving the screen.
-    val u by Services.session.user.collectAsStateWithLifecycle()
-    var lockOn by remember { mutableStateOf(AppLock.isEnabled(context)) }
-    RefreshAccount()
-
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.settings)) },
-            navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 16.dp)) {
-            SettingsGroup(Modifier.clickable(onClickLabel = stringResource(R.string.account), role = Role.Button) { nav.navigate("account") }) {
-                Row(Modifier.padding(start = 16.dp, top = 16.dp, end = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(u?.displayName ?: "", 56.dp, u?.id, u?.avatar)
-                    Column(Modifier.padding(start = 16.dp).weight(1f)) {
-                        Text(u?.displayName?.ifBlank { null } ?: u?.id ?: "", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${u?.id} · ${serverName()}", style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
-                }
-                StorageMeter(u, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
-            }
-            SettingsGroup {
-                SettingsEntry(stringResource(R.string.available_offline), Icons.Outlined.CloudDone, SettingColor.Purple) { nav.navigate("offline") }
-                SettingsEntry(stringResource(R.string.deleted_files), Icons.Outlined.Delete, SettingColor.Gray) { nav.navigate("trash") }
-            }
-            SettingsGroup {
-                SettingsEntry(stringResource(R.string.photo_backup), Icons.Outlined.PhotoCamera, SettingColor.Pink) { nav.navigate("backup") }
-                val lockAvailable = remember { AppLock.isAvailable(context) }
-                val confirmTitle = stringResource(R.string.app_lock_turn_on)
-                ListItem(
-                    modifier = Modifier.toggleRow(lockOn, enabled = lockAvailable || lockOn) { on ->
-                        if (!on) { AppLock.setEnabled(context, false); lockOn = false }
-                        // Turning it on asks once, so nobody locks themselves out by accident.
-                        else context.findActivity()?.let { AppLock.confirm(it, confirmTitle) { AppLock.setEnabled(context, true); lockOn = true } }
-                    },
-                    colors = settingsRowColors(),
-                    leadingContent = { SettingsBadge(Icons.Outlined.Fingerprint, SettingColor.Green) },
-                    headlineContent = { Text(stringResource(R.string.app_lock)) },
-                    supportingContent = { Text(stringResource(if (lockAvailable || lockOn) R.string.app_lock_summary else R.string.app_lock_unavailable)) },
-                    trailingContent = { Switch(lockOn, onCheckedChange = null, enabled = lockAvailable || lockOn) },
-                )
-            }
-            // Help, feedback, rating, the website, the privacy policy and the version all live in About.
-            SettingsGroup {
-                SettingsEntry(stringResource(R.string.about), Icons.Outlined.Info, SettingColor.Gray, stringResource(R.string.about_summary)) { nav.navigate("about") }
-            }
-            // Adding up the offline folder reads the disk: done in the background, shown when ready.
-            val offlineBytes by produceState<Long?>(null) { value = withContext(Dispatchers.IO) { Services.offline.usedBytes() } }
-            offlineBytes?.let {
-                Text(stringResource(R.string.offline_storage, formatSize(it)),
-                    Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-            }
-        }
-    }
-}
-
-/**
- * Settings → the account card: everything about the account in one place. The picture (tap to change or remove it)
+ * More → the account card: everything about the account in one place. The picture (tap to change or remove it)
  * and who is signed in where, the password and the signed-in devices, then Log out, and Delete account last, with
  * what it means under it (store rule: an account can be deleted from inside the app).
  */
@@ -294,20 +224,20 @@ fun BackupScreen(nav: NavController) {
                             if (Jobs.hasMediaPermission(context)) askExisting = true else permission.launch(Jobs.mediaPermissions())
                         } else { enabled = false; apply() }
                     },
-                    trailingContent = { Switch(enabled, onCheckedChange = null) })
+                    trailingContent = { Switch(enabled, onCheckedChange = null, colors = cloudySwitchColors()) })
             }
             SettingsGroup {
                 ListItem(headlineContent = { Text(stringResource(R.string.backup_videos)) }, colors = rows, modifier = Modifier.toggleRow(videos) { videos = it; apply() },
-                    trailingContent = { Switch(videos, onCheckedChange = null) })
+                    trailingContent = { Switch(videos, onCheckedChange = null, colors = cloudySwitchColors()) })
                 ListItem(headlineContent = { Text(stringResource(R.string.backup_wifi)) }, colors = rows, modifier = Modifier.toggleRow(wifiOnly) { wifiOnly = it; apply() },
-                    trailingContent = { Switch(wifiOnly, onCheckedChange = null) })
+                    trailingContent = { Switch(wifiOnly, onCheckedChange = null, colors = cloudySwitchColors()) })
             }
             SettingsGroup {
                 OutlinedTextField(folder, { folder = it; apply() }, label = { Text(stringResource(R.string.backup_folder)) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp))
             }
             // The one filled button on the screen.
-            Button(enabled = enabled, onClick = {
+            Button(colors = cloudyButtonColors(), enabled = enabled, onClick = {
                 apply(); Jobs.backupNow(context)
                 toast(context, context.getString(if (Jobs.waitsForWifi(context)) R.string.backup_waits_wifi else R.string.backup_started))
             }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) { Text(stringResource(R.string.backup_now)) }

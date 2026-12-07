@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from Cloudy-redesign/icons/files/video.svg; do not edit by hand. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M13 4h15l11 11v25a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z" android:fillColor="#FFDB2777" />
+    <path android:pathData="M28 4v8a3 3 0 0 0 3 3h8Z" android:fillColor="#FFFFFFFF" android:fillAlpha="0.35" />
+    <path android:pathData="M20 22.6v11.8a1 1 0 0 0 1.5.86l9.8-5.9a1 1 0 0 0 0-1.72l-9.8-5.9a1 1 0 0 0-1.5.86Z" android:fillColor="#FFFFFFFF" />
+</vector>

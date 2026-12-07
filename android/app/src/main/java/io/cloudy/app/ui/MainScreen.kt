@@ -30,16 +30,22 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,15 +85,18 @@ private val NavEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f) // Material "emphasi
 
 private typealias NavScope = AnimatedContentTransitionScope<NavBackStackEntry>
 
-// The three tabs' own screens. Each has a route of its own, used nowhere else: "files" is the top-level folder as the
-// Files tab (the screen the app opens on), while "files/{id}" is a folder opened from anywhere (also from Favorites or
-// Shared, on top of that tab). The library files what a tab had open under the tab's route when it is left, and a
-// folder opened from Favorites under the same route as the Files tab would be brought back in its place.
+// The five tabs' own screens. Each has a route of its own, used nowhere else: "files" is the top-level folder as the
+// Files tab, while "files/{id}" is a folder opened from anywhere (also from Home or Shared, on top of that tab). The
+// library files what a tab had open under the tab's route when it is left, and a folder opened from Home under the
+// same route as the Files tab would be brought back in its place. The app opens on Home.
+private const val HOME = "home"
 private const val FILES = "files"
-private const val FAVORITES = "favorites"
+private const val PHOTOS = "photos"
 private const val SHARED = "shared"
+private const val MORE = "more"
+private val TAB_ROUTES = setOf(HOME, FILES, PHOTOS, SHARED, MORE)
 
-private fun NavBackStackEntry.isTab(): Boolean = destination.route.let { it == FILES || it == FAVORITES || it == SHARED }
+private fun NavBackStackEntry.isTab(): Boolean = destination.route in TAB_ROUTES
 
 private fun NavScope.enter(back: Boolean, tabSwitch: Boolean): EnterTransition =
     if (tabSwitch || (initialState.isTab() && targetState.isTab()))
@@ -104,9 +113,11 @@ private class Tab(val route: String, val label: Int, val icon: ImageVector, val 
 
 // Outlined at rest, filled when selected (Material): the current tab reads at a glance, not by color alone.
 private val TABS = listOf(
+    Tab(HOME, R.string.tab_home, Icons.Outlined.Home, Icons.Filled.Home),
     Tab(FILES, R.string.tab_files, Icons.Outlined.Folder, Icons.Filled.Folder),
-    Tab(FAVORITES, R.string.tab_favorites, Icons.Outlined.StarOutline, Icons.Filled.Star),
+    Tab(PHOTOS, R.string.tab_photos, Icons.Outlined.Image, Icons.Filled.Image),
     Tab(SHARED, R.string.tab_shared, Icons.Outlined.People, Icons.Filled.People),
+    Tab(MORE, R.string.tab_more, Icons.Outlined.MoreHoriz, Icons.Filled.MoreHoriz),
 )
 
 /** [shareArrivals] goes up with every share from another app that arrives while the app is open (see below). */
@@ -128,7 +139,9 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
     }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    val showBar = entry?.isTab() == true
+    // On the tabs' first screens and in folders (a folder is a step inside Files, not a separate page); screens
+    // opened on top (a file, settings pages, search) have the whole height.
+    val showBar = entry?.isTab() == true || route == "files/{id}"
 
     // Wide windows (tablets, foldables, desktop) and phones in landscape get a navigation rail at the side: a bottom
     // bar would stretch three buttons across the width and take height that landscape doesn't have.
@@ -137,7 +150,7 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
     val useRail = hasRail()
     val showRail = useRail && route != null && route != "preview/{id}"
     // The tab the current screen belongs to: the last tab screen passed on the way here.
-    var currentTab by rememberSaveable { mutableStateOf(FILES) }
+    var currentTab by rememberSaveable { mutableStateOf(HOME) }
     val tabSwitch = remember { booleanArrayOf(false) } // the navigation under way was a tap on a tab (read by the transitions)
     // Bar and rail appear without animation on the first frame (start, rotation, unlock); later changes animate.
     var navReady by remember { mutableStateOf(false) }
@@ -154,31 +167,32 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
         tabSwitch[0] = true
         currentTab = route
         nav.navigate(route) {
-            // Down to the Files tab's first screen, the screen the app starts on, by its route; what the tab being left
-            // had open is kept for its return.
-            popUpTo(FILES) { saveState = true }
+            // Down to Home, the screen the app starts on, by its route; what the tab being left had open is kept for
+            // its return.
+            popUpTo(HOME) { saveState = true }
             launchSingleTop = true
             restoreState = true
         }
     }
-    // System Back on the first screen of Favorites or Shared goes to Files the way a tap on its tab does, not
-    // by popping the screen: popped, the library would still hold what Files had open when it was left (with the rail,
-    // Files can be left from inside a folder) and bring that back at some later tap on Files, and what the tab being
-    // left had open would be gone instead of kept. Back on Files' first screen leaves the app.
-    // To Files' own first screen, not a folder or page that was open on top of it when Files was left (with the rail).
-    val backToFiles: @Composable () -> Unit = { BackHandler { select(FILES); nav.popBackStack(FILES, inclusive = false) } }
+    // System Back on the first screen of another tab goes to Home the way a tap on its tab does, not by popping the
+    // screen: popped, the library would still hold what Home had open when it was left (with the rail, a tab can be
+    // left from inside a folder) and bring that back at some later tap, and what the tab being left had open would be
+    // gone instead of kept. Back on Home leaves the app.
+    val backToHome: @Composable () -> Unit = { BackHandler { select(HOME); nav.popBackStack(HOME, inclusive = false) } }
     // A share from another app that arrives while another tab is open brings the Files tab to the front: its folders
     // offer to upload what was shared, the other tabs have nowhere to put it. What the tab being left had open is kept
-    // (also an unsaved text), and Files comes back the way it was left. Only arrivals after this screen appeared count:
-    // a fresh start is on Files anyway, and after a rotation the share has been seen already.
+    // (also an unsaved text), and Files comes back the way it was left. Only arrivals after this screen appeared count
+    // (a start with a share is handled below), and after a rotation the share has been seen already.
     var seenArrivals by remember { mutableStateOf(shareArrivals) }
     LaunchedEffect(shareArrivals) {
         if (shareArrivals != seenArrivals) { seenArrivals = shareArrivals; if (currentTab != FILES) select(FILES) }
     }
-    // The picture on the rail: Settings on top of the current tab; already inside Settings, back to its first screen.
-    // (popBackStack answers false when Settings is already the top screen: then nothing must be added.)
-    val openSettings = { if (!nav.popBackStack("settings", inclusive = false)) nav.navigate("settings") { launchSingleTop = true } }
-
+    // The app opens on Home, which has nowhere to put shared files: a start with a share goes to Files once (not again
+    // after a rotation, when the user may have gone back to Home on purpose).
+    var startShareSeen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!startShareSeen) { startShareSeen = true; if (sharedUris.value.isNotEmpty() && currentTab != FILES) select(FILES) }
+    }
     // The screens inset themselves (each has its own Scaffold); here only the bar's height is added, and consumed,
     // so nothing below pads for the system navigation bar a second time.
     Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), bottomBar = {
@@ -188,7 +202,9 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
                 TABS.forEach { t ->
                     val selected = t.route == currentTab
                     NavigationBarItem(selected = selected, icon = { Icon(if (selected) t.selectedIcon else t.icon, null) },
-                        label = { Text(stringResource(t.label), maxLines = 1) }, onClick = { select(t.route) })
+                        label = { Text(stringResource(t.label), maxLines = 1) }, onClick = { select(t.route) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.secondaryContainer))
                 }
             }
         }
@@ -200,20 +216,20 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
             AnimatedVisibility(showRail, Modifier.onSizeChanged { railWidth = with(density) { it.width.toDp() } },
                 enter = if (navReady) expandHorizontally(tween(NAV_MS, easing = NavEasing)) + fadeIn(tween(NAV_MS)) else EnterTransition.None,
                 exit = shrinkHorizontally(tween(NAV_MS, easing = NavEasing)) + fadeOut(tween(NAV_MS / 2))) {
-                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                NavigationRail(containerColor = MaterialTheme.colorScheme.background,
                     windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) {
                     Spacer(Modifier.weight(1f))
                     TABS.forEach { t ->
                         val selected = t.route == currentTab
                         NavigationRailItem(selected = selected, icon = { Icon(if (selected) t.selectedIcon else t.icon, null) },
-                            label = { Text(stringResource(t.label), maxLines = 1) }, onClick = { select(t.route) })
+                            label = { Text(stringResource(t.label), maxLines = 1) }, onClick = { select(t.route) },
+                            colors = NavigationRailItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.secondaryContainer))
                     }
                     Spacer(Modifier.weight(1f))
-                    // The profile picture, which the tabs' first screens show on phones: it opens Settings.
-                    ProfileButton(Modifier.padding(bottom = 12.dp), onClick = openSettings)
                 }
             }
-            NavHost(nav, startDestination = FILES, modifier = Modifier.weight(1f).consumeWindowInsets(PaddingValues(start = railWidth)),
+            NavHost(nav, startDestination = HOME, modifier = Modifier.weight(1f).consumeWindowInsets(PaddingValues(start = railWidth)),
                 enterTransition = { enter(back = false, tabSwitch[0]) },
                 exitTransition = { exit(back = false, tabSwitch[0]) },
                 popEnterTransition = { enter(back = true, tabSwitch[0]) },
@@ -223,10 +239,12 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
                 predictivePopEnterTransition = { enter(back = true, tabSwitch[0]) },
                 predictivePopExitTransition = { exit(back = true, tabSwitch[0]) },
             ) {
-                composable(FILES) { FolderScreen(nav, rootId, sharedUris) }
+                composable(HOME) { HomeScreen(nav) }
                 // The handler comes before the screen, so the screen's own (leaving multi-select) is asked first.
-                composable(FAVORITES) { backToFiles(); FavoritesScreen(nav) }
-                composable(SHARED) { backToFiles(); SharedScreen(nav) }
+                composable(FILES) { backToHome(); FolderScreen(nav, rootId, sharedUris) }
+                composable(PHOTOS) { backToHome(); PhotosScreen(nav) }
+                composable(SHARED) { backToHome(); SharedScreen(nav) }
+                composable(MORE) { backToHome(); MoreScreen(nav) }
                 composable("files/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) {
                     FolderScreen(nav, it.arguments!!.getLong("id"), sharedUris)
                 }
@@ -236,7 +254,10 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
                 composable("offline") { OfflineScreen(nav) }
                 composable("search") { SearchScreen(nav) }
                 composable("trash") { TrashScreen(nav) }
-                composable("settings") { SettingsScreen(nav) }
+                composable("favorites") { FavoritesScreen(nav) }
+                composable("recent") { RecentScreen(nav) }
+                composable("appearance") { AppearanceScreen(nav) }
+                composable("server") { ServerScreen(nav) }
                 composable("account") { AccountScreen(nav) }
                 composable("backup") { BackupScreen(nav) }
                 composable("devices") { DevicesScreen(nav) }

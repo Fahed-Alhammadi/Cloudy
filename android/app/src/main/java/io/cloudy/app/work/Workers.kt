@@ -56,6 +56,10 @@ class BackupSettings(context: Context) {
     var lastResult: String
         get() = prefs.getString("lastResult", "") ?: ""
         set(v) = prefs.edit().putString("lastResult", v).apply()
+    /** The last run stopped on an error of its own (the server, the connection), not on single photos (Home and More say so). */
+    var lastFailed: Boolean
+        get() = prefs.getBoolean("lastFailed", false)
+        set(v) = prefs.edit().putBoolean("lastFailed", v).apply()
     /** "<folder id>|<media uri>|<size>|<upload id>" of an upload that was interrupted, to resume it on the next run. */
     var pending: String
         get() = prefs.getString("pending", "") ?: ""
@@ -334,6 +338,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // After waiting for another run there is usually nothing left: keep that run's result on the screen.
             quiet = waited && uploaded == 0 && failedNow == 0
             val unsent = failed.keys.count { k -> kinds.any { k.startsWith(it.first) } }
+            if (!quiet) settings.lastFailed = false
             if (!quiet) settings.lastResult = when {
                 unsent == 0 -> ctx.getString(R.string.backup_result_uploaded, uploaded)
                 lastProblem.isEmpty() -> ctx.getString(R.string.backup_result_some_failed, uploaded, unsent)
@@ -345,6 +350,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         } catch (e: Exception) {
             if (e is ApiException && e.status == 401) return Result.success() // signed out
             settings.lastResult = ctx.getString(R.string.backup_result_failed, e.message ?: "")
+            settings.lastFailed = true
             return Result.retry()
         } finally {
             if (!quiet) settings.lastRun = System.currentTimeMillis()

@@ -42,7 +42,7 @@
     <string name="storage">Storage</string>
     <string name="available_offline">Available offline</string>
     <string name="deleted_files">Deleted files</string>
-    <string name="photo_backup">Photo backup</string>
+    <string name="photo_backup">Camera backup</string>
     <string name="log_out">Log out</string>
     <string name="log_out_text">This device\'s token will be revoked.</string>
     <string name="version">Version %1$s</string>
@@ -64,7 +64,7 @@
     <string name="revoke_title">Revoke access</string>
     <string name="revoke_text">\"%1$s\" will be signed out.</string>
     <string name="no_devices">No devices yet.</string>
-    <string name="backup_permission_needed">Photo backup needs access to your photos and videos. Allow it in the app\'s settings under Permissions.</string>
+    <string name="backup_permission_needed">Camera backup needs access to your photos and videos. Allow it in the app\'s settings under Permissions.</string>
     <string name="open_settings">Open settings</string>
     <string name="backup_auto">Back up photos automatically</string>
     <string name="backup_auto_summary">New photos are uploaded in the background</string>
@@ -247,4 +247,71 @@
     <!-- Same line as the README's footer. -->
     <string name="copyright">© 2026 Fahed Alhammadi. All rights reserved.</string>
     <string name="license_note">Open source under the MIT License.</string>
+    <!-- 2026-12 redesign: Home · Files · Photos · Shared · More -->
+    <string name="tab_home">Home</string>
+    <string name="tab_photos">Photos</string>
+    <string name="tab_more">More</string>
+    <string name="search_in_cloudy">Search in Cloudy</string>
+    <string name="recent">Recent</string>
+    <string name="see_all">See all</string>
+    <string name="see_all_of">See all %1$s</string>
+    <string name="favorite">Favorite</string>
+    <string name="home_recent_empty">Files you add or change show up here.</string>
+    <string name="home_favorites_empty">Star a file or folder to find it here.</string>
+    <string name="recent_empty_title">Nothing changed lately</string>
+    <string name="today_at">Today, %1$s</string>
+    <string name="yesterday_at">Yesterday, %1$s</string>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+    <plurals name="n_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <plurals name="n_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="n_not_uploaded">
+        <item quantity="one">%1$d not uploaded</item>
+        <item quantity="other">%1$d not uploaded</item>
+    </plurals>
+    <string name="backup_state_on">On</string>
+    <string name="backup_state_off">Off</string>
+    <string name="backup_state_running">Backing up</string>
+    <string name="backup_state_no_access">No photo access</string>
+    <string name="backup_state_failed">Last backup failed</string>
+    <string name="backup_up_to_date">Up to date</string>
+    <string name="backup_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="backup_chip">Camera backup on · %1$s</string>
+    <string name="backup_chip_up_to_date">up to date</string>
+    <string name="backup_chip_running">backing up</string>
+    <string name="server_connection">Server connection</string>
+    <string name="server_connected">Connected</string>
+    <string name="server_offline">Offline</string>
+    <string name="server_checking">Checking…</string>
+    <string name="server_online_text">Your Cloudy server is online.</string>
+    <string name="server_offline_text">Cloudy can\'t reach your server right now. Files kept offline still open.</string>
+    <string name="server_address">Server address</string>
+    <string name="server_status">Status</string>
+    <string name="server_version">Server version</string>
+    <string name="server_last_contact">Last contact</string>
+    <string name="server_never">Not yet</string>
+    <string name="check_again">Check again</string>
+    <string name="server_other_note">To use another server, log out in Account.</string>
+    <string name="photos_empty_title">No photos or videos yet</string>
+    <string name="photos_empty_text">Pictures and videos in your account show up here, newest first.</string>
+    <string name="video_length">Video, %1$s</string>
+    <string name="view_only">View only</string>
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_system_summary">Follows the dark theme setting on this phone</string>
+    <string name="appearance_note">Saved on this phone only. Your other devices keep their own setting.</string>
+    <string name="sort_short_name">Name</string>
+    <string name="sort_short_modified">Last modified</string>
+    <string name="sort_short_size">Size</string>
+    <string name="sort_by">Sort by %1$s</string>
+    <string name="account_and_settings">Account and settings</string>
 </resources>

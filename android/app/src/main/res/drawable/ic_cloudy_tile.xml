@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon as shown inside the app (About): white cloud on the blue tile (Cloudy-redesign/brand/svg/app-tile.svg). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp" android:height="72dp"
+    android:viewportWidth="1024" android:viewportHeight="1024">
+    <path android:fillColor="#FF2563EB" android:pathData="M229.069,0H794.931A229.069,229.069 0 0,1 1024,229.069V794.931A229.069,229.069 0 0,1 794.931,1024H229.069A229.069,229.069 0 0,1 0,794.931V229.069A229.069,229.069 0 0,1 229.069,0Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M331.401 729.892a138.239 138.239 0 0 1 -17.28 -276.477a201.598 201.598 0 0 1 385.916 -28.8a155.518 155.518 0 0 1 23.04 305.277Z" />
+</vector>

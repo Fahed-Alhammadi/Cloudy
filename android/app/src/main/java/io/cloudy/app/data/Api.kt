@@ -96,7 +96,10 @@ class Api(private val session: Session) {
             val req = Request.Builder().url(url(path, server)).method(method, body ?: if (method in listOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody(null) else null)
             headers.forEach { (k, v) -> req.header(k, v) }
             val sentToken = session.token
-            client.newCall(req.build()).execute().use { res ->
+            val ours = server == session.server
+            val call = try { client.newCall(req.build()).execute() } catch (e: IOException) { if (ours) Connection.failed(); throw e }
+            call.use { res ->
+                if (ours) { if (res.code in 502..504) Connection.failed() else Connection.answered() }
                 val text = res.body.string()
                 if (!res.isSuccessful) {
                     // Only when the rejected token is still the current one: a late answer to a request sent before
@@ -151,6 +154,14 @@ class Api(private val session: Session) {
     suspend fun delete(id: Long) { send("DELETE", "/api/nodes/$id") }
     suspend fun setFavorite(id: Long, fav: Boolean) { send(if (fav) "POST" else "DELETE", "/api/nodes/$id/favorite") }
     suspend fun favorites(): List<FileNode> = decode(send("GET", "/api/favorites"))
+    suspend fun recent(): List<FileNode> = decode(send("GET", "/api/recent"))
+    /** Home (server 2.6+; 404 before): recent files and favorites with where they are. */
+    suspend fun home(): HomeData = decode(send("GET", "/api/home"))
+    /** Every picture and video of the account, newest first by the date taken (server 2.6+); [after] = the previous page's `next`. */
+    suspend fun photos(after: String? = null, limit: Int = 120): PhotoPage =
+        decode(send("GET", "/api/photos?limit=$limit" + (after?.let { "&after=${enc(it)}" } ?: "")))
+    /** The server's own status line (no sign-in needed): it answers, and its version. */
+    suspend fun status(): ServerStatus = decode(send("GET", "/status"))
     suspend fun search(q: String): List<FileNode> = decode(send("GET", "/api/search?q=${enc(q)}"))
     suspend fun sharedWithMe(): List<FileNode> = decode(send("GET", "/api/shares/incoming"))
     suspend fun sharedByMe(): List<Share> = decode(send("GET", "/api/shares/outgoing"))

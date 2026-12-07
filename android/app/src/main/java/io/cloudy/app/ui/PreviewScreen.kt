@@ -154,7 +154,7 @@ fun PreviewScreen(nav: NavController, id: Long) {
                         FileTile(n, 88.dp)
                         Text(n.name, style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
                         Text(formatSize(n.size), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                        Button(onClick = { scope.launch { runCatching { openExternally(context, n) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: context.getString(R.string.failed)) } } },
+                        Button(colors = cloudyButtonColors(), onClick = { scope.launch { runCatching { openExternally(context, n) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: context.getString(R.string.failed)) } } },
                             modifier = Modifier.padding(top = 16.dp)) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null); Text("  " + stringResource(R.string.open_with))
                         }
@@ -377,7 +377,7 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
                     Box(Modifier.size(8.dp).background(dot, androidx.compose.foundation.shape.CircleShape))
                     Text(stringResource(if (dirty) R.string.unsaved_changes else R.string.saved), Modifier.weight(1f).padding(start = 10.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-                    Button(enabled = dirty && !saving, onClick = { save(overwrite = false) }) {
+                    Button(colors = cloudyButtonColors(), enabled = dirty && !saving, onClick = { save(overwrite = false) }) {
                         if (saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
                         Text(stringResource(R.string.save), Modifier.padding(start = 8.dp))

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -100,32 +99,11 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.semantics.heading
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
-val Accent = Color(0xFF0B6BCB)
-
-// Brand scheme for every role, so no Material default (purple) tones show up in bars, chips or selections.
-private val LightColors = lightColorScheme(
-    primary = Accent, onPrimary = Color.White, primaryContainer = Color(0xFFD6E6FA), onPrimaryContainer = Color(0xFF002C5A),
-    secondary = Color(0xFF52606F), onSecondary = Color.White, secondaryContainer = Color(0xFFD9E5F5), onSecondaryContainer = Color(0xFF0F1C2B),
-    tertiary = Color(0xFF00796B), onTertiary = Color.White, tertiaryContainer = Color(0xFFCDEDE8), onTertiaryContainer = Color(0xFF00201C),
-    background = Color(0xFFF8F9FC), onBackground = Color(0xFF191C20), surface = Color(0xFFF8F9FC), onSurface = Color(0xFF191C20),
-    surfaceVariant = Color(0xFFDFE3EB), onSurfaceVariant = Color(0xFF454951), outline = Color(0xFF747880), outlineVariant = Color(0xFFC4C7CF),
-    surfaceTint = Accent, surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF2F4F8), surfaceContainer = Color(0xFFECEFF4),
-    surfaceContainerHigh = Color(0xFFE6E9EF), surfaceContainerHighest = Color(0xFFE0E3E9), surfaceBright = Color(0xFFF8F9FC), surfaceDim = Color(0xFFD8DADF),
-)
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF8CBDF7), onPrimary = Color(0xFF00315F), primaryContainer = Color(0xFF0E4A8C), onPrimaryContainer = Color(0xFFD6E6FA),
-    secondary = Color(0xFFBAC7DA), onSecondary = Color(0xFF243140), secondaryContainer = Color(0xFF2A3849), onSecondaryContainer = Color(0xFFD9E5F5),
-    tertiary = Color(0xFF7FD6C8), onTertiary = Color(0xFF003731), tertiaryContainer = Color(0xFF005047), onTertiaryContainer = Color(0xFFCDEDE8),
-    background = Color(0xFF111418), onBackground = Color(0xFFE1E2E8), surface = Color(0xFF111418), onSurface = Color(0xFFE1E2E8),
-    surfaceVariant = Color(0xFF44474F), onSurfaceVariant = Color(0xFFC4C6CF), outline = Color(0xFF8E9199), outlineVariant = Color(0xFF44474F),
-    surfaceTint = Color(0xFF8CBDF7), surfaceContainerLowest = Color(0xFF0C0E12), surfaceContainerLow = Color(0xFF191C20), surfaceContainer = Color(0xFF1D2025),
-    surfaceContainerHigh = Color(0xFF272A2F), surfaceContainerHighest = Color(0xFF32353A), surfaceBright = Color(0xFF37393E), surfaceDim = Color(0xFF111418),
-)
-
-@Composable
-fun CloudyTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
+// The colours, the theme and the Appearance setting are in Theme.kt.
 
 fun formatSize(bytes: Long): String {
     val units = listOf("B", "KB", "MB", "GB", "TB")
@@ -156,77 +134,60 @@ fun formatWhen(iso: String): String = runCatching {
     }
 }.getOrDefault("")
 
-private val ARCHIVE = Regex("zip|tar|gzip|7z|rar")
-
-/** File type colors, the same in the iPhone app (`fileIcon` in Common.swift). */
-object TypeColor {
-    val Folder = Accent
-    val Image = Color(0xFF0E9AA7)
-    val Video = Color(0xFFE0457B)
-    val Audio = Color(0xFF8B5CF6)
-    val Pdf = Color(0xFFD93A3A)
-    val Archive = Color(0xFFA0782C)
-    val Sheet = Color(0xFF1F9D55)
-    val Slides = Color(0xFFE8772E)
-    val Doc = Color(0xFF3B66D9)
-    val Other = Color(0xFF64748B)
+/** The file's type, for its icon (Cloudy-redesign/icons/files: one set on every platform, blue folders in both modes). */
+enum class FileType(@androidx.annotation.DrawableRes val icon: Int) {
+    FOLDER(R.drawable.ic_file_folder), SHARED_FOLDER(R.drawable.ic_file_folder_shared), PDF(R.drawable.ic_file_pdf),
+    DOCUMENT(R.drawable.ic_file_document), SPREADSHEET(R.drawable.ic_file_spreadsheet), PRESENTATION(R.drawable.ic_file_presentation),
+    ARCHIVE(R.drawable.ic_file_archive), IMAGE(R.drawable.ic_file_image), VIDEO(R.drawable.ic_file_video), AUDIO(R.drawable.ic_file_audio),
+    TEXT(R.drawable.ic_file_text), CODE(R.drawable.ic_file_code), OTHER(R.drawable.ic_file_other),
 }
 
-/** The favorite star: amber that still reads on white (the iPhone app uses the same). */
-val FavoriteColor = Color(0xFFE5A50A)
+private val ARCHIVE_MIME = Regex("zip|tar|gzip|7z|rar|compressed")
+private val ARCHIVE_EXT = setOf("zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar")
+private val CODE_EXT = setOf("json", "xml", "yml", "yaml", "js", "mjs", "ts", "tsx", "jsx", "kt", "kts", "java", "swift", "py", "rb", "go", "rs",
+    "c", "h", "cpp", "hpp", "cs", "php", "sh", "html", "htm", "css", "scss", "sql", "toml", "gradle")
 
-/** Icon colors of the Settings and Account screens (Android Settings style); the iPhone app uses the same hue per entry where it has one. */
-object SettingColor {
-    val Blue = Color(0xFF1A73E8)
-    val Sky = Color(0xFF0288D1)
-    val Orange = Color(0xFFE37400)
-    val Green = Color(0xFF1E8E3E)
-    val Teal = Color(0xFF00897B)
-    val Purple = Color(0xFF8E44D9)
-    val Pink = Color(0xFFD81B60)
-    val Indigo = Color(0xFF4F5BD5)
-    val Gray = Color(0xFF5F6368)
-}
-
-fun iconFor(node: FileNode): Pair<ImageVector, Color> {
+/** A folder is drawn with people on it when it is shared: by its owner ([FileNode.shared]) or with this account. */
+fun typeOf(node: FileNode): FileType {
     val m = node.mime
     val ext = node.name.substringAfterLast('.', "").lowercase()
     return when {
-        node.isDir -> Icons.Filled.Folder to TypeColor.Folder
-        m.startsWith("image/") -> Icons.Outlined.Image to TypeColor.Image
-        m.startsWith("video/") -> Icons.Outlined.VideoFile to TypeColor.Video
-        m.startsWith("audio/") -> Icons.Outlined.AudioFile to TypeColor.Audio
-        m == "application/pdf" || ext == "pdf" -> Icons.Outlined.PictureAsPdf to TypeColor.Pdf
-        ARCHIVE.containsMatchIn(m) -> Icons.Outlined.FolderZip to TypeColor.Archive
-        ext in setOf("xls", "xlsx", "ods", "csv", "numbers") -> Icons.Outlined.TableChart to TypeColor.Sheet
-        ext in setOf("ppt", "pptx", "odp", "key") -> Icons.Outlined.Slideshow to TypeColor.Slides
-        ext in setOf("doc", "docx", "odt", "rtf", "pages") -> Icons.Outlined.Description to TypeColor.Doc
-        m.startsWith("text/") || m.contains("json") || m.contains("xml") -> Icons.AutoMirrored.Outlined.Article to TypeColor.Other
-        else -> Icons.AutoMirrored.Outlined.InsertDriveFile to TypeColor.Other
+        node.isDir -> if (node.shared || node.shareId != null || (node.ownerName != null && node.owner != Services.session.user.value?.id)) FileType.SHARED_FOLDER else FileType.FOLDER
+        m.startsWith("image/") -> FileType.IMAGE
+        m.startsWith("video/") -> FileType.VIDEO
+        m.startsWith("audio/") -> FileType.AUDIO
+        m == "application/pdf" || ext == "pdf" -> FileType.PDF
+        ARCHIVE_MIME.containsMatchIn(m) || ext in ARCHIVE_EXT -> FileType.ARCHIVE
+        ext in setOf("xls", "xlsx", "ods", "csv", "numbers") -> FileType.SPREADSHEET
+        ext in setOf("ppt", "pptx", "odp", "key") -> FileType.PRESENTATION
+        ext in setOf("doc", "docx", "odt", "rtf", "pages") -> FileType.DOCUMENT
+        ext in CODE_EXT -> FileType.CODE
+        m.startsWith("text/") || m.contains("json") || m.contains("xml") -> FileType.TEXT
+        else -> FileType.OTHER
     }
 }
 
-/** Type and avatar colors are tuned for light backgrounds; in dark mode they are lifted so glyphs keep their contrast. */
+/** The file's type icon at [modifier]'s size (its own colours; nothing to tint). */
 @Composable
-fun Color.forTheme(): Color = if (isSystemInDarkTheme()) androidx.compose.ui.graphics.lerp(this, Color.White, 0.4f) else this
+fun FileIcon(node: FileNode, modifier: Modifier = Modifier.size(32.dp)) =
+    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(typeOf(node).icon), contentDescription = null, modifier = modifier)
 
+/** The file's type icon in a [size] square (list rows, sheets). */
 @Composable
-fun FileIcon(node: FileNode, modifier: Modifier = Modifier.size(32.dp)) {
-    val (icon, base) = iconFor(node)
-    val tint = base.forTheme()
-    Icon(icon, contentDescription = null, tint = tint, modifier = modifier)
+fun FileTile(node: FileNode, size: Dp = 40.dp) = FileIcon(node, Modifier.size(size))
+
+/**
+ * Icon tints for the few coloured marks outside the file icons (the text editor's saved dot). Hues from the tokens.
+ */
+object SettingColor {
+    val Green = io.cloudy.app.ui.theme.CloudyTokens.successFillLight
+    val Orange = io.cloudy.app.ui.theme.CloudyTokens.warningFillLight
+    val Indigo = androidx.compose.ui.graphics.Color(0xFF4F46E5)
 }
 
-/** The file's type as a tinted rounded square (list rows); [size] scales the glyph with it. */
+/** Marks tuned for light backgrounds are lifted a little in dark mode so they keep their contrast. */
 @Composable
-fun FileTile(node: FileNode, size: Dp = 40.dp) {
-    val (icon, base) = iconFor(node)
-    val tint = base.forTheme()
-    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(tint.copy(alpha = if (isSystemInDarkTheme()) 0.22f else 0.12f)),
-        contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(size * 0.55f))
-    }
-}
+fun Color.forTheme(): Color = if (isDarkTheme()) androidx.compose.ui.graphics.lerp(this, Color.White, 0.25f) else this
 
 private val AVATAR_COLORS = listOf(0xFF0B6BCB, 0xFF0E9AA7, 0xFF1F9D55, 0xFFE8772E, 0xFFE0457B, 0xFF8B5CF6, 0xFFD93A3A, 0xFF3B66D9).map { Color(it) }
 
@@ -235,17 +196,18 @@ fun avatarColor(name: String): Color = AVATAR_COLORS[Math.floorMod(name.hashCode
 
 /**
  * A person as a circle: their profile picture when [userId] and [version] (the picture's version from the server) are
- * known, else initials on the name's color. The initials stay underneath, so a picture that can't load shows them.
+ * known, else white initials on the name's colour (the same colour as on the web and the iPhone). The initials stay
+ * underneath, so a picture that can't load shows them.
  */
 @Composable
 fun Avatar(name: String, size: Dp = 40.dp, userId: String? = null, version: String? = null) {
     val initials = name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase().ifEmpty { "?" }
-    val color = avatarColor(name).forTheme()
+    val color = avatarColor(name)
     // The circle has a fixed size, so the initials ignore the font scale (they would no longer fit), and so does their
     // line: at a large font scale the surrounding style's taller line pushed them out of the middle of a small circle.
     val fontSize = with(LocalDensity.current) { (size * 0.38f).toSp() }
-    Box(Modifier.size(size).clip(CircleShape).background(color.copy(alpha = if (isSystemInDarkTheme()) 0.3f else 0.16f)), contentAlignment = Alignment.Center) {
-        Text(initials, color = color, fontWeight = FontWeight.SemiBold, fontSize = fontSize, lineHeight = fontSize * 1.2f, maxLines = 1)
+    Box(Modifier.size(size).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Text(initials, color = Color.White, fontWeight = FontWeight.Medium, fontSize = fontSize, lineHeight = fontSize * 1.2f, maxLines = 1)
         if (userId != null && version != null) {
             AsyncImage(Services.api.avatarUrl(userId, version), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         }
@@ -348,7 +310,7 @@ fun settingsRowColors() = ListItemDefaults.colors(containerColor = Color.Transpa
 @Composable
 fun SettingsBadge(icon: ImageVector, color: Color, bg: Color? = null) {
     val tint = if (bg != null) color else color.forTheme()
-    Box(Modifier.size(36.dp).clip(CircleShape).background(bg ?: tint.copy(alpha = if (isSystemInDarkTheme()) 0.22f else 0.14f)),
+    Box(Modifier.size(36.dp).clip(CircleShape).background(bg ?: tint.copy(alpha = if (isDarkTheme()) 0.22f else 0.14f)),
         contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
 }
 
@@ -393,13 +355,63 @@ fun ProfileButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
     }
 }
 
-/** The top bar of the Favorites and Shared tabs' first screens: the title, and the profile picture (not with the rail, which has it). */
+/**
+ * The header of a tab's first screen (Files, Photos, Shared, More): the title in large type and the actions on the
+ * same 72 dp row, on the page colour. It insets itself for the status bar and a cutout at the side.
+ */
+@Composable
+fun TabHeader(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) =
+    Row(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        .height(72.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        actions()
+    }
+
+/** The bar of a screen opened from somewhere (64 dp): the back arrow, the title and its actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TabTopBar(title: String, nav: NavController) =
-    TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = {
-        if (!hasRail()) ProfileButton(Modifier.padding(end = 4.dp)) { nav.navigate("settings") }
-    })
+fun BackTopBar(title: String, nav: NavController, actions: @Composable RowScope.() -> Unit = {}) =
+    TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+        actions = actions)
+
+/** A white symbol on a coloured rounded tile (More's rows, like the iPhone's Settings). */
+@Composable
+fun ColorTile(icon: ImageVector, color: Color, size: Dp = 40.dp) =
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(color), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(size * 0.55f))
+    }
+
+/** A section title with an optional "See all" at its end (Home). */
+@Composable
+fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null) =
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        if (onSeeAll != null) {
+            val label = stringResource(R.string.see_all_of, title)
+            TextButton(onClick = onSeeAll, modifier = Modifier.semantics { contentDescription = label }) { Text(stringResource(R.string.see_all)) }
+        }
+    }
+
+/** A list date like the boards: "Today, 11:20", "Yesterday, 18:42", "Jan 20", "Jan 20, 2025". */
+fun formatWhenLong(context: Context, iso: String): String = runCatching {
+    val t = Instant.parse(iso).atZone(ZoneId.systemDefault())
+    val today = java.time.LocalDate.now()
+    val locale = java.util.Locale.getDefault()
+    when {
+        t.toLocalDate() == today -> context.getString(R.string.today_at, timeFmt.format(t))
+        t.toLocalDate() == today.minusDays(1) -> context.getString(R.string.yesterday_at, timeFmt.format(t))
+        t.year == today.year -> DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMd"), locale).format(t)
+        else -> DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMMd"), locale).format(t)
+    }
+}.getOrDefault("")
+
+/** A row's second line: "2.4 MB · Today, 11:20"; folders "24 items · 1.1 GB" when the count is known. */
+fun rowDetails(context: Context, node: FileNode): String {
+    val count = node.items?.let { context.resources.getQuantityString(R.plurals.n_items, it, it) }
+    return if (node.isDir) listOfNotNull(count, formatSize(node.size).takeIf { count != null || node.size > 0 }, formatWhenLong(context, node.mtime).ifEmpty { null }.takeIf { count == null }).joinToString(" · ")
+    else listOfNotNull(formatSize(node.size), formatWhenLong(context, node.mtime).ifEmpty { null }).joinToString(" · ")
+}
 
 @Composable
 fun TextPrompt(
@@ -436,7 +448,7 @@ fun SwitchRow(label: String, checked: Boolean, modifier: Modifier = Modifier, en
         .toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        androidx.compose.material3.Switch(checked, onCheckedChange = null, enabled = enabled)
+        androidx.compose.material3.Switch(checked, onCheckedChange = null, enabled = enabled, colors = cloudySwitchColors())
     }
 
 /** For a ListItem whose trailing Switch (with `onCheckedChange = null`) it toggles, as one TalkBack element. */
