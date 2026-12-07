@@ -57,12 +57,12 @@ versions(node_id, blob, size, mtime)   ← the previous blob on each overwrite
 
 - **The folder tree lives only in the database.** Rename and move change one row and never touch the disk.
 - **File contents are immutable blobs.** Saving a file writes a new blob, and the old one becomes a version at
-  no copying cost. Each file keeps as many versions as *Administration → Limits* says (default 20).
+  no copying cost. Each file keeps as many versions as *Administration → Settings* says (default 20).
 - **Size and etag propagate up the tree.** Every change updates the size and etag of all parent folders, inside
   the same transaction. Clients detect changes by comparing one folder's etag.
 - **Trash** marks a whole subtree with one `deleted_at` timestamp and remembers the original path. Restore brings
   back exactly that subtree. Items trashed earlier inside it stay in the trash. Trash is emptied after the
-  days set under *Administration → Limits* (default 30).
+  days set under *Administration → Settings* (default 30).
 - **Quota** counts live files, trash and versions.
 - **Uploads** are resumable. The client opens an upload session, sends 8 MB chunks with an `Upload-Offset`
   header, and resumes from the server's offset after a network error.
