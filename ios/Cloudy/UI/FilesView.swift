@@ -143,8 +143,11 @@ struct FolderView: View {
     @State private var orderedBy: FolderOrder?
     @State private var settled = true // false for a moment after list ↔ grid, see below
     @State private var loadError: String?
-    /// The server can't be reached and this folder is kept offline: `listing` is the saved one, shown read-only.
+    /// The server can't be reached: `listing` is the saved one (a folder kept offline) or the one shown before the
+    /// connection went, read-only.
     @State private var offline = false
+    /// When the listing on screen was last seen on the server, for the offline banner.
+    @State private var seenAt: Date?
     /// Counts the loads: only the newest one's answer is shown.
     @State private var asked = 0
     @State private var actions = FileActions()
@@ -171,12 +174,7 @@ struct FolderView: View {
                 } else if listing == nil {
                     ProgressView()
                 } else if shown.isEmpty && uploads.jobs(in: id).isEmpty {
-                    if offline {
-                        ContentUnavailableView("This folder is empty", systemImage: "folder") // nothing can be added now
-                    } else {
-                        ContentUnavailableView("This folder is empty", systemImage: "folder",
-                                               description: Text("Tap + to upload files or create a folder."))
-                    }
+                    EmptyFolder(canAdd: showsAdd) { actions.wantsAdd += 1 }
                 }
             }
             .navigationTitle(title)
@@ -207,6 +205,7 @@ struct FolderView: View {
                     if let first = picked.first { actions.select(first, more: picked.dropFirst().map(\.id)) }
                 case .done: actions.endSelection()
                 case .openNode(let n): if root { actions.open(n) }
+                case .reload: Task { await load() }
                 default: break
                 }
             }
@@ -228,11 +227,10 @@ struct FolderView: View {
         if grid {
             ScrollView {
                 VStack(spacing: 12) {
-                    sortBar
                     if offline || listing?.perm == "read" {
-                        notes.font(.footnote).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        notes.frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    sortBar
                     ForEach(jobs) { job in UploadRow(job: job).transition(.opacity) }
                 }
                 .padding(.horizontal)
@@ -247,15 +245,17 @@ struct FolderView: View {
         } else {
             List(selection: actions.ticked) {
                 Section {
+                    // The banner goes above the order (board 16a), the read-only line too.
+                    if offline || listing?.perm == "read" {
+                        notes
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                            .selectionDisabled()
+                    }
                     sortBar
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                         .selectionDisabled()
-                    if offline || listing?.perm == "read" {
-                        notes.font(.footnote).foregroundStyle(Theme.textMuted)
-                            .listRowSeparator(.hidden)
-                            .selectionDisabled()
-                    }
                 }
                 .cloudyPlainRows()
                 if !jobs.isEmpty {
@@ -278,11 +278,13 @@ struct FolderView: View {
         }
     }
 
-    /// The lines above the files: the saved copy is showing, and/or the folder is a read-only share.
+    /// The lines above the files: the offline banner (board 16a), and/or the folder is a read-only share.
     private var notes: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if offline { Label("Offline — showing saved copy", systemImage: "wifi.slash") }
-            if listing?.perm == "read" { Label("Shared with you as read-only", systemImage: "lock") }
+        VStack(alignment: .leading, spacing: 8) {
+            if offline { OfflineBanner(since: seenAt) }
+            if listing?.perm == "read" {
+                Label("Shared with you as read-only", systemImage: "lock").font(.footnote).foregroundStyle(Theme.textMuted)
+            }
         }
     }
 
@@ -333,7 +335,7 @@ struct FolderView: View {
             .contentShape(Rectangle())
         }
         .menuActionDismissBehavior(.disabled)
-        .accessibilityLabel(Text("Sort by \(sortTitle)"))
+        .accessibilityLabel(Text("Sort by \(Text(sortTitle))"))
     }
 
     private var sortTitle: LocalizedStringKey {
@@ -366,6 +368,7 @@ struct FolderView: View {
                 offline = false
                 reorder()
             }
+            seenAt = Date()
             allow(fresh.canEdit)
             loadError = nil
             Offline.shared.loaded(fresh) // a folder kept offline: its saved listing follows
@@ -374,19 +377,82 @@ struct FolderView: View {
         } catch {
             // (An older load failing after a newer one got through must not put the saved copy over its answer.)
             guard turn == asked else { return }
-            // The server can't be reached: show the folder as it was saved for offline use, if it was.
+            // The server can't be reached: show the folder as it was saved for offline use, if it was, else keep the
+            // listing already on screen. Either way read-only, under the offline banner.
             if serverUnreachable(error), let saved = await Offline.shared.savedListing(id) {
+                let when = await Offline.shared.savedListingDate(id)
                 guard turn == asked else { return }
                 withAnimation(listing == nil ? nil : .default) {
                     listing = saved
                     offline = true
                     reorder()
                 }
+                seenAt = when
+                allow(false)
+                loadError = nil
+            } else if serverUnreachable(error), listing != nil {
+                withAnimation { offline = true }
                 allow(false)
                 loadError = nil
             } else {
                 loadError = errorText(error)
             }
         }
+    }
+}
+
+/// Board 16a: the connection is gone; what is shown is the listing from `since`.
+struct OfflineBanner: View {
+    let since: Date?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "wifi.slash").accessibilityHidden(true)
+            Group {
+                if let since {
+                    Text("You're offline. Showing files from \(Text(since.formatted(date: Calendar.current.isDateInToday(since) ? .omitted : .abbreviated, time: .shortened)).bold()).")
+                } else {
+                    Text("You're offline. Showing the files saved on this iPhone.")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.subheadline)
+        .foregroundStyle(CloudyColor.warningText)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(CloudyColor.warningSoft, in: RoundedRectangle(cornerRadius: CloudyRadius.card, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Board 16b: an empty folder; "Add Files" opens the same sheet as the "+".
+struct EmptyFolder: View {
+    /// False offline or in a read-only share: nothing can be added, so neither hint nor button.
+    let canAdd: Bool
+    let add: () -> Void
+    @ScaledMetric(relativeTo: .title) private var disc: CGFloat = 72
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "folder").font(.system(size: disc * 0.42)).foregroundStyle(Theme.textMuted)
+                .frame(width: disc, height: disc)
+                .background(Circle().fill(CloudyColor.elevated))
+                .padding(.bottom, 6)
+                .accessibilityHidden(true)
+            Text("This folder is empty").font(.title3.weight(.bold)).foregroundStyle(Theme.text)
+            if canAdd {
+                Text("Tap + to add files, or upload them from another device.")
+                    .font(.body).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
+                Button(action: add) {
+                    Label("Add Files", systemImage: "plus").font(.body.weight(.semibold))
+                        .padding(.horizontal, 8)
+                }
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+                .tint(Color.accentColor)
+                .padding(.top, 8)
+            }
+        }
+        .padding(.horizontal, 32)
+        .frame(maxWidth: 420)
     }
 }

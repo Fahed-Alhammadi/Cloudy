@@ -10,56 +10,86 @@ struct AccountView: View {
     @State private var deletePassword = ""
     @State private var deleting = false
     @State private var deleteError: String?
+    /// How many devices are signed in, for the row (nil until known).
+    @State private var devices: Int?
+
+    /// "cloud.example.com" from the server's address.
+    private var host: String { URL(string: session.server)?.host() ?? session.server }
 
     var body: some View {
         List {
             if let user = session.user {
+                // Board 15: the picture (tap to change), the name and "username · server" on the page itself.
                 Section {
-                    VStack(spacing: 10) {
-                        ProfilePicture(user: user, size: 84)
-                        Text(user.name).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+                    VStack(spacing: 6) {
+                        ProfilePicture(user: user, size: 96)
+                        Text(user.name).font(.title2.weight(.bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+                            .padding(.top, 6)
+                        Text(verbatim: "\(user.id) · \(host)").font(.subheadline).foregroundStyle(Theme.textMuted)
+                            .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    // The line under it starts at the row's edge (it would start at the centered name).
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                }
+                Section {
+                    LabeledContent("Name") { Text(verbatim: user.name) }
                     LabeledContent("Username") { Text(verbatim: user.id) }
-                    LabeledContent("Server") { Text(verbatim: session.server) }
+                    if let email = user.email, !email.isEmpty {
+                        LabeledContent("Email") { Text(verbatim: email) }
+                    }
+                    LabeledContent("Server") { Text(verbatim: session.server).lineLimit(1).truncationMode(.middle) }
                     StorageRow(user: user)
                 }
                 .cloudyRows()
             }
             Section {
-                NavigationLink(value: Route.password) { SettingsLabel("Change password", icon: "key.fill", color: .settingsOrange) }
-                NavigationLink(value: Route.devices) { SettingsLabel("Devices", icon: "iphone", color: .settingsIndigo) }
+                NavigationLink(value: Route.password) { SettingsLabel("Change Password", icon: "key.fill", color: Theme.TileColor.gray) }
+                NavigationLink(value: Route.devices) {
+                    LabeledContent {
+                        if let devices { Text(devices, format: .number) }
+                    } label: {
+                        SettingsLabel("Signed-in Devices", icon: "iphone", color: Theme.TileColor.blue)
+                    }
+                }
             }
             .cloudyRows()
             Section {
-                Button("Sign out", role: .destructive) { confirmSignOut = true }
-                    // On the button itself: iOS 26 shows the question as a popover pointing at what it is attached
-                    // to (on the whole list its arrow pointed at the name at the top).
-                    .confirmationDialog("Sign out of Cloudy?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                        Button("Sign out", role: .destructive) { session.signOut() }
-                    } message: {
-                        Text("Files downloaded to this iPhone are removed. Your data stays on the server.")
-                    }
+                Button { confirmSignOut = true } label: {
+                    Text("Sign Out").frame(maxWidth: .infinity)
+                }
+                // On the button itself: iOS 26 shows the question as a popover pointing at what it is attached
+                // to (on the whole list its arrow pointed at the name at the top).
+                .confirmationDialog("Sign out of Cloudy?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                    Button("Sign Out", role: .destructive) { session.signOut() }
+                } message: {
+                    Text("Files downloaded to this iPhone are removed. Your data stays on the server.")
+                }
             }
             .cloudyRows()
             // Same wording and flow as the web and Android.
             Section {
                 Button(role: .destructive) { deletePassword = ""; confirmDelete = true } label: {
-                    if deleting { HStack { Text("Delete account"); Spacer(); ProgressView() } } else { Text("Delete account") }
+                    HStack {
+                        Text("Delete Account").foregroundStyle(CloudyColor.dangerText)
+                        if deleting { ProgressView() }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .disabled(deleting)
             } footer: {
-                Text("Deletes your account and all your data on this server for good.")
+                Text("Deletes your files, shares and links on \(host). This can't be undone.")
             }
             .cloudyRows()
         }
         .groupedBackground()
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await session.refresh() }
+        .refreshable {
+            await session.refresh()
+            await countDevices()
+        }
+        .task { await countDevices() }
         #if DEBUG
         // Simulator testing: CLOUDY_DELETE_TEST=<password> opens the prompt filled in; go:<password> also submits it.
         .task {
@@ -82,6 +112,10 @@ struct AccountView: View {
         } message: {
             Text(deleteError ?? "")
         }
+    }
+
+    private func countDevices() async {
+        if let all = try? await API.shared.appPasswords() { devices = all.count }
     }
 
     private func deleteAccount() async {
@@ -153,7 +187,7 @@ struct ChangePasswordView: View {
         .onSubmit { Task { await save() } }
         .onChange(of: current) { currentWrong = false }
         .groupedBackground()
-        .navigationTitle("Change password")
+        .navigationTitle("Change Password")
         .navigationBarTitleDisplayMode(.inline)
         .alert("Password changed", isPresented: $done) {
             Button("OK") { dismiss() }
@@ -233,7 +267,7 @@ struct DevicesView: View {
         }
         .animation(.default, value: items?.map(\.id))
         .groupedBackground()
-        .navigationTitle("Devices")
+        .navigationTitle("Signed-in Devices")
         // Shown inside the Settings sheet, whose pages all have the small title.
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }

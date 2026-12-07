@@ -185,6 +185,7 @@ struct NodeRow: View {
                 // The star follows the name, as on the boards.
                 (Text(node.name).foregroundStyle(Theme.text)
                  + (node.isFavorite ? Text(verbatim: " ") + Text(Image(systemName: "star.fill")).font(.footnote).foregroundStyle(TypeColor.favorite) : Text(verbatim: "")))
+                    .accessibilityLabel(Text(verbatim: node.name)) // the star is said once, as the row's value
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 HStack(spacing: 5) {
                     if let person { Avatar(name: person.name, size: 16, userId: person.id, version: person.avatar) }
@@ -421,4 +422,22 @@ struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+extension View {
+    /// A picker as segments, or as a menu at accessibility text sizes, where three segments would cut their
+    /// labels off. (`.dynamicTypeSize(...)` does not reach the segmented control's own text.)
+    func segmentedOrMenu() -> some View { modifier(SegmentedOrMenu()) }
+}
+
+private struct SegmentedOrMenu: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        if size.isAccessibilitySize {
+            content.pickerStyle(.menu)
+        } else {
+            content.pickerStyle(.segmented)
+        }
+    }
 }

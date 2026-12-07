@@ -84,6 +84,11 @@ final class API: @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    /// Screenshots of the offline state (`CLOUDY_SCRIPT` step `offline`): every request fails as without a connection.
+    nonisolated(unsafe) static var debugOffline = false
+    #endif
+
     @discardableResult
     func send(_ method: String, _ path: String, body: Data? = nil, contentType: String? = nil,
               headers: [String: String] = [:], server: String? = nil) async throws -> Data {
@@ -95,6 +100,9 @@ final class API: @unchecked Sendable {
             req.httpBody = Data()
         }
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        #if DEBUG
+        if Self.debugOffline { throw URLError(.notConnectedToInternet) }
+        #endif
         let (data, res) = try await http.data(for: req)
         try check(data, res, path: path)
         return data

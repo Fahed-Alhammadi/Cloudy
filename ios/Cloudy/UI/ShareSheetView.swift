@@ -209,6 +209,8 @@ struct ShareSheetView: View {
                 Text(summary(first))
             } else if draft == nil {
                 Text("Anyone with the link can open it, no account needed.")
+            } else if let rule = ruleText {
+                Text(rule)
             }
         }
         .cloudyRows()
@@ -334,6 +336,18 @@ struct ShareSheetView: View {
                 .buttonStyle(.borderless)
                 .disabled(creating || (need.password && d.password.isEmpty) || (!d.password.isEmpty && d.password.utf16.count < 4))
             }
+        }
+    }
+
+    /// The administrator's rules, said under a new link's fields.
+    private var ruleText: LocalizedStringKey? {
+        let password = rules?.requirePassword == true
+        let days = rules?.maxExpiryDays ?? 0
+        switch (password, days > 0) {
+        case (true, true): return "Links on this server need a password and expire within \(days) days."
+        case (true, false): return "Links on this server need a password."
+        case (false, true): return "Links on this server expire within \(days) days."
+        default: return nil
         }
     }
 
@@ -487,7 +501,7 @@ struct AddPeopleView: View {
                     Text("Can view").tag(false)
                     Text("Can edit").tag(true)
                 }
-                .pickerStyle(.segmented)
+                .segmentedOrMenu()
             }
             .cloudyRows()
             let users = (sharees.users ?? []).filter { !already.contains($0.id) }

@@ -21,7 +21,7 @@ struct SharedTab: View {
                     Text("By me").tag(SharedSide.byYou)
                     Text("Links").tag(SharedSide.links)
                 }
-                .pickerStyle(.segmented)
+                .segmentedOrMenu()
                 .controlSize(.large)
                 .padding(.horizontal, 20).padding(.vertical, 8)
                 .disabled(selecting) // the selection belongs to the list that is showing
@@ -362,7 +362,7 @@ struct OutgoingView: View {
         if !node.isDir {
             Button { actions.open(node) } label: { Label("Open", systemImage: "eye") }
         }
-        Button { actions.export(node) } label: { Label(node.isDir ? "Send as ZIP" : "Send a Copy", systemImage: "square.and.arrow.up.on.square") }
+        Button { actions.export(node) } label: { Label("Send a Copy", systemImage: "square.and.arrow.up") }
     }
 
     private var more: some View {
@@ -492,18 +492,50 @@ struct TrashView: View {
     }
 }
 
-/// Settings → Available offline: the files and folders kept on this iPhone ("Make available offline" in their menu),
+/// More → Available Offline (board 13): the files and folders kept on this iPhone ("Make Available Offline" in their menu),
 /// as a list like any other. Each comes from the server or, when it can't be reached, as it was last seen.
 struct OfflineView: View {
     /// nil until the first load.
     @State private var nodes: [FileNode]?
     @State private var asked = 0
     @State private var actions = FileActions()
+    /// The bytes the offline copies take on this iPhone.
+    @State private var used: Int64?
     private let offline = Offline.shared
 
+    /// "2.4 MB", or a folder's "24 items" when the server says.
+    private func detail(_ node: FileNode) -> String? {
+        if node.isDir { return nil }
+        return formatSize(node.bytes)
+    }
+
     var body: some View {
-        List(shown, selection: actions.ticked) { node in
-            FileRow(node: node, actions: actions).cloudyRows()
+        List(selection: actions.ticked) {
+            // Board 13: the room the copies take on this iPhone, then the items.
+            Section {
+                HStack(spacing: 12) {
+                    SettingsLabel("On This iPhone", icon: "iphone", color: Theme.TileColor.teal)
+                    Spacer()
+                    if let used { Text(formatSize(used)).foregroundStyle(Theme.textMuted).monospacedDigit() }
+                }
+                .accessibilityElement(children: .combine)
+                .selectionDisabled()
+            } footer: {
+                Text("Files open without a connection.")
+            }
+            .cloudyRows()
+            if !shown.isEmpty {
+                Section {
+                    ForEach(shown) { node in
+                        FileRow(node: node, actions: actions, subtitle: detail(node), offlineList: true)
+                    }
+                } header: {
+                    Text("Files and Folders")
+                } footer: {
+                    Text("Removing an offline copy frees space on this iPhone. The file stays in Cloudy.")
+                }
+                .cloudyRows()
+            }
         }
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .overlay {
@@ -511,13 +543,13 @@ struct OfflineView: View {
                 ProgressView()
             } else if shown.isEmpty {
                 ContentUnavailableView("Nothing kept offline", systemImage: "arrow.down.circle",
-                                       description: Text("Choose “Make available offline” in a file's or folder's menu to keep a copy on this iPhone."))
+                                       description: Text("Choose “Make Available Offline” in a file's or folder's menu to keep a copy on this iPhone."))
             }
         }
         .groupedBackground()
         .navigationTitle("Available Offline")
-        // Shown inside the Settings sheet, whose pages all have the small title.
-        .navigationBarTitleDisplayMode(.inline)
+        // What the copies take: added up again whenever something was kept or removed.
+        .task(id: offline.changes) { used = await offline.usedBytes() }
         .refreshable { await load() }
         .task {
             actions.changed = { await load() }

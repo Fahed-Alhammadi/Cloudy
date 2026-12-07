@@ -61,6 +61,7 @@ struct AddMenu: ViewModifier {
                     choosing = false
                 }
             }
+            .onChange(of: actions.wantsAdd) { if shows { choosing = true } }
             #if DEBUG
             .onReceive(NotificationCenter.default.publisher(for: .tour)) { note in
                 if case .add = note.object as? Screenshots.Step { choosing = true }

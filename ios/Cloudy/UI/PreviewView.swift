@@ -125,7 +125,8 @@ struct FileActionsSheet: View {
                 }
                 group {
                     let pinned = Offline.shared.isPinned(node.id)
-                    row(.offline(!pinned), pinned ? "Remove Download" : "Download", pinned ? "xmark.circle" : "arrow.down.circle",
+                    row(.offline(!pinned), pinned ? "Remove Offline Copy" : "Make Available Offline",
+                        pinned ? "xmark.circle" : "arrow.down.circle",
                         detail: pinned ? "Kept on this iPhone" : "Keep a copy on this iPhone")
                     line
                     row(.favorite(!favorite), favorite ? "Remove from Favorites" : "Add to Favorites", favorite ? "star.slash" : "star")

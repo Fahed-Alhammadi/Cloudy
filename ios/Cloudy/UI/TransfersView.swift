@@ -54,7 +54,7 @@ struct TransfersView: View {
                 Text("Uploads").tag(Side.uploads)
                 Text("Downloads").tag(Side.downloads)
             }
-            .pickerStyle(.segmented)
+            .segmentedOrMenu()
             .controlSize(.large)
             .padding(.horizontal, 20).padding(.vertical, 8)
         }
