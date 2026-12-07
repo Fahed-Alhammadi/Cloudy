@@ -80,6 +80,7 @@ import io.cloudy.app.data.AppLock
 import io.cloudy.app.data.Connection
 import io.cloudy.app.ui.theme.CloudyTokens as T
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -99,6 +100,16 @@ private val TileServer = Color(0xFF0284C7)
  * The More tab: the account as a card (opens Account), then everything that isn't a list of files, as rows with a
  * coloured tile, a line or a value on the right. Only things the app has today (no Transfers row yet).
  */
+/** The last count of Deleted files for More, with when and for which account it was read. */
+private object TrashCount {
+    private var count: Int? = null
+    private var account: String? = null
+    private var at = 0L
+    fun known(): Int? = count.takeIf { account == Services.session.accountId }
+    fun fresh() = known() != null && android.os.SystemClock.elapsedRealtime() - at < 15_000
+    fun keep(n: Int) { count = n; account = Services.session.accountId; at = android.os.SystemClock.elapsedRealtime() }
+}
+
 @Composable
 fun MoreScreen(nav: NavController) {
     val context = LocalContext.current
@@ -106,8 +117,13 @@ fun MoreScreen(nav: NavController) {
     var lockOn by remember { mutableStateOf(AppLock.isEnabled(context)) }
     val appearance by Appearance.mode.collectAsStateWithLifecycle()
     RefreshAccount()
-    // Counted in the background; shown when known.
-    val trashCount by produceState<Int?>(null) { value = runCatching { Services.api.trash().size }.getOrNull() }
+    // Counted in the background; shown when known. The server has no count of its own, so the whole list is read:
+    // only while More is on view, not on a quick pass through it, and at most every 15 seconds.
+    val trashCount by produceState(TrashCount.known()) {
+        if (TrashCount.fresh()) return@produceState
+        delay(500)
+        runCatching { Services.api.trash().size }.getOrNull()?.let { value = it; TrashCount.keep(it) }
+    }
     val offlineBytes by produceState<Long?>(null) { value = withContext(Dispatchers.IO) { Services.offline.usedBytes() } }
     val offlineFiles by produceState<Int?>(null) { Services.offline.ready(); value = Services.offline.pinned.size }
 

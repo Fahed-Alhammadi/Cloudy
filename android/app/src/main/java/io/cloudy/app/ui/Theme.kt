@@ -113,10 +113,11 @@ val FavoriteColor = T.warningFillLight
 @Composable
 fun CloudyTheme(content: @Composable () -> Unit) {
     val mode by Appearance.mode.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
     val dark = when (mode) {
         Appearance.LIGHT -> false
         Appearance.DARK -> true
-        else -> isSystemInDarkTheme()
+        else -> systemDark
     }
     // The bars' icons and the window behind the app follow the app's theme, not only the phone's.
     val view = LocalView.current
@@ -124,7 +125,11 @@ fun CloudyTheme(content: @Composable () -> Unit) {
         val window = view.context.findActivity()?.window ?: return@SideEffect
         val bars = WindowCompat.getInsetsController(window, view)
         bars.isAppearanceLightStatusBars = !dark
-        bars.isAppearanceLightNavigationBars = !dark
+        // Android 8.1 and 9 draw the 3-button bar on the theme's scrim (values/values-night: the phone's dark mode, not
+        // the app's Appearance), so its buttons follow the phone there, else they vanished when the two differed. The
+        // scrim's colour is not set from here: Window.setNavigationBarColor is deprecated, and Play flags apps that call
+        // it (see themes.xml). From Android 10 on the system draws its own contrast and the app's mode decides.
+        bars.isAppearanceLightNavigationBars = if (android.os.Build.VERSION.SDK_INT < 29) !systemDark else !dark
         window.setBackgroundDrawable(ColorDrawable((if (dark) T.backgroundDark else T.backgroundLight).toArgb()))
     }
     CompositionLocalProvider(LocalDarkTheme provides dark, LocalCloudyColors provides if (dark) DarkExtra else LightExtra) {

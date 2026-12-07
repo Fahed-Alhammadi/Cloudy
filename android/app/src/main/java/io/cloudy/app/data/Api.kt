@@ -98,22 +98,35 @@ class Api(private val session: Session) {
             headers.forEach { (k, v) -> req.header(k, v) }
             val sentToken = session.token
             val ours = server == session.server
-            val call = try { client.newCall(req.build()).execute() } catch (e: IOException) { if (ours) Connection.failed(); throw e }
-            call.use { res ->
-                if (ours) { if (res.code in 502..504) Connection.failed() else Connection.answered() }
-                val text = res.body.string()
-                if (!res.isSuccessful) {
-                    // Only when the rejected token is still the current one: a late answer to a request sent before
-                    // logging out and in again must not sign the new session out.
-                    if (res.code == 401 && !path.startsWith("/api/auth/") && sentToken != null && sentToken == session.token) onUnauthorized()
-                    val body = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                    val msg = body?.get("error")?.jsonPrimitive?.content
-                    val twoFactor = body?.get("twoFactor")?.jsonPrimitive?.content == "true"
-                    throw ApiException(res.code, msg ?: "HTTP ${res.code}", twoFactor)
+            // Cancellable (see execute): pausing an upload used to leave its chunk running until it was stored.
+            try {
+                execute(client.newCall(req.build())) { res ->
+                    if (ours) { if (res.code in 502..504) Connection.failed() else Connection.answered() }
+                    val text = res.body.string()
+                    if (!res.isSuccessful) {
+                        // Only when the rejected token is still the current one: a late answer to a request sent before
+                        // logging out and in again must not sign the new session out.
+                        if (res.code == 401 && !path.startsWith("/api/auth/") && sentToken != null && sentToken == session.token) onUnauthorized()
+                        val body = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                        val msg = body?.get("error")?.jsonPrimitive?.content
+                        val twoFactor = body?.get("twoFactor")?.jsonPrimitive?.content == "true"
+                        throw ApiException(res.code, msg ?: "HTTP ${res.code}", twoFactor)
+                    }
+                    text
                 }
-                text
+            } catch (e: IOException) {
+                if (ours && unreachable(e)) Connection.failed()
+                throw e
             }
         }
+
+    /**
+     * The server could not be reached at all: no name, no connection, no answer in time, no secure connection. A
+     * cancel or a file that could not be read says nothing about the server, and doesn't count it offline.
+     */
+    private fun unreachable(e: IOException): Boolean =
+        e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException ||
+            e is java.net.NoRouteToHostException || e is javax.net.ssl.SSLException
 
     private suspend fun sendJson(method: String, path: String, body: JsonObject? = null): String =
         send(method, path, (body ?: JsonObject(emptyMap())).toString().toRequestBody(jsonType))
@@ -341,6 +354,7 @@ class Api(private val session: Session) {
     suspend fun upload(
         parentId: Long, name: String, size: Long, open: () -> InputStream, onProgress: (Long) -> Unit = {},
         resumeId: String? = null, onSession: (String) -> Unit = {}, keepOnFailure: Boolean = false, keepBoth: Boolean = false,
+        onLastChunk: () -> Unit = {},
     ): Long {
         val resumed = resumeId?.let { id -> runCatching { decode<UploadStatus>(send("GET", "/api/uploads/$id")) }.getOrNull()?.takeIf { it.size == size }?.let { id to it.received } }
         val sessionId: String
@@ -357,12 +371,19 @@ class Api(private val session: Session) {
             onSession(s.id)
         }
         try {
-            return uploadChunks(sessionId, chunkSize, offset, size, open, onProgress)
+            return uploadChunks(sessionId, chunkSize, offset, size, open, onProgress, onLastChunk)
         } catch (e: Throwable) {
             if (!keepOnFailure) withContext(kotlinx.coroutines.NonCancellable) { runCatching { send("DELETE", "/api/uploads/$sessionId") } }
             throw e
         }
     }
+
+    /**
+     * The server's upload session [id]: how much has arrived, or null when the server no longer has it (it was
+     * stored after its last chunk, refused, cancelled, or expired a day after its last chunk).
+     */
+    suspend fun uploadState(id: String): UploadStatus? =
+        try { decode(send("GET", "/api/uploads/$id")) } catch (e: ApiException) { if (e.status == 404) null else throw e }
 
     /** Drops the server's partial upload [id] (a paused upload that was cancelled, or one that failed). */
     suspend fun discardUpload(id: String) { send("DELETE", "/api/uploads/$id") }
@@ -522,7 +543,7 @@ class Api(private val session: Session) {
     private inline fun <T> reading(block: () -> T): T =
         try { block() } catch (e: SourceException) { throw e } catch (e: IOException) { throw SourceException(e.message ?: "Cannot read the file").apply { initCause(e) } }
 
-    private suspend fun uploadChunks(sessionId: String, chunkSize: Long, start: Long, size: Long, open: () -> InputStream, onProgress: (Long) -> Unit): Long {
+    private suspend fun uploadChunks(sessionId: String, chunkSize: Long, start: Long, size: Long, open: () -> InputStream, onProgress: (Long) -> Unit, onLastChunk: () -> Unit = {}): Long {
         var offset = start
         return withContext(Dispatchers.IO) {
             reading(open).use { input ->
@@ -543,6 +564,8 @@ class Api(private val session: Session) {
                             n += r
                         }
                     }
+                    // From here the server may store the file even if this request is stopped (see Uploads.storedAlready).
+                    if (offset + n >= size) onLastChunk()
                     val result = putChunk(sessionId, buf, n, offset, size)
                     offset = result.received
                     onProgress(offset)

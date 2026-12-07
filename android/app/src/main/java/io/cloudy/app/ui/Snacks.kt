@@ -44,18 +44,21 @@ object Snacks {
     /**
      * After files went to the trash: "3 items moved to Deleted files", with Undo when they were all the user's own
      * (others' files go to their owner's trash, which only the owner can restore from). Undo puts them back where they
-     * were (`POST /api/trash/{id}/restore`), then [reload] reads the list again.
+     * were (`POST /api/trash/{id}/restore`), then [reload] reads the list again. [failed]: how many of a selection
+     * could not be deleted (named in the message).
      */
-    fun trashed(context: Context, nodes: List<FileNode>, reload: () -> Unit) {
+    fun trashed(context: Context, nodes: List<FileNode>, failed: Int = 0, reload: () -> Unit) {
         if (nodes.isEmpty()) return
         val app = context.applicationContext
         val me = Services.session.user.value?.id
         val own = nodes.all { it.owner == me }
-        val message = when {
+        val moved = when {
             !own -> app.resources.getQuantityString(R.plurals.n_moved_to_owners_trash, nodes.size, nodes.size)
             nodes.size == 1 -> app.getString(R.string.name_moved_to_trash, nodes[0].name)
             else -> app.resources.getQuantityString(R.plurals.n_moved_to_trash, nodes.size, nodes.size)
         }
+        // Some could not be deleted: said in the same message, so Undo stays offered for the ones that moved.
+        val message = if (failed > 0) "$moved · ${app.getString(R.string.n_failed, failed)}" else moved
         if (!own) { show(app, message); return }
         show(app, message, app.getString(R.string.undo)) {
             Services.appScope.launch {
