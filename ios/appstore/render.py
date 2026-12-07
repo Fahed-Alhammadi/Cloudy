@@ -1,10 +1,11 @@
 """Renders the App Store screenshots (6.9" iPhone, 1320x2868) and the optional creative assets (product page header,
 search results) with headless Chrome (macOS path below).
-Usage: python3 -I ios/appstore/render.py — sources: Store/Apple Store/raw/*.png (git-ignored), simulator captures from a
+Usage: python3 -I ios/appstore/render.py [creative] — sources: Store/Apple Store/raw/*.png (git-ignored), simulator captures from a
 demo account (see README.md).
-Output in Store/Apple Store/: iphone-6.9/ and iphone-6.3/<n>-<name>.png (screenshots), creative/creative-*.png, opaque PNGs ready to upload in App Store Connect. Also refreshes the website copies
+Output in Store/Apple Store/: iphone-6.9/ and iphone-6.3/<n>-<name>.png (screenshots), creative/creative-*.png (only
+with `creative`), opaque PNGs ready to upload in App Store Connect. Also refreshes the website copies
 (Website/screenshots/ios/*.jpg, 1000 px high, committed)."""
-import os, subprocess, tempfile
+import os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -18,15 +19,15 @@ W, H = 1320, 2868  # the screenshot design size (6.9"); other sizes are rendered
 SIZES = [('iphone-6.9', 1320, 2868), ('iphone-6.3', 1206, 2622)]
 
 SHOTS = [  # (output, source, title, subtitle)
-    ('1-files', 'files', 'Your own cloud,<br>in your pocket', 'Your files and photos on your own server'),
-    ('2-photos', 'photos', 'All your files,<br>at a glance', 'Browse, search, upload and preview anything'),
-    ('3-sharing', 'share', 'Share in seconds', 'Links with a password and expiry date, or share with people'),
-    ('4-favorites', 'favorites', 'Your favorites,<br>one tap away', 'Star the files and folders you use most'),
+    ('1-home', 'home', 'Your own cloud,<br>in your pocket', 'Recent files, favorites and backup at a glance'),
+    ('2-files', 'files', 'All your files,<br>in one place', 'Browse, search, sort and upload anything'),
+    ('3-photos', 'photos', 'Every photo,<br>by date', 'See all the pictures and videos in your account'),
+    ('4-sharing', 'share', 'Share in seconds', 'Invite people, or send a link with a password and expiry date'),
     ('5-shared', 'shared', 'Everything<br>shared with you', 'Folders and files from family and colleagues'),
     ('6-photo-backup', 'photo-backup', 'Your photos,<br>backed up', 'New photos and videos go to your own server'),
     ('7-offline', 'offline', 'There without<br>a connection', 'Keep the files you need on your iPhone'),
     ('8-editor', 'editor', 'Edit on the go', 'Open and edit notes and text files anywhere'),
-    ('9-settings', 'settings', 'Your account,<br>your server', 'Storage, offline files, photo backup and app lock'),
+    ('9-more', 'more', 'Your account,<br>light or dark', 'Storage, transfers, app lock and your server'),
 ]
 
 PAGE = '''<!doctype html><meta charset="utf-8"><style>
@@ -85,7 +86,7 @@ p {{ font-size: calc(var(--u) * 4.4); opacity: .88; margin-top: calc(var(--u) * 
   <h1>Your own cloud,<br>in your pocket</h1>
   <p>Your files, photos and sharing on the server you choose. No ads, no tracking.</p>
 </div>
-<div class="phone back l"><img src="file://{raw}/favorites.png"></div>
+<div class="phone back l"><img src="file://{raw}/home.png"></div>
 <div class="phone back r"><img src="file://{raw}/share.png"></div>
 <div class="phone c"><img src="file://{raw}/files.png"></div>'''
 
@@ -112,12 +113,15 @@ for folder, w, h in SIZES:
     for name, src, title, sub in SHOTS:
         html = PAGE.format(W=W, H=h / z, Z=z, icon=ICON, shot=os.path.join(RAW, src + '.png'), title=title, sub=sub)
         render(html, os.path.join(STORE, folder, name + '.png'), w, h)
-os.makedirs(os.path.join(STORE, 'creative'), exist_ok=True)
-for name, w, h in CREATIVE:
-    render(BANNER.format(w=w, h=h, icon=ICON, raw=RAW), os.path.join(STORE, 'creative', name + '.png'), w, h)
+# The banners only with `creative` on the command line (they are chosen in App Store Connect on their own).
+if 'creative' in sys.argv[1:]:
+    os.makedirs(os.path.join(STORE, 'creative'), exist_ok=True)
+    for name, w, h in CREATIVE:
+        render(BANNER.format(w=w, h=h, icon=ICON, raw=RAW), os.path.join(STORE, 'creative', name + '.png'), w, h)
 # Website copies: the plain captures, 1000 px high JPEGs (Website/index.html shows them).
 os.makedirs(WEB, exist_ok=True)
 for _name, src, *_rest in SHOTS:
     subprocess.run(['sips', '-Z', '1000', '-s', 'format', 'jpeg', os.path.join(RAW, src + '.png'), '--out', os.path.join(WEB, src + '.jpg')],
                    check=True, stdout=subprocess.DEVNULL)
-print('rendered', len(SHOTS), 'screenshots ×', len(SIZES), 'sizes and', len(CREATIVE), 'creative assets; website copies updated')
+print('rendered', len(SHOTS), 'screenshots ×', len(SIZES), 'sizes',
+      f'and {len(CREATIVE)} creative assets' if 'creative' in sys.argv[1:] else '(no creative assets)', '; website copies updated')

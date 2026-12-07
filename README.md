@@ -41,16 +41,16 @@
 | App | What it does | Get it |
 |---|---|---|
 | Web | Files, sharing, administration | Built into every server |
-| Android (phones and tablets) | Files, favorites and shared files, offline files, photo backup, document scanner | <a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
-| iPhone | Files with Quick Look, favorites and shared files, offline files, photo backup, Cloudy in Apple's Files app, "Share to Cloudy" from any app, document scanner, Face ID lock | Beta: [join on TestFlight](https://testflight.apple.com/join/X1M6sYZm) (App Store soon) |
+| Android (phones and tablets) | Home, Files, Photos, Shared and More; transfers, offline files, camera backup, document scanner | <a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
+| iPhone | Home, Files, Photos, Shared and More; file viewer, transfers, offline files, camera backup, Cloudy in Apple's Files app, "Share to Cloudy" from any app, document scanner, Face ID lock | Beta: [join on TestFlight](https://testflight.apple.com/join/X1M6sYZm) (App Store soon) |
 | Mac, Windows, Linux | Keeps a folder on your computer in sync with your files | [Releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest) |
 
 ### Android app
 
 <p align="center">
-  <img src="Website/screenshots/android/framed/01-files.jpg" alt="Files on your own server" width="190">
-  <img src="Website/screenshots/android/framed/03-photos.jpg" alt="Automatic photo backup" width="190">
-  <img src="Website/screenshots/android/framed/04-sharing.jpg" alt="Sharing with people or a link" width="190">
+  <img src="Website/screenshots/android/framed/01-home.jpg" alt="Home: recent files, favorites and backup at a glance" width="190">
+  <img src="Website/screenshots/android/framed/04-backup.jpg" alt="Automatic camera backup" width="190">
+  <img src="Website/screenshots/android/framed/05-sharing.jpg" alt="Sharing with people or a link" width="190">
   <img src="Website/screenshots/android/framed/07-preview.jpg" alt="Preview and edit files" width="190">
 </p>
 
@@ -89,10 +89,12 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
   transfers (cancel, retry), activity and conflicts (keep both, this computer's or the server's), lets you turn
   subfolders off one by one, limit upload and download speed and add your own ignore rules. It runs in the menu bar
   (status and recent files) or the system tray (on Windows a small panel above the tray icon).
-- **Phone apps:** browse, preview and share files, send them to other apps and receive files from any app's share
-  sheet ("Share to Cloudy"), scan documents to PDF, text editing, app lock, a Favorites tab for the files and folders
-  you starred, a Shared tab, offline files and automatic photo backup (on the iPhone, photos upload while Cloudy
-  is closed from iOS 27; before that, when you open it). On the iPhone, Cloudy also appears in Apple's Files app.
+- **Phone apps:** five tabs: Home (camera backup, transfers and the server at a glance, recent files and
+  favorites), Files, Photos (every picture by date, server 2.6+), Shared (with you, by you, links) and More. Browse,
+  preview and share files, send them to other apps and receive files from any app's share sheet ("Share to Cloudy"),
+  scan documents to PDF, text editing, a Transfers screen, light or dark, app lock, offline files and automatic
+  photo backup (on the iPhone, photos upload while Cloudy is closed from iOS 27; before that, when you open it). On
+  the iPhone, Cloudy also appears in Apple's Files app.
 - **Live updates:** file lists in the browser, the phone apps and the desktop app update by themselves when files
   change anywhere (another device, a share).
 - **Office documents:** Word, Excel, PowerPoint and OpenDocument files can be viewed (read-only) in the browser

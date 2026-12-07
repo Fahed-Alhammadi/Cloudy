@@ -36,7 +36,7 @@ to reset it.
 
 ## Deleting your account
 
-In the web app open *Settings → Delete account*, or in the phone apps tap your profile picture, open your account at the top of Settings and tap *Delete account* (older versions: *More → Delete account*), then confirm with your password. This
+In the web app open *Settings → Delete account*, or in the phone apps open *More*, tap your account at the top and tap *Delete account* (versions before iPhone 1.25 and Android 1.26: tap your profile picture and open your account at the top of Settings), then confirm with your password. This
 deletes your files and shares from the server. Details are in the
 [privacy policy](privacy-policy.html#deleting-your-account).
 

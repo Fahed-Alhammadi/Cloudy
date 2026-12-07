@@ -17,8 +17,8 @@ Website/screenshots/
 ├── overview.png          README picture: desktop + Android phone + iPhone together
 ├── feature-graphic.png   the site's og:image (copy of the Google Play feature graphic)
 ├── android/
-│   ├── phone/            1080×2400 PNG raw captures, Pixel 7 emulator, API 35 (site gallery + hero)
-│   ├── tablet-7-inch/    1200×1920 PNG raw captures, "Nexus 7 2013" emulator, API 35 (files, grid, settings, dark)
+│   ├── phone/            1080×2400 PNG raw captures, Pixel 7 emulator, API 35 (site gallery + hero; all ten)
+│   ├── tablet-7-inch/    1200×1920 PNG raw captures (files, grid, more, dark)
 │   └── framed/           540×960 JPEG copies of the Play phone set (site's Android band + README)
 ├── ios/                  iPhone, 460×1000 JPEG (scaled from Store/Apple Store/raw/)
 └── desktop/              Cloudy's own Mac/Windows/Linux app (settings window), not Android
@@ -26,31 +26,49 @@ Website/screenshots/
 
 ## Taking the Android captures
 
-Save them in `Store/Google Play/raw/<form>/`, where every form uses the same file names: `files.png`, `grid.png`
-(Photos folder as a grid), `preview.png` (text editor), `sharing.png` (the sharing sheet of a folder), `photos.png`
-(Settings → Photo backup), `favorites.png`, `shared.png` (the Favorites and Shared tabs), `settings.png` (Settings, behind the
-profile picture), `dark.png` (Files in the dark theme). Forms: `phone/` (1080×2400,
-Pixel 7, API 35), `tablet-7-inch/` (1200×1920, "Nexus 7 2013", API 35), `tablet-10-inch/` (2560×1600, "pixel_tablet",
-API 35, landscape), `desktop/` (2560×1440 JPEG, "desktop_medium" + android-desktop image API 34, 3840×2160 scaled, the app
-in a resized window: `adb shell am task resize <task> 560 200 3280 1880`), `xr/` (2048×2048 JPEG, "xr_headset_device" +
-google-xr image API 34: the headset view). Then run `python3 -I android/playstore/render.py`.
+Save them in `Store/Google Play/raw/<form>/`, where every form uses the same file names (app 1.26, tabs Home · Files ·
+Photos · Shared · More): `home.png` (Home tab), `files.png` (Files tab, list), `grid.png` (the Photos folder as a grid),
+`photos.png` (Photos tab), `sharing.png` (the sharing sheet of the Travel folder: ⋮ → Share), `shared.png` (Shared tab,
+With you), `preview.png` (Weekly planning.md in the text editor), `backup.png` (More → Camera backup, switched on),
+`more.png` (More tab), `dark.png` (Home in the dark theme). The Play slides use eight of them; `photos.png` and
+`more.png` are for the website only (see `android/playstore/README.md`). Forms: `phone/` (1080×2400, Pixel 7, API 35),
+`tablet-7-inch/` (1200×1920), `tablet-10-inch/` (2560×1600, landscape), `foldable/` (unfolded 2076×2152 + `outer-home.png`
+1080×2424), all four taken on the phone emulator `cloudfile` (retaken 2026-12-08; the sets before the redesign are in
+`Store/Google Play/_previous/2026-12-08-before-redesign/`). `desktop/` (2560×1440 JPEG, "desktop_medium" + android-desktop
+image API 34, 3840×2160 scaled, the app in a resized window: `adb shell am task resize <task> 560 200 3280 1880`) and `xr/`
+(2048×2048 JPEG, "xr_headset_device" + google-xr image API 34: the headset view) are still from app version 1.19
+(Files · Recent · Shared · More) and `render.py` skips them until retaken with the names above. Then run
+`python3 -I android/playstore/render.py`.
 
-How they are taken: demo account from `ios/appstore/seed.py` (its quota shows as 50 GB in both apps), the debug build (`io.cloudy.app.debug`), `cloud.local` as the server name via `adb root` + a bind-mounted hosts
-file (`127.0.0.1 cloud.local`, `chcon u:object_r:system_file:s0`) + `adb reverse tcp:80 tcp:<server port>`, and SystemUI
-demo mode for the status bar (clock 09:41, full Wi-Fi with `-e fully true`, full battery, no notifications). Dark:
-`adb shell cmd uimode night yes`. The tablet sets can also be taken on the phone emulator with its display overridden
-(as done for app version 1.16): `adb shell wm size 1200x1920; adb shell wm density 320` for the 7-inch set,
-`wm size 1600x2560` + `wm density 320` + `wm user-rotation lock 1` for the 10-inch set, then
-`wm size reset; wm density reset; wm user-rotation lock 0`. Photo backup creates a "Camera Uploads" folder when it is
-switched on, and its job runs at once (it uploads what the gallery holds and adds a "Last run" line): switch it on
-from the screen, answer "Only new ones", capture within a second, switch it off, and delete that folder again. A
-`wm size` change resets demo mode (a second signal icon appears): send the demo commands again after it. The phone,
-7-inch and 10-inch sets show the Files · Favorites · Shared app (retaken 2026-12-05, 10-inch on the phone emulator); the desktop
-and XR sets are still from app version 1.19 (Files · Recent · Shared · More) and `render.py` skips them until retaken. On desktop and XR the hosts trick also works (`adb root` is allowed); on XR use the
-app's own back arrow, and scroll the short panel to reach "Weekly planning.md". The desktop and XR images are big (4 and
-8 GB): install with `sdkmanager "system-images;android-34;android-desktop;arm64-v8a" "system-images;android-34;google-xr;arm64-v8a"`
-and uninstall again afterwards. On XR the system starts in dark mode (`cmd uimode night no`), Back closes the panel (use
-the app's own back arrow) and the short panel needs the file actions sheet dragged up to reach "Manage sharing".
+How they are taken: demo account from `ios/appstore/seed.py` (its quota shows as 50 GB in the app), the debug build
+(`io.cloudy.app.debug`, `./gradlew assembleDebug`), signed in with the password as `http://cloud.local`: `adb root` + a
+bind-mounted hosts file (`127.0.0.1 cloud.local` pushed to `/data/local/tmp/hosts`, `chcon u:object_r:system_file:s0`,
+`mount --bind` over `/system/etc/hosts`) + `adb reverse tcp:80 tcp:<server port>`. SystemUI demo mode for the status bar
+(clock 09:41, full Wi-Fi with `-e fully true`, `-e mobile hide`, full battery, no notifications). The app was driven with
+`uiautomator dump` + `input tap` on the labels it finds (a small scratch script, not in the repo).
+
+- **Camera backup** (`backup.png`): switching it on starts a backup run at once, which makes a "Camera Uploads" folder on
+  the server and writes "Last backup: Today … Uploaded 0 new item(s)". To show the page as a new user sees it, turn the
+  emulator's Wi-Fi off first (`adb shell svc wifi disable`; the app still reaches the server through `adb reverse`, and
+  "Only on Wi-Fi" holds the run back), grant the media permissions (`pm grant io.cloudy.app.debug
+  android.permission.READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO`), switch it on, answer "Only new ones", capture ("Last
+  backup: Never"), switch it off again, then `svc wifi enable`. If a run got through anyway, delete "Camera Uploads"
+  through the API and remove it from the trash.
+- **Dark** (`dark.png`): `adb shell cmd uimode night yes` (the app's Appearance stays on System default), `night no` after.
+- **Tablets and the foldable** on the phone emulator: `wm size 1200x1920` + `wm density 320` (7-inch);
+  `wm size 1600x2560` + `wm density 320` + `wm user-rotation lock 1` (10-inch, landscape); `wm size 2076x2152` +
+  `wm density 390` (unfolded foldable); `wm size 1080x2424` + `wm density 420` (outer screen). Afterwards
+  `wm size reset; wm density reset; wm user-rotation lock 0`. The wider sizes show the navigation rail on the left.
+- A `wm size` change resets demo mode and brings a second (mobile) signal icon back: exit demo mode, enter it again and
+  send `network -e mobile hide` before the next capture.
+- Undo on the server afterwards: sign out in the app (revokes its device token); the test server keeps no other trace
+  except its sign-in log.
+
+On desktop and XR the hosts trick also works (`adb root` is allowed); on XR use the app's own back arrow. The desktop and
+XR images are big (4 and 8 GB): install with `sdkmanager "system-images;android-34;android-desktop;arm64-v8a"
+"system-images;android-34;google-xr;arm64-v8a"` and uninstall again afterwards. On XR the system starts in dark mode
+(`cmd uimode night no`), Back closes the panel (use the app's own back arrow) and the short panel needs the file actions
+sheet dragged up to reach "Share".
 
 ## Others
 

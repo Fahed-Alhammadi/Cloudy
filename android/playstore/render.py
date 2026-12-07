@@ -4,8 +4,8 @@ Usage: python3 -I android/playstore/render.py [form ...]   (forms: phone tablet-
 Sources: raw emulator captures in Store/Google Play/raw/ (git-ignored; demo account from ios/appstore/seed.py,
 how to take them: Website/screenshots/README.md):
   raw/phone/*.png            phone, 1080x2400 (Pixel 7, API 35)
-  raw/tablet-7-inch/*.png    7-inch tablet, 1200x1920 (Nexus 7 2013, API 35)
-  raw/tablet-10-inch/*.png   10-inch tablet, 2560x1600 (Pixel Tablet, API 35)
+  raw/tablet-7-inch/*.png    7-inch tablet, 1200x1920 (phone emulator, wm size 1200x1920 + density 320)
+  raw/tablet-10-inch/*.png   10-inch tablet, 2560x1600 (phone emulator, wm size 1600x2560 + density 320, landscape)
   raw/desktop/*.jpg          Android desktop, 2560x1440 (desktop_medium, android-desktop API 34)
   raw/xr/*.jpg               Android XR headset view, 2048x2048 (xr_headset_device, google-xr API 34)
   raw/foldable/*.png         foldable: unfolded 2076x2152, outer-*.png 1080x2424 (phone emulator, wm size; see FOLDABLE)
@@ -18,7 +18,7 @@ Output in Store/Google Play/ (every set: 8 images, the same story):
   foldable-screenshots/NN-name-AxB.png    1:1 2160x2160, 4:3 2880x2160, 10:16 1350x2160 (7 images)  Play "Foldable screenshots"
   feature-graphic/feature-graphic.png     1024x500           Play "Feature graphic"
 Website copies (committed, Website/screenshots/): android/framed/NN-name.jpg (540x960, site + README),
-  feature-graphic.png (og:image), android/phone/*.png and android/tablet-7-inch/{files,grid,settings,dark}.png (raw captures the site shows).
+  feature-graphic.png (og:image), android/phone/*.png and android/tablet-7-inch/{files,grid,more,dark}.png (raw captures the site shows).
 Design: the website's night-sky palette (site.css) and IBM Plex Sans; device frames drawn in CSS."""
 import os, subprocess, tempfile
 
@@ -29,19 +29,20 @@ SITE = os.path.join(REPO, 'Website')
 STORE = os.path.join(REPO, 'Store', 'Google Play')  # git-ignored
 SHOTS = os.path.join(STORE, 'raw')
 WEB_SHOTS = os.path.join(SITE, 'screenshots')
-WEB_TABLET = ['files', 'grid', 'settings', 'dark']  # the 7-inch captures the website shows
+WEB_TABLET = ['files', 'grid', 'more', 'dark']  # the 7-inch captures the website shows
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
-# (file, kicker, headline, subline); the same story on phone and tablet
+# (file, kicker, headline, subline); the same story on phone and tablet. The captures `photos` (Photos tab) and `more`
+# (More tab) are taken too but have no slide: the website shows them.
 SCREENS = [
-    ('files', 'Files', 'Your own cloud, in your pocket', 'Every file on the server you run, not on someone else’s'),
-    ('grid', 'Photos', 'See your photos at a glance', 'Browse folders as a grid with thumbnails'),
-    ('photos', 'Photo backup', 'New photos back up by themselves', 'Straight to your server, on Wi‑Fi only if you like'),
+    ('home', 'Home', 'Your own cloud, in your pocket', 'Recent files, favorites and backup at a glance'),
+    ('files', 'Files', 'All your files, in folders you know', 'Sort, search and browse what is on your server'),
+    ('grid', 'Photos', 'See your photos at a glance', 'Browse any folder as a grid of pictures'),
+    ('backup', 'Camera backup', 'New photos back up by themselves', 'Straight to your server, on Wi‑Fi only if you like'),
     ('sharing', 'Sharing', 'Share with people or with a link', 'Passwords and expiry dates keep links private'),
-    ('favorites', 'Favorites', 'Your favorites, one tap away', 'Star the files and folders you use most'),
-    ('shared', 'Shared', 'Everything shared with you', 'Folders and files from family and colleagues, in one place'),
+    ('shared', 'Shared', 'See what is shared, in one place', 'Files shared with you, by you, and your links'),
     ('preview', 'Editor', 'Jot it down, wherever you are', 'Open and edit text and Markdown files'),
-    ('dark', 'Dark theme', 'Easy on the eyes at night', 'Light and dark follow your device’s setting'),
+    ('dark', 'Dark theme', 'Easy on the eyes at night', 'Light, dark, or the same as your phone'),
 ]
 
 FONTS = f'''
@@ -187,7 +188,7 @@ def wide_shot(form, i, name, kicker, title, sub):
 # Captures in raw/foldable/: unfolded = 2076x2152 (Pixel 9 Pro Fold inner screen, density 390), outer-* = 1080x2424
 # (its outer screen, density 420), both on the phone emulator with `wm size`/`wm density`.
 # (capture, aspect, index into SCREENS for the texts); rendered at 2x: 1:1 2160x2160, 4:3 2880x2160, 10:16 1350x2160.
-FOLDABLE = [('files', '4:3', 0), ('grid', '1:1', 1), ('outer-favorites', '10:16', 4), ('sharing', '4:3', 3),
+FOLDABLE = [('files', '4:3', 1), ('grid', '1:1', 2), ('outer-home', '10:16', 0), ('sharing', '4:3', 4),
             ('shared', '1:1', 5), ('preview', '4:3', 6), ('dark', '1:1', 7)]
 FOLD_CANVAS = {'1:1': (1080, 1080), '4:3': (1440, 1080), '10:16': (675, 1080)}
 
@@ -318,14 +319,24 @@ if __name__ == '__main__':
     shutil.copyfile(os.path.join(STORE, 'feature-graphic', 'feature-graphic.png'), os.path.join(WEB_SHOTS, 'feature-graphic.png'))
     framed = os.path.join(WEB_SHOTS, 'android', 'framed')
     os.makedirs(framed, exist_ok=True)
+    keep = set()
     for i, (name, *_rest) in enumerate(SCREENS):
         n = f'{i + 1:02d}-{name}'
+        keep.add(n + '.jpg')
         subprocess.run(['sips', '-Z', '960', '-s', 'format', 'jpeg', '-s', 'formatOptions', '82', os.path.join(STORE, OUT['phone'], n + '.png'),
                         '--out', os.path.join(framed, n + '.jpg')], check=True, stdout=subprocess.DEVNULL)
+    # A slide that is gone (renamed or dropped) leaves no copy behind on the website.
+    for f in os.listdir(framed):
+        if f.endswith('.jpg') and f not in keep:
+            os.unlink(os.path.join(framed, f)); print('removed', os.path.join('Website/screenshots/android/framed', f))
     for folder, names in (('phone', None), ('tablet-7-inch', WEB_TABLET)):
         dst = os.path.join(WEB_SHOTS, 'android', folder)
         os.makedirs(dst, exist_ok=True)
+        copied = set()
         for f in sorted(os.listdir(os.path.join(SHOTS, folder))):
             if f.endswith('.png') and (names is None or f[:-4] in names):
-                shutil.copyfile(os.path.join(SHOTS, folder, f), os.path.join(dst, f))
+                shutil.copyfile(os.path.join(SHOTS, folder, f), os.path.join(dst, f)); copied.add(f)
+        for f in os.listdir(dst):
+            if f.endswith('.png') and f not in copied:
+                os.unlink(os.path.join(dst, f)); print('removed', os.path.join('Website/screenshots/android', folder, f))
     print('rendered')
