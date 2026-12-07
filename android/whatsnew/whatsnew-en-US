@@ -1,5 +1,6 @@
-• Tabs are now Files, Favorites and Shared. Favorites has its own tab; the Recent list is gone.
-• Settings and your account open from your profile picture: picture, password, devices, log out and delete account.
-• Shared is one tab: files shared with you, and files you share.
-• Sharing is one sheet: links, a new link, people and groups.
-• Many small files upload much faster (needs server 2.3 or later).
+• A new look: Home, Files, Photos, Shared and More, a new icon, and light, dark or system theme.
+• Home shows camera backup, transfers and your server at a glance, with recent files and favorites.
+• Photos shows every picture and video by date (server 2.6+).
+• Transfers: pause, resume, cancel and retry uploads.
+• Shared has With you, By you and Links; a new sharing sheet.
+• Undo after deleting, video previews, offline banner.
