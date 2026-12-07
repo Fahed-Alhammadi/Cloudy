@@ -60,7 +60,9 @@ final class Uploads {
         let control = API.BatchControl()
         /// The progress last shown on the batch's rows.
         var shown = 0.0
-        init(_ items: [Item]) { self.items = items }
+        /// The sign-in it was started under (`Uploads.generation`): a run from before a sign-out changes nothing.
+        let generation: Int
+        init(_ items: [Item], generation: Int) { self.items = items; self.generation = generation }
     }
 
     private var queue: [Item] = []
@@ -68,6 +70,10 @@ final class Uploads {
     /// Failed uploads, kept with their copy until they are tried again or dismissed (More → Transfers).
     private var failed: [UUID: Item] = [:]
     private var pumpSoon: Task<Void, Never>?
+    /// Goes up at each sign-out; runs started before it are stale.
+    private var generation = 0
+
+    private func stale(_ run: Run) -> Bool { run.generation != generation }
 
     /// Counts a batch as finished once nothing has been uploading for a moment: the photos of one pick start one
     /// after the other (each after its export), so "no upload running" alone can be true between two of them.
@@ -139,7 +145,7 @@ final class Uploads {
 
     @MainActor
     private func sendSingle(_ item: Item) {
-        let run = Run([item])
+        let run = Run([item], generation: generation)
         runs[item.id] = run
         run.task = Task {
             do {
@@ -147,7 +153,7 @@ final class Uploads {
                 let node = try await API.shared.upload(item.parentId, name: item.name, file: item.file, keepBoth: true) { sent, total in
                     DispatchQueue.main.async { self.update(item.id) { $0.sent = sent; $0.total = total } }
                 }
-                stored([(item, node)])
+                if !stale(run) { stored([(item, node)]) }
                 done(item)
             } catch is CancellationError {
                 jobs.removeAll { $0.id == item.id } // cancelled by the user
@@ -156,7 +162,7 @@ final class Uploads {
                 jobs.removeAll { $0.id == item.id }
                 done(item)
             } catch {
-                fail(item, error)
+                if stale(run) { done(item) } else { fail(item, error) }
             }
             ended(run)
         }
@@ -164,7 +170,7 @@ final class Uploads {
 
     @MainActor
     private func sendBatch(_ items: [Item]) {
-        let run = Run(items)
+        let run = Run(items, generation: generation)
         for item in items { runs[item.id] = run }
         run.task = Task {
             let files = items.map { API.BatchFile(parentId: $0.parentId, name: $0.name, file: $0.file) }
@@ -182,6 +188,7 @@ final class Uploads {
                         }
                     }
                 }
+                if stale(run) { items.forEach(done); ended(run); return }
                 var ok: [(Item, Int64?)] = []
                 var again: [Item] = []
                 for (item, result) in zip(items, results) {
@@ -198,6 +205,7 @@ final class Uploads {
                 requeue(again, single: true)
                 stored(ok)
             } catch {
+                if stale(run) { items.forEach(done); ended(run); return }
                 let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
                 let api = error as? APIError
                 if cancelled {
@@ -253,13 +261,31 @@ final class Uploads {
         pumpShortly()
     }
 
-    /// Signing out: uploads that failed go with their copies (they belong to the account). Running ones end by
-    /// themselves (the server no longer accepts the token).
+    /// Signing out: every upload of the account ends now, with its copy. Running ones are cancelled (they must not go on
+    /// with the next account's token) and whatever they answer later is ignored.
     @MainActor
     func signedOut() {
+        generation += 1
+        pumpSoon?.cancel()
+        pumpSoon = nil
+        var seen = Set<ObjectIdentifier>()
+        for run in runs.values where seen.insert(ObjectIdentifier(run)).inserted { run.task?.cancel() }
+        runs = [:]
+        for item in queue { done(item) }
+        queue = []
         for item in failed.values { done(item) }
         failed = [:]
-        jobs.removeAll { $0.error != nil }
+        jobs = []
+        quiet?.cancel()
+    }
+
+    /// Copies of files to upload live in tmp folders named "upload-…" (`FileCache.uploadCopyURL`). At launch none is
+    /// in use: the ones a quit or crash left behind go.
+    static func sweepCopies() {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: fm.temporaryDirectory.path)) ?? [] where name.hasPrefix("upload-") {
+            try? fm.removeItem(at: fm.temporaryDirectory.appendingPathComponent(name))
+        }
     }
 
     /// Puts files back at the front of the queue, in their order, with their progress reset.
@@ -272,7 +298,11 @@ final class Uploads {
     /// A file is over (stored, failed, or dismissed): its copy goes, its background time ends.
     @MainActor
     private func done(_ item: Item) {
-        if item.deleteAfter { try? FileManager.default.removeItem(at: item.file) }
+        if item.deleteAfter {
+            let dir = item.file.deletingLastPathComponent()
+            // Its own "upload-…" folder goes with it.
+            try? FileManager.default.removeItem(at: dir.lastPathComponent.hasPrefix("upload-") ? dir : item.file)
+        }
         item.bg.end()
     }
 

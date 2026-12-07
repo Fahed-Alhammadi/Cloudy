@@ -30,7 +30,7 @@ struct PickedFile: Transferable {
     }
 
     private static func copy(_ file: URL) throws -> PickedFile {
-        let dest = FileCache.tempURL(file.lastPathComponent)
+        let dest = FileCache.uploadCopyURL(file.lastPathComponent)
         try FileManager.default.copyItem(at: file, to: dest)
         return PickedFile(url: dest)
     }
@@ -135,7 +135,7 @@ struct DocumentScanner: UIViewControllerRepresentable {
         init(done: @escaping (URL?) -> Void) { self.done = done }
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
-            let url = FileCache.tempURL("Scan_\(fileStamp.string(from: Date())).pdf")
+            let url = FileCache.uploadCopyURL("Scan_\(fileStamp.string(from: Date())).pdf")
             let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter at 72 dpi; pages are fitted inside
             let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
             do {

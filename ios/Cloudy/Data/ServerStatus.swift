@@ -13,6 +13,10 @@ final class ServerStatus {
         case unknown
         case connected
         case offline(String)
+        /// The server was reached but the check failed another way (an error answer, an unreadable reply).
+        case failed(String)
+
+        var isOffline: Bool { if case .offline = self { true } else { false } }
     }
 
     private(set) var state = State.unknown
@@ -25,20 +29,25 @@ final class ServerStatus {
 
     var isConnected: Bool { state == .connected }
 
+
     /// Asks the server now: the account's details, then its version.
     func check() async {
         guard !checking else { return }
         checking = true
         defer { checking = false }
+        // An answer for a sign-in that has ended meanwhile (signed out, or another account) is dropped.
+        let token = API.shared.token
         do {
             let me = try await API.shared.me()
+            guard API.shared.token == token else { return }
             Session.shared.update(me)
             reached()
             version = (try? await API.shared.serverStatus()) ?? version
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch {
-            if serverUnreachable(error) { state = .offline(errorText(error)) }
+            guard API.shared.token == token else { return }
+            state = serverUnreachable(error) ? .offline(errorText(error)) : .failed(errorText(error))
         }
     }
 

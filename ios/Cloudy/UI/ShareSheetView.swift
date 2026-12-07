@@ -109,11 +109,19 @@ struct ShareSheetView: View {
             }
             .alert("Link password", isPresented: Binding(get: { passwordFor != nil }, set: { if !$0 { passwordFor = nil } })) {
                 SecureField("Password", text: $newPassword)
-                Button("Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) { newPassword = "" }
                 if passwordFor?.hasPassword == true && rules?.requirePassword != true {
-                    Button("Remove Password", role: .destructive) { if let s = passwordFor { setPassword(s, "") } }
+                    Button("Remove Password", role: .destructive) {
+                        if let s = passwordFor { setPassword(s, "") }
+                        newPassword = ""
+                    }
                 }
-                Button("Save") { if let s = passwordFor { setPassword(s, newPassword) } }
+                // An empty field never removes the password: that is only "Remove Password".
+                Button("Save") {
+                    if let s = passwordFor, !newPassword.isEmpty { setPassword(s, newPassword) }
+                    newPassword = ""
+                }
+                .disabled(newPassword.isEmpty)
             } message: {
                 Text("People need it to open the link. At least 4 characters.")
             }
@@ -207,10 +215,10 @@ struct ShareSheetView: View {
                 Text("Public links are turned off on this server.")
             } else if let first = links.first {
                 Text(summary(first))
-            } else if draft == nil {
-                Text("Anyone with the link can open it, no account needed.")
-            } else if let rule = ruleText {
+            } else if draft != nil, let rule = ruleText {
                 Text(rule)
+            } else {
+                Text("Anyone with the link can open it, no account needed.")
             }
         }
         .cloudyRows()
@@ -279,8 +287,11 @@ struct ShareSheetView: View {
     private func expiryRow(_ s: Share) -> some View {
         if let date = s.expiry {
             HStack {
-                DatePicker("Expires", selection: Binding(get: { date }, set: { setExpiry(s, $0) }),
-                           in: Calendar.current.startOfDay(for: Date())...(lastDay ?? .distantFuture), displayedComponents: .date)
+                // The range always holds the link's own day (an expired link, or one past a newer rule), so the
+                // picker never moves it by itself; only a day the user picks is sent.
+                DatePicker("Expires", selection: Binding(get: { date }, set: { day in
+                    if !Calendar.current.isDate(day, inSameDayAs: date) { setExpiry(s, day) }
+                }), in: expiryRange(holding: date), displayedComponents: .date)
                 if lastDay == nil {
                     Button { setExpiry(s, nil) } label: {
                         Image(systemName: "xmark.circle.fill").font(.body).foregroundStyle(Theme.textSubtle)
@@ -358,6 +369,12 @@ struct ShareSheetView: View {
                 lastDay != nil || said.localizedCaseInsensitiveContains("expir"))
     }
 
+    /// Today up to the rule's last day, widened to hold `date`.
+    private func expiryRange(holding date: Date) -> ClosedRange<Date> {
+        let today = Calendar.current.startOfDay(for: Date())
+        return min(today, date)...max(lastDay ?? .distantFuture, date)
+    }
+
     private var defaultExpiry: Date {
         let week = Calendar.current.date(byAdding: .day, value: 7, to: Date())!
         return min(week, lastDay ?? week)
@@ -373,6 +390,9 @@ struct ShareSheetView: View {
         case (true, false): what = String(localized: "Anyone with the link and the password can view")
         case (false, true): what = String(localized: "Anyone with the link can view and upload")
         case (false, false): what = String(localized: "Anyone with the link can view")
+        }
+        if let d = s.expiry, d < Date() {
+            return String(localized: "This link expired on \(d.formatted(.dateTime.month(.abbreviated).day())). Pick a new date to open it again.")
         }
         if let d = s.expiry {
             return what + " " + String(localized: "until \(d.formatted(.dateTime.month(.abbreviated).day())).")
@@ -401,20 +421,16 @@ struct ShareSheetView: View {
         }
     }
 
-    /// A link straight away when nothing is required; else the fields it needs first.
+    /// The fields of a new link (password, expiry, uploads on folders); only "Create Link" makes and copies it.
     private func startLink() {
-        if rules?.requirePassword == true || lastDay != nil {
-            var d = LinkDraft()
-            d.expires = lastDay != nil
-            d.expiry = defaultExpiry
-            withAnimation { draft = d }
-        } else {
-            createLink()
-        }
+        var d = LinkDraft()
+        d.expires = lastDay != nil
+        d.expiry = defaultExpiry
+        withAnimation { draft = d }
     }
 
     private func createLink() {
-        let d = draft ?? LinkDraft()
+        guard let d = draft else { return }
         let need = needs
         creating = true
         Task {
@@ -431,6 +447,7 @@ struct ShareSheetView: View {
                 next.problem = errorText(e)
                 if next.problem?.localizedCaseInsensitiveContains("expir") == true { next.expires = true }
                 withAnimation { draft = next }
+                if let fresh = try? await API.shared.me().sharing { rules = fresh } // the footer says the current rules
             } catch {
                 self.error = errorText(error)
             }

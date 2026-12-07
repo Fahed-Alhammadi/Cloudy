@@ -19,6 +19,9 @@ final class Transfers {
         let node: FileNode
         var task: URLSessionTask?
         var error: String?
+        /// Cancel was tapped before `task` arrived: the task is cancelled the moment it does, and `FileCache.fetch`
+        /// doesn't start one at all.
+        var cancelled = false
         /// Bytes so far and the total (0 when the server sends no length, e.g. a folder's ZIP).
         var received: Int64 { task?.countOfBytesReceived ?? 0 }
         var expected: Int64 {
@@ -69,8 +72,13 @@ final class Transfers {
     }
 
     func downloadBegan(_ id: UUID, task: URLSessionTask) {
-        if let i = downloads.firstIndex(where: { $0.id == id }) { downloads[i].task = task }
+        guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
+        downloads[i].task = task
+        if downloads[i].cancelled { task.cancel() }
     }
+
+    /// Cancel was tapped for this download (also before its request existed).
+    func isCancelled(_ id: UUID) -> Bool { downloads.first { $0.id == id }?.cancelled ?? false }
 
     /// The download is over: done (it goes to the finished list), cancelled (it just goes), or failed (it stays, with
     /// the reason and "Try Again").
@@ -90,7 +98,9 @@ final class Transfers {
 
     func cancel(_ id: UUID) {
         guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
-        if let task = downloads[i].task { task.cancel() } else if downloads[i].error != nil { downloads.remove(at: i) }
+        if downloads[i].error != nil { downloads.remove(at: i); return }
+        downloads[i].cancelled = true
+        downloads[i].task?.cancel()
     }
 
     /// A failed download again: into the same cache the file opens from, so opening it afterwards is instant.

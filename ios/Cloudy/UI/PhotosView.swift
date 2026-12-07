@@ -35,13 +35,22 @@ private struct PhotosView: View {
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
+    /// The days without what was just deleted or moved (`actions.gone`): tiles leave at once, not when every delete is
+    /// done.
+    private var visibleDays: [Day] {
+        days.compactMap { day in
+            let left = day.items.filter { !actions.gone.contains($0.node.id) }
+            return left.isEmpty ? nil : Day(start: day.start, items: left)
+        }
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 summary
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
-                ForEach(days) { day in
+                ForEach(visibleDays) { day in
                     HStack(alignment: .firstTextBaseline) {
                         Text(formatDay(day.start)).font(.title2.bold()).foregroundStyle(Theme.text)
                             .accessibilityAddTraits(.isHeader)
@@ -89,7 +98,7 @@ private struct PhotosView: View {
             actions.canModify = { $0.owner == nil || $0.owner == Session.shared.user?.id }
             if items == nil { await load() }
         }
-        .onLiveChange(any: true) { scheduleReload() }
+        .onLiveChangeWhileVisible { scheduleReload() }
         .fileActions(actions)
         .selectionMode(actions, items: (items ?? []).map(\.node).filter { !actions.gone.contains($0.id) }, canModify: actions.canModify)
     }
