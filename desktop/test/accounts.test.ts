@@ -175,3 +175,23 @@ test('a place chosen with "Change…" gets Cloudy/<username>, unless it is alrea
   assert.equal(folderIn(p('Cloudy', 'fahed (2)'), 'fahed', 'darwin'), p('Cloudy', 'fahed (2)'));
   assert.equal(folderIn(p('Work'), 'a/b', 'linux'), p('Work', 'Cloudy', 'a_b'));
 });
+
+test('theme and notification choices are kept; anything unknown is dropped', () => {
+  const s = parseSettings({ version: 2, accounts: [], openAtLogin: true, theme: 'dark', notify: { stopped: false, update: true, bogus: true, conflict: 'yes' } });
+  assert.equal(s.theme, 'dark');
+  assert.deepEqual(s.notify, { stopped: false, update: true });
+  const none = parseSettings({ version: 2, accounts: [], openAtLogin: true, theme: 'system', notify: 'all' });
+  assert.equal(none.theme, undefined);
+  assert.equal(none.notify, undefined);
+});
+
+test('speed limits and ignore rules are kept; bad values are dropped or brought into range', () => {
+  const s = parseSettings({ version: 2, accounts: [], openAtLogin: true,
+    speed: { up: { on: true, mbps: 2 }, down: { on: false, mbps: 5000 }, side: { on: true, mbps: 1 } },
+    ignore: ['*.tmp', 'node_modules/', '*', 'a/b', '', 42, '*.tmp'] });
+  assert.deepEqual(s.speed, { up: { on: true, mbps: 2 }, down: { on: false, mbps: 1000 } });
+  assert.deepEqual(s.ignore, ['*.tmp', 'node_modules/']);
+  const none = parseSettings({ version: 2, accounts: [], openAtLogin: true, speed: { up: { on: 'yes', mbps: 2 } }, ignore: 'x' });
+  assert.equal(none.speed, undefined);
+  assert.equal(none.ignore, undefined);
+});

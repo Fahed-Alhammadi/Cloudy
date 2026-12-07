@@ -1,0 +1,34 @@
+/* The Windows tray panel (flyout.html), on top of app.css: a 380 px card like the board's. */
+body.flyout-page { background: var(--c-surface); height: auto; overflow: hidden; }
+#panel { display: flex; flex-direction: column; }
+.fly-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; }
+.fly-head .brand { display: flex; align-items: center; gap: 8px; font: 600 16px/22px var(--font-ui); flex: 1; }
+.fly-head .brand img { width: 24px; height: 24px; }
+.fly-me { border: 0; padding: 0; background: none; border-radius: 50%; cursor: pointer; }
+.fly-cards { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
+.fly-status { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; padding: 12px 14px; border: 0; border-radius: var(--radius-card); background: var(--c-elevated); cursor: pointer; }
+.fly-status:hover { background: var(--c-selected); }
+.fly-status .st.lg { width: 20px; height: 20px; margin-top: 1px; }
+.fly-status .grow { display: flex; flex-direction: column; gap: 2px; }
+.fly-line { font: 600 14px/20px var(--font-ui); }
+.fly-sub { font: var(--type-metadata); color: var(--c-text-muted); }
+.fly-status .progress { margin-top: 6px; height: 4px; width: 128px; }
+.fly-list { padding: 12px 12px 8px; }
+.fly-list h2 { font: var(--type-label); color: var(--c-text-muted); padding: 0 4px 6px; }
+.fly-list ul { list-style: none; margin: 0; padding: 0; }
+.fly-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 6px 4px; border: 0; border-radius: var(--radius-control); background: none; text-align: left; }
+button.fly-row { cursor: pointer; }
+button.fly-row:hover { background: var(--c-elevated); }
+.fly-row .ft { width: 28px; height: 28px; }
+.fly-row .grow { display: flex; flex-direction: column; gap: 3px; }
+.fly-row .progress { height: 4px; }
+.fly-name { font: 500 14px/20px var(--font-ui); }
+.fly-meta { font: var(--type-metadata); color: var(--c-text-muted); white-space: nowrap; flex: none; }
+.fly-none { padding: 8px 4px 12px; color: var(--c-text-muted); }
+.fly-list > .link { margin: 4px 4px 0; }
+.fly-actions { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--c-border); padding: 6px; }
+.fly-actions button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px; border: 0; border-radius: var(--radius-control); background: none; cursor: pointer; font: 400 12px/16px var(--font-ui); color: var(--c-text); white-space: nowrap; }
+.fly-actions button:hover:not(:disabled) { background: var(--c-elevated); }
+.fly-actions button:disabled { opacity: 0.45; cursor: default; }
+.fly-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--c-border); padding: 8px 8px 8px 16px; }
+.fly-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 8px 16px 16px; }

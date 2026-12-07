@@ -3,6 +3,7 @@
 // into ~/Cloudy/<username>. No Electron imports: tested in test/accounts.test.ts.
 import { lstat, mkdir, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { cleanRules } from './ignore.ts';
 
 export interface Account {
   /** Stable id: names the account's sync-state file. "main" for the account converted from 1.4. */
@@ -34,7 +35,32 @@ export interface Settings {
   badges?: boolean;
   /** Look for a new version once a day and download it (missing: on). Off: only when the user asks. */
   autoUpdate?: boolean;
+  /** The window's look (missing: follows the system). */
+  theme?: Theme;
+  /** System notifications the user switched (missing keys: `NOTIFY_DEFAULTS`). */
+  notify?: Partial<Record<NotifyKind, boolean>>;
+  /** Speed limits for all accounts together, in MB/s (missing: no limit). The number is kept while switched off. */
+  speed?: { up?: SpeedLimit; down?: SpeedLimit };
+  /** The user's ignore rules for all accounts (see ignore.ts). */
+  ignore?: string[];
 }
+
+export interface SpeedLimit { on: boolean; mbps: number }
+/** What a speed field accepts, in MB/s. */
+export const SPEED_MIN = 0.1;
+export const SPEED_MAX = 1000;
+/** A stored or typed limit; null when it is not one. */
+export function speedOf(raw: unknown): SpeedLimit | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { on, mbps } = raw as Record<string, unknown>;
+  if (typeof on !== 'boolean' || typeof mbps !== 'number' || !Number.isFinite(mbps)) return null;
+  return { on, mbps: Math.round(Math.min(SPEED_MAX, Math.max(SPEED_MIN, mbps)) * 10) / 10 };
+}
+
+export type Theme = 'system' | 'light' | 'dark';
+export type NotifyKind = 'stopped' | 'conflict' | 'update';
+/** Syncing stopped and edits in two places: on; "an update is ready": off (the menu and Settings say so anyway). */
+export const NOTIFY_DEFAULTS: Record<NotifyKind, boolean> = { stopped: true, conflict: true, update: false };
 
 /** The id the account from a one-account settings file gets (its state file was sync-state.json). */
 export const MIGRATED_ID = 'main';
@@ -53,6 +79,10 @@ export function parseSettings(raw: unknown): Settings {
       version: 2, accounts, openAtLogin,
       ...(typeof o.badges === 'boolean' ? { badges: o.badges } : {}),
       ...(o.autoUpdate === false ? { autoUpdate: false } : {}),
+      ...(o.theme === 'light' || o.theme === 'dark' ? { theme: o.theme } : {}),
+      ...(notifyOf(o.notify) ? { notify: notifyOf(o.notify) } : {}),
+      ...(speedsOf(o.speed) ? { speed: speedsOf(o.speed) } : {}),
+      ...(cleanRules(o.ignore).length ? { ignore: cleanRules(o.ignore) } : {}),
     };
   }
   const accounts: Account[] = [];
@@ -71,6 +101,24 @@ export function parseSettings(raw: unknown): Settings {
     });
   }
   return { version: 2, accounts, openAtLogin };
+}
+
+function speedsOf(raw: unknown): Settings['speed'] | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const up = speedOf((raw as any).up);
+  const down = speedOf((raw as any).down);
+  return up || down ? { ...(up ? { up } : {}), ...(down ? { down } : {}) } : undefined;
+}
+
+/** The notification switches that were stored (only known kinds, only true/false). */
+function notifyOf(raw: unknown): Settings['notify'] | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Settings['notify'] = {};
+  for (const k of Object.keys(NOTIFY_DEFAULTS) as NotifyKind[]) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === 'boolean') out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** A user name as one folder name that every desktop system accepts. */

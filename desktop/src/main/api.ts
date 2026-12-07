@@ -2,6 +2,7 @@
 import { open } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
+import { uploadLimit, downloadLimit } from './throttle.ts';
 import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 
@@ -21,6 +22,8 @@ export interface RemoteNode {
 /** `id` is the username; `avatar` the profile picture's version (servers from 1.20; null: none). */
 export interface Me {
   id: string; displayName?: string; rootId: number; avatar?: string | null;
+  /** Bytes in the account, and its quota (null: none). */
+  used?: number; quotaBytes?: number | null;
   /** Many small files per request (POST /api/uploads/batch, servers from 2.3): at most `files` files, `bytes` bytes together. */
   uploadBatch?: BatchLimits;
 }
@@ -129,6 +132,14 @@ export class Api {
     return api.json<{ token: string; user: Me }>('POST', '/api/auth/token', { user, password, code, deviceName });
   }
 
+  /** Is a Cloudy server there? Its version (GET /status needs no sign-in). Throws when it does not answer like one. */
+  static async serverVersion(server: string, userAgent?: string, fetchImpl: Fetch = globalThis.fetch, signal?: AbortSignal): Promise<string> {
+    const res = await fetchImpl(`${server}/status`, { headers: { 'User-Agent': userAgent ?? 'Cloudy Desktop' }, signal, redirect: 'error' });
+    const body = await res.json().catch(() => null) as { ok?: boolean; version?: unknown } | null;
+    if (!res.ok || !body?.ok || typeof body.version !== 'string') throw new Error('NOT_CLOUDY');
+    return body.version.slice(0, 32);
+  }
+
   headers(extra: Record<string, string> = {}): Record<string, string> {
     const h: Record<string, string> = { 'X-Cloudy-Request': '1', 'User-Agent': this.userAgent, ...extra };
     if (this.token) h.Authorization = `Bearer ${this.token}`;
@@ -187,6 +198,7 @@ export class Api {
     const batch = randomBytes(18).toString('base64url');
     const manifest = JSON.stringify({ batch, files: entries.map((e) => ({ parentId: e.parentId, name: e.name, size: e.data.length })) });
     const body = Buffer.concat([Buffer.from(manifest + '\n', 'utf8'), ...entries.map((e) => e.data)]);
+    await uploadLimit.take(body.length, signal);
     for (let attempt = 0; ; attempt++) {
       try {
         const r = await this.call<{ results: BatchResult[] }>('POST', '/api/uploads/batch', body as unknown as BodyInit,
@@ -226,12 +238,20 @@ export class Api {
   trash = (id: number) => this.json<void>('DELETE', `/api/nodes/${id}`);
 
   /** Streams a file to `dest`; a connection that stops sending data for `IDLE_TIMEOUT` fails instead of hanging. */
-  async download(id: number, dest: string, signal?: AbortSignal): Promise<void> {
+  async download(id: number, dest: string, signal?: AbortSignal, progress?: (bytes: number) => void): Promise<void> {
     const d = deadline(signal, IDLE_TIMEOUT);
     try {
       const res = await this.request('GET', `/api/nodes/${id}/download`, undefined, {}, d.signal);
       d.touch();
-      const alive = new Transform({ transform(chunk, _enc, cb) { d.touch(); cb(null, chunk); } });
+      let got = 0;
+      progress?.(0);
+      const alive = new Transform({
+        transform(chunk, _enc, cb) {
+          d.touch();
+          // under a speed limit, the next bytes are read only when it is their turn (TCP then slows the server down)
+          downloadLimit.take(chunk.length, d.signal).then(() => { d.touch(); progress?.((got += chunk.length)); cb(null, chunk); }, cb);
+        },
+      });
       await pipeline(Readable.fromWeb(res.body as any), alive, createWriteStream(dest));
     } catch (e) {
       throw d.expired() ? timedOut() : e;
@@ -244,16 +264,20 @@ export class Api {
    * Chunked upload; replaces a file with the same name, keeping the old one as a version. A chunk that fails on the
    * way (dropped connection, server restart) is retried a few times from the offset the server actually stored.
    */
-  async upload(parentId: number, name: string, file: string, size: number, signal?: AbortSignal): Promise<{ id: number } & Partial<RemoteNode>> {
+  async upload(parentId: number, name: string, file: string, size: number, signal?: AbortSignal,
+    progress?: (bytes: number) => void): Promise<{ id: number } & Partial<RemoteNode>> {
     const up = await this.json<{ id: string; chunkSize: number }>('POST', '/api/uploads', { parentId, name, size }, signal);
+    progress?.(0);
     const fh = await open(file, 'r');
     try {
       let offset = 0;
       let failures = 0;
       const buf = Buffer.allocUnsafe(Math.min(up.chunkSize, Math.max(size, 1))); // every byte sent is read from the file first
       for (;;) {
-        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - offset), offset);
+        // under a speed limit: about a second's worth per request, so progress moves smoothly
+        const { bytesRead } = await fh.read(buf, 0, Math.min(uploadLimit.piece(buf.length), size - offset), offset);
         if (bytesRead === 0 && offset < size) throw new Error('File got shorter while uploading');
+        await uploadLimit.take(bytesRead, signal);
         let r: { received: number; done: boolean; node?: { id: number } & Partial<RemoteNode> };
         try {
           r = await this.call('PUT', `/api/uploads/${up.id}`, buf.subarray(0, bytesRead),
@@ -274,6 +298,7 @@ export class Api {
         }
         failures = 0;
         offset = r.received;
+        progress?.(offset);
         if (r.done) return r.node!;
       }
     } catch (e) {

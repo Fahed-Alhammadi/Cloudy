@@ -1,6 +1,6 @@
 #!/bin/sh
-# Compiles the Icon Composer icon assets/Cloudy.icon (blue in light AND dark, so macOS's dark/tinted icon styles keep
-# the brand colors) into assets/Assets.car + assets/icon.icns. Needs Xcode 26+ (actool); run on a Mac after changing
+# Compiles the Icon Composer icon assets/Cloudy.icon (the redesign's: white cloud on #2563EB, on navy #0B1120 in the
+# Dark icon style; master in Cloudy-redesign/icons/macos) into assets/Assets.car + assets/icon.icns. Needs Xcode 26+ (actool); run on a Mac after changing
 # the icon and commit both outputs (CI packages them as they are, so it needs no Xcode 26).
 set -e
 cd "$(dirname "$0")/.."
