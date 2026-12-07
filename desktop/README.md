@@ -2,7 +2,8 @@
 
 Sync client for macOS, Windows and Linux (Electron + TypeScript). It keeps a folder on the computer in two-way sync
 with the user's Cloudy files, for one or several accounts (same server or different ones). It is a menu bar / system
-tray app with a small settings window. Files only.
+tray app with a window (Overview, Sync folders, Transfers, Activity, Conflicts, Accounts, Settings; "My files" opens
+the web app). Files only.
 
 ## Accounts (1.5+)
 
@@ -10,12 +11,12 @@ Each account has its own folder, by default `~/Cloudy/<username>` (`~/Cloudy/fah
 username on a second server gets `fahed (2)`), its own sync engine, sync state (`sync-state-<id>.json`) and pause
 switch. "Change…" asks for a *place*: the account's folder is `<place>/Cloudy/<username>` (picking a `Cloudy` folder
 gives `Cloudy/<username>`, picking a folder already named after the account keeps it; `folderIn` in accounts.ts).
-Folders of two accounts may never be the same or one inside the other. The settings window has the accounts on a
-night-sky rail at the side (profile picture or initials with a status badge each, "Add account", the app's Settings +
-About at the bottom; only the pictures in narrow windows); the account page lets the user change or remove their
-profile picture (cropped to a square ≤ 512 px JPEG in the window, `PUT /api/me/avatar`; servers before 1.20 get a
-clear message); the tray menu is flat with one account and has a submenu per account
-with several. Signing in to an account that is already there (same server and username) updates it instead of adding
+Folders of two accounts may never be the same or one inside the other. The window's sidebar starts with an account
+switcher; Accounts lists them all (add, sign out, profile picture: cropped to a square ≤ 512 px JPEG in the window,
+`PUT /api/me/avatar`; servers before 1.20 get a clear message). The tray menu shows the first account's status, last
+sync and three recent items, and has a submenu per further account. On Windows a left click on the tray icon opens a
+panel above it instead (status per account, moving files, recent items, Open folder / Open on the web / Pause /
+Settings; `ui/flyout.*`, it may only use the `FLYOUT_CALLS` handlers); a right click opens the menu. Signing in to an account that is already there (same server and username) updates it instead of adding
 it twice. `src/main/accounts.ts` (no Electron imports, `test/accounts.test.ts`) holds the settings format, the default
 folders and the move below.
 
@@ -66,9 +67,22 @@ A pass is triggered by:
 - a check every 5 minutes;
 - waking from sleep.
 
-Ignored names: `.DS_Store`, `Thumbs.db`, `desktop.ini`, Office lock files, `.cloudy-tmp-*`. On Windows, names the
-filesystem can't hold, and names that differ only by upper/lower case on macOS and Windows, are listed under
-"Not synced".
+Ignored names: `.DS_Store`, `Thumbs.db`, `desktop.ini`, Office lock files, `.cloudy-tmp-*`, plus the user's own rules
+(Settings → Sync; `src/main/ignore.ts`): a name or pattern with `*` and `?`, a trailing `/` for folders only, never
+a path; matched without regard to case or Unicode form, in both directions. Items a new rule covers are forgotten,
+never deleted on either side. On Windows, names the filesystem can't hold, and names that differ only by upper/lower
+case on macOS and Windows, are listed under "Not synced".
+
+Speed limits (Settings → Sync, one setting for all accounts, MB/s = MiB/s): `src/main/throttle.ts` hands out bytes
+in order; uploads send about a second's worth per request, downloads wait per received chunk.
+
+Subfolders can be turned off one by one (`excluded` holds paths such as `Projects/Archive`; ticking a folder inside a
+turned-off one turns on only the way down to it). "Stop syncing this account" stops the engine and forgets the sync
+state; the files stay, and optionally only the unchanged ones go to the Trash (new or edited files are kept).
+
+Conflicts: the pair (original, conflicted copy) is kept in `conflicts-<id>.json`; Conflicts offers keep both (forget
+the pair), keep the server's (copy to the Trash) or keep this computer's (copy replaces the original, which is
+uploaded; the server keeps the old one as a version).
 
 Work runs in parallel where the server allows it: transfers 6 at a time, new folders level by level and server
 deletions 8 at a time (local deletions one by one: the system trash). Anything over the whole tree (which folders
@@ -174,8 +188,14 @@ src/main/badges-linux.ts Linux: installs linux/cloudy-badges.py + emblems into ~
 src/main/updater.ts   updates from the newest GitHub release (tag desktop-X.Y.Z) (electron-updater, generic feed)
 src/main/i18n.ts      t(): English texts with {name} placeholders (the app is English only)
 src/preload/          contextBridge: cloudy.call(name, ...args), cloudy.onUpdate(fn)
-src/ui/               settings window (plain HTML/JS/CSS, no framework)
-assets/               app icon: icon.png 1024 px (Windows/Linux); macOS Cloudy.icon (Icon Composer, blue in light+dark) → scripts/mac-icon.sh → Assets.car + icon.icns (committed); tray icons (cloud only: white tray.png for Windows/Linux, trayMacTemplate = 18 pt macOS template image)
+src/main/ignore.ts    the user's ignore rules (checking, matching)
+src/main/throttle.ts  upload and download speed limits
+src/ui/               the window (plain HTML/JS/CSS, no framework: app.*, ui.js, icons.js = Lucide, tokens.css, Inter) and
+                      the Windows tray panel (flyout.*)
+assets/               app icon (the redesign's, masters in Cloudy-redesign/icons): icon.png 1024 px (Linux), icon.ico
+                      (Windows); macOS Cloudy.icon (Icon Composer, navy in the Dark icon style) → scripts/mac-icon.sh →
+                      Assets.car + icon.icns (committed); tray icons (cloud only: trayMacTemplate = 18 pt macOS template,
+                      tray-white.ico / tray-black.ico for a dark / light Windows taskbar, white tray.png 22 px for Linux)
 test/sync.test.ts     sync tests: two engines against a real server
 test/finder.test.ts   the badge server (handshake, answers, change batching)
 test/explorer.test.ts Windows: the overlay DLL against the badge server, registry (CI)
