@@ -124,6 +124,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -296,9 +297,13 @@ private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, sta
     t.started()
     val job = Job(currentCoroutineContext()[Job])
     t.job = job
-    t.pause = { t.status = Transfer.Status.PAUSED; job.cancel() }
+    // The button goes at once: the stop may take a moment (it asks the server whether the file arrived after all).
+    t.pause = { t.status = Transfer.Status.PAUSED; t.pause = null; job.cancel() }
     t.cancel = { t.end(Transfer.Status.CANCELLED); job.cancel() }
     try {
+        // Resumed after a pause that came while the last chunk was on its way: the server may have stored the file
+        // meanwhile. Asked first, else a new upload session would add it a second time as "name (2)".
+        if (p.item.resumeId != null && Uploads.storedAlready(t)) { t.done(); return true }
         // Unknown size: copy to cache first so the server gets an exact length.
         var source: () -> java.io.InputStream = { p.open(context) }
         var size = p.size
@@ -316,7 +321,8 @@ private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, sta
             Services.api.upload(parentId, name, size, source, { sent ->
                 state.progress = if (size > 0) sent.toFloat() / size else 1f
                 t.progress(sent)
-            }, resumeId = p.item.resumeId, onSession = { Uploads.session(t, it) }, keepOnFailure = true, keepBoth = true)
+            }, resumeId = p.item.resumeId, onSession = { Uploads.session(t, it) }, keepOnFailure = true, keepBoth = true,
+                onLastChunk = { Uploads.lastChunk(t) })
         }
         Uploads.session(t, null)
         t.done()
@@ -325,6 +331,13 @@ private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, sta
         if (e is kotlinx.coroutines.CancellationException) {
             // The whole upload run was stopped (not this file from the Transfers screen): pass it on.
             if (!currentCoroutineContext().isActive) { Uploads.discard(t); if (!t.ended) t.end(Transfer.Status.CANCELLED); throw e }
+            // Stopped while the last chunk was on its way: the server may have stored the file all the same.
+            if (Uploads.storedAlready(t, settle = true)) {
+                val cancelled = t.status == Transfer.Status.CANCELLED
+                t.done()
+                if (cancelled) toast(context, context.getString(R.string.already_uploaded, name))
+                return true
+            }
             if (t.status == Transfer.Status.PAUSED) {
                 keepCopy = true
                 Uploads.paused(context, parentId, p.item, name)
@@ -363,7 +376,8 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
     try {
         state.name = files[0].name
         state.progress = 0f
-        files.forEach { it.item.transfer.started() }
+        // A file inside a running batch can't be stopped on its own (the batch reads its copy): no buttons for it.
+        files.forEach { val t = it.item.transfer; t.started(); t.pause = null; t.cancel = null }
         var shown = 0
         val results = Services.api.uploadBatch(files.map { p -> BatchFile(parentId, p.name, p.size, keepBoth = true) { p.open(context) } }) { i, sent ->
             if (i != shown) { shown = i; state.name = files[i].name }
@@ -374,6 +388,8 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
         for ((i, p) in files.withIndex()) {
             val r = results[i]
             val t = p.item.transfer
+            // Paused or cancelled meanwhile (not from the batch's own buttons: it has none): left as the user set it.
+            if (t.status == Transfer.Status.PAUSED || t.status == Transfer.Status.CANCELLED) { counted++; state.remaining--; continue }
             if (r == null) {
                 counted++ // uploadOne counts it off itself
                 t.status = Transfer.Status.WAITING // sent on its own now
@@ -403,6 +419,13 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
     return ok to whole
 }
 
+/** Forgets what the screens kept of the account that signs out (Session.onSignOut, on the main thread). */
+fun forgetAccount() {
+    Uploads.signedOut()
+    SharingWork.signedOut()
+    forgetPhotos()
+}
+
 /**
  * Uploads started from the folder screens. They run in the app's scope, one batch after the other, so going back,
  * opening another folder or rotating the phone doesn't stop them; every folder screen shows the progress, and the
@@ -422,10 +445,48 @@ object Uploads {
 
     fun ticket(t: Transfer) = tickets[t.id] ?: 0
 
-    internal fun session(t: Transfer, id: String?) { if (id == null) sessions.remove(t.id) else sessions[t.id] = id }
+    /**
+     * Signed out: every running, waiting and paused transfer stops, and the list starts empty for the next account.
+     * Nothing is asked of the server any more (the token is gone); it drops unfinished uploads a day later.
+     */
+    fun signedOut() {
+        sessions.clear(); lastSent.clear(); tickets.clear()
+        for (t in Transfers.all.toList()) {
+            if (!t.ended) { t.end(Transfer.Status.CANCELLED); t.job?.cancel() }
+            Transfers.forget(t)
+        }
+        Transfers.all.clear()
+        state.name = null
+    }
+
+    /** Transfers whose last chunk has been sent: stopping them now may come too late (see [storedAlready]). */
+    private val lastSent = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    internal fun session(t: Transfer, id: String?) {
+        if (id == null) { sessions.remove(t.id); lastSent.remove(t.id) } else sessions[t.id] = id
+    }
+
+    internal fun lastChunk(t: Transfer) { lastSent += t.id }
+
+    /**
+     * True when [t] was paused or cancelled after its last chunk had gone out and the server stored the file anyway
+     * (its upload session is gone: a stored upload ends it). The request is stopped on this side only; the server
+     * may already have the whole chunk. [settle]: give the server a moment to finish storing it before asking.
+     */
+    internal suspend fun storedAlready(t: Transfer, settle: Boolean = false): Boolean {
+        if (t.id !in lastSent) return false
+        val id = sessions[t.id] ?: return false
+        return withContext(kotlinx.coroutines.NonCancellable) {
+            if (settle) delay(1000)
+            val gone = runCatching { Services.api.uploadState(id) == null }.getOrDefault(false)
+            if (gone) session(t, null)
+            gone
+        }
+    }
 
     /** Removes the server's partial upload of [t], if there is one (cancelled, failed). */
     internal suspend fun discard(t: Transfer) {
+        lastSent.remove(t.id)
         val id = sessions.remove(t.id) ?: return
         withContext(kotlinx.coroutines.NonCancellable) { runCatching { Services.api.discardUpload(id) } }
     }
@@ -458,9 +519,12 @@ object Uploads {
         t.pause = null
         t.resume = { again(app, parentId, item, name, sessions[t.id]) }
         t.cancel = {
-            Services.appScope.launch { discard(t) }
-            forgetCopy(item)
             t.end(Transfer.Status.CANCELLED)
+            forgetCopy(item)
+            Services.appScope.launch {
+                // Paused just as its last chunk arrived: it is on the server already, and stays there.
+                if (storedAlready(t)) { t.done(); toast(app, app.getString(R.string.already_uploaded, name)) } else discard(t)
+            }
         }
         t.onForget = { forgetCopy(item) }
     }
@@ -526,7 +590,9 @@ object Uploads {
     }
 
     private suspend fun run(app: Context, parentId: Long, items: List<UploadItem>) {
-        val n = queue.withLock { uploadUris(app, parentId, items, state) }
+        val generation = Services.session.generation
+        val n = queue.withLock { if (generation == Services.session.generation) uploadUris(app, parentId, items, state) else 0 }
+        if (generation != Services.session.generation) return // signed out meanwhile: nothing to report
         finished.tryEmit(parentId)
         // A single file resumed or retried from the Transfers screen says so there; no toast for it.
         if (items.size > 1 || items.firstOrNull()?.ticket == 0) toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
@@ -920,7 +986,7 @@ fun NodeList(
      * Runs [action] on each node, then clears the selection and reloads; failures are counted, not fatal. [leave]:
      * the action removes the files, so their rows go at once (and those it fails for come back).
      */
-    fun bulkAct(nodes: List<FileNode>, leave: Boolean = false, then: ((List<FileNode>) -> Unit)? = null, action: suspend (FileNode) -> Unit) {
+    fun bulkAct(nodes: List<FileNode>, leave: Boolean = false, then: ((List<FileNode>, Int) -> Unit)? = null, action: suspend (FileNode) -> Unit) {
         selectedIds = emptyList()
         if (leave) leaving = leaving + nodes.map { it.id }
         // In the app's scope: in the screen's own, rotating the phone or leaving the folder stopped it half-way.
@@ -928,13 +994,15 @@ fun NodeList(
         val app = context.applicationContext
         Services.appScope.launch {
             val done = nodes.filter { n -> runCatching { action(n) }.onFailure { if (leave) leaving = leaving - n.id }.isSuccess }
-            if (done.size < nodes.size) toast(app, app.getString(R.string.n_failed, nodes.size - done.size))
-            else then?.invoke(done)
+            val failed = nodes.size - done.size
+            // [then] also when only some went through (it names the failures): the Undo of a delete is for those.
+            if (then != null && done.isNotEmpty()) then(done, failed)
+            else if (failed > 0) toast(app, app.getString(R.string.n_failed, failed))
             reload()
         }
     }
     /** Undo after a delete: the rows come back (they may still be marked as leaving when the list hasn't reloaded yet). */
-    fun trashed(nodes: List<FileNode>) = Snacks.trashed(context, nodes) { leaving = leaving - nodes.map { it.id }.toSet(); reload() }
+    fun trashed(nodes: List<FileNode>, failed: Int = 0) = Snacks.trashed(context, nodes, failed) { leaving = leaving - nodes.map { it.id }.toSet(); reload() }
     val modifiable = selected.filter(canModify)
     val barCanModify = modifiable.isNotEmpty()
     val onSend = {
@@ -957,7 +1025,9 @@ fun NodeList(
                 onMove = onMove, onDelete = onDelete)
         }
         DisposableEffect(host) { onDispose { host.actions = null } }
-        LaunchedEffect(host) { host.selectAll.collect { selectedIds = shown.map { it.id } } }
+        // The list as it is now (a refresh may have added files since this started collecting).
+        val current by rememberUpdatedState(shown)
+        LaunchedEffect(host) { host.selectAll.collect { selectedIds = current.map { it.id } } }
     }
 
     @Composable
@@ -1158,7 +1228,7 @@ fun NodeActions(
             // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks),
             // and the snackbar offers Undo.
             if (canModify) SheetAction(stringResource(R.string.delete), Icons.Outlined.Delete, danger = true) {
-                act(leave = true, done = { onTrashed?.invoke() ?: Snacks.trashed(app, listOf(node), reload) }) { trash(node) }
+                act(leave = true, done = { onTrashed?.invoke() ?: Snacks.trashed(app, listOf(node), reload = reload) }) { trash(node) }
             }
             leave?.let { sid ->
                 SheetAction(stringResource(R.string.leave_share), Icons.AutoMirrored.Outlined.Logout, danger = true) { act(leave = true) { Services.api.deleteShare(sid) } }

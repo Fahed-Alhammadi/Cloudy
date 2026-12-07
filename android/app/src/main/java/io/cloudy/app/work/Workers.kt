@@ -309,7 +309,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (done != 0 && done != order.size && now - told < 1000) return
                 told = now
-                runCatching { setProgress(Data.Builder().putInt(PROGRESS_DONE, done).putInt(PROGRESS_TOTAL, order.size).build()) }
+                // Only for the page: a failure to report it is ignored, a stop of the run is not.
+                try { setProgress(Data.Builder().putInt(PROGRESS_DONE, done).putInt(PROGRESS_TOTAL, order.size).build()) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             }
             for ((index, item) in order.withIndex()) {
                 progress(index)

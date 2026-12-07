@@ -116,6 +116,7 @@
     <string name="no_app_can_open">No app can open this file</string>
     <string name="offline_error">Offline: %1$s</string>
     <string name="uploaded_n_of_m">Uploaded %1$d of %2$d file(s)</string>
+    <string name="already_uploaded">%1$s had already reached the server, so it stays there.</string>
     <string name="upload_media">Upload photos &amp; videos</string>
     <string name="upload_files">Upload files</string>
     <string name="scan_document">Scan document</string>
@@ -320,6 +321,8 @@
     <string name="server_never">Not yet</string>
     <string name="check_again">Check again</string>
     <string name="server_other_note">To use another server, log out in Account.</string>
+    <string name="photos_old_server_title">Photos needs a newer server</string>
+    <string name="photos_old_server_text">Update your Cloudy server to see all your pictures and videos here.</string>
     <string name="photos_empty_title">No photos or videos yet</string>
     <string name="photos_empty_text">Pictures and videos in your account show up here, newest first.</string>
     <string name="video_length">Video, %1$s</string>

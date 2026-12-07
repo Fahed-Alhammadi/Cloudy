@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -20,9 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,29 +59,34 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import io.cloudy.app.R
 import io.cloudy.app.Services
+import io.cloudy.app.data.ApiException
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.Live
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.util.Locale
 
 /** What the Photos tab showed last (all pages read so far and where the next starts): back at once on return. */
 private object PhotosCache {
-    var user: String? = null
+    /** Server and user it belongs to (Session.accountId): the same user id on another server is another account. */
+    var account: String? = null
     var items: List<FileNode>? = null
     var next: String? = null
 }
 
 /** The cached timeline, only when it belongs to the account signed in now. */
-private fun cachedPhotos(): List<FileNode>? = PhotosCache.items.takeIf { PhotosCache.user == Services.session.user.value?.id }
+private fun cachedPhotos(): List<FileNode>? = PhotosCache.items.takeIf { PhotosCache.account != null && PhotosCache.account == Services.session.accountId }
+
+/** Signed out: the timeline goes with the account. */
+fun forgetPhotos() { PhotosCache.account = null; PhotosCache.items = null; PhotosCache.next = null }
 
 private const val PAGE = 150
 
@@ -94,12 +102,18 @@ fun PhotosScreen(nav: NavController) {
     var items by remember { mutableStateOf(cachedPhotos()) }
     var next by remember { mutableStateOf(if (cachedPhotos() != null) PhotosCache.next else null) }
     var error by remember { mutableStateOf<String?>(null) }
+    /** The server has no /api/photos (before 2.6): Try again would not help. */
+    var unsupported by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
+    /** The next page failed: the end of the list offers Try again instead of a spinner. */
+    var moreFailed by remember { mutableStateOf(false) }
+    val account = remember { Services.session.accountId }
 
     fun keep(list: List<FileNode>, cursor: String?) {
+        if (account == null || account != Services.session.accountId) return // signed out (or in as someone else) meanwhile
         items = list; next = cursor
-        PhotosCache.user = Services.session.user.value?.id; PhotosCache.items = list; PhotosCache.next = cursor
+        PhotosCache.account = account; PhotosCache.items = list; PhotosCache.next = cursor
     }
     /** The first page again: replaces what is shown (later pages are read again as the list is scrolled). */
     suspend fun loadFirst() {
@@ -110,22 +124,25 @@ fun PhotosScreen(nav: NavController) {
             val tail = if (page.next != null && old.size > PAGE) old.drop(PAGE).filter { o -> page.items.none { it.id == o.id } } else emptyList()
             if (tail.isNotEmpty() && old.getOrNull(PAGE - 1)?.id == page.items.lastOrNull()?.id) keep(page.items + tail, next)
             else keep(page.items, page.next)
-            error = null
+            error = null; unsupported = false
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            if (items == null) error = e.message
+            if ((e as? ApiException)?.status == 404) unsupported = true
+            else if (items == null) error = e.message
         }
     }
     suspend fun loadMore() {
         val cursor = next ?: return
         if (loadingMore) return
         loadingMore = true
+        moreFailed = false
         try {
             val page = Services.api.photos(after = cursor, limit = PAGE)
             val seen = items.orEmpty().mapTo(HashSet()) { it.id }
             keep(items.orEmpty() + page.items.filter { it.id !in seen }, page.next)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            moreFailed = true
         } finally { loadingMore = false }
     }
     LaunchedEffect(Unit) { loadFirst() }
@@ -146,6 +163,8 @@ fun PhotosScreen(nav: NavController) {
             modifier = Modifier.padding(pad).fillMaxSize()) {
             val list = items
             when {
+                // Same words as the iPhone app.
+                unsupported && list == null -> EmptyState(Icons.Outlined.PhotoLibrary, stringResource(R.string.photos_old_server_text), stringResource(R.string.photos_old_server_title))
                 list == null && error != null -> EmptyState(Icons.Outlined.CloudOff, error!!, onRetry = { scope.launch { loadFirst() } })
                 list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 list.isEmpty() -> Box(Modifier.fillMaxSize()) {
@@ -165,7 +184,12 @@ fun PhotosScreen(nav: NavController) {
                             items(photos, key = { it.id }, contentType = { "photo" }) { node -> PhotoTile(node) { nav.navigate("preview/${node.id}") } }
                         }
                         if (next != null) item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
-                            Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
+                            Box(Modifier.fillMaxWidth().heightIn(min = 64.dp), contentAlignment = Alignment.Center) {
+                                if (moreFailed && !loadingMore) TextButton(onClick = { scope.launch { loadMore() } }) {
+                                    Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp)); Text(stringResource(R.string.try_again), Modifier.padding(start = 8.dp))
+                                }
+                                else CircularProgressIndicator(Modifier.size(24.dp))
+                            }
                         }
                     }
                 }

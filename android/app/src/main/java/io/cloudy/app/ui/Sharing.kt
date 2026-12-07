@@ -294,14 +294,27 @@ object SharingWork {
 
     private fun MutableMap<Long, Int>.bump(id: Long) { this[id] = (this[id] ?: 0) + 1 }
 
+    /** Signed out: nothing of the account stays (see Session.onSignOut). */
+    fun signedOut() {
+        creating.clear(); adding.clear(); updating.clear(); changes.clear()
+        linksMade.clear(); peopleAdded.clear(); passwordsSet.clear()
+        links = null
+        quick.values.forEach { it.cancel() }
+        quick.clear()
+    }
+
     private fun run(app: Context, node: Long, busy: MutableMap<Long, Unit>?, busyKey: Long = node, done: (() -> Unit)? = null, success: Int?, request: suspend () -> Unit) {
         busy?.put(busyKey, Unit)
+        val generation = Services.session.generation
         Services.appScope.launch {
             try {
                 request()
+                if (generation != Services.session.generation) return@launch // signed out meanwhile
                 done?.invoke()
                 success?.let { systemToast(app, app.getString(it)) }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (generation != Services.session.generation) return@launch
                 systemToast(app, e.message ?: app.getString(R.string.failed))
             }
             busy?.remove(busyKey)
@@ -380,6 +393,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
     var suggestions by remember { mutableStateOf<Sharees?>(null) }
     // A new link that needs a password and/or an end date first (this server's rules): its small form.
     var newLinkForm by rememberSaveable { mutableStateOf(false) }
+    // Link passwords are kept over a rotation only until they are sent: emptied once saved, cancelled or switched off.
     var newPassword by rememberSaveable { mutableStateOf("") }
     var newEnd by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     // The link whose password is being typed, and what was typed.
@@ -609,8 +623,8 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                             checked = sh.hasPassword || typing, enabled = !busy && !(rules.requirePassword && sh.hasPassword),
                             onDetail = if (sh.hasPassword && !typing && !busy) ({ passwordFor = sh.id; passwordText = "" }) else null) { on ->
                             if (on) { passwordFor = sh.id; passwordText = "" }
-                            else if (typing && !sh.hasPassword) passwordFor = null
-                            else { passwordFor = null; SharingWork.setPassword(app, node.id, sh, null) }
+                            else if (typing && !sh.hasPassword) { passwordFor = null; passwordText = "" }
+                            else { passwordFor = null; passwordText = ""; SharingWork.setPassword(app, node.id, sh, null) }
                         }
                         if (typing) {
                             val short = passwordText.isNotEmpty() && passwordText.length < 4
@@ -676,7 +690,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                        if (newLinkForm && links.isNotEmpty()) TextButton(onClick = { newLinkForm = false }) { Text(stringResource(R.string.cancel)) }
+                        if (newLinkForm && links.isNotEmpty()) TextButton(onClick = { newLinkForm = false; newPassword = "" }) { Text(stringResource(R.string.cancel)) }
                         Button(enabled = !creating && (!rules.requirePassword || newPassword.length >= 4), colors = cloudyButtonColors(), onClick = {
                             SharingWork.createLink(app, node.id, if (rules.requirePassword) newPassword else "", latest?.let { (newEnd ?: it).toString() }, false)
                         }) { Text(stringResource(R.string.create_link)) }

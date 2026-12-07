@@ -22,6 +22,19 @@ class Session(context: Context) {
 
     val isLoggedIn get() = token != null && _user.value != null
 
+    /**
+     * Goes up at every sign-in and sign-out. Work that started under one account compares it before it shows or
+     * keeps a result: an answer that arrives after signing out (and maybe in as someone else) is dropped.
+     */
+    @Volatile var generation = 0
+        private set
+
+    /** Forgets what the screens kept of the account (transfers, cached lists): set by the app, run on the main thread. */
+    var onSignOut: () -> Unit = {}
+
+    /** Server address and user id of the account signed in now (null when signed out): keys caches of one account. */
+    val accountId: String? get() = _user.value?.let { "${normalize(server)}|${it.id}" }
+
     private fun accountKey(server: String, userId: String) = "${normalize(server)}|$userId"
 
     /** The same server however it was typed: scheme and host in lower case, no default port, no trailing slash. */
@@ -46,6 +59,7 @@ class Session(context: Context) {
         prefs.getString("account", null).let { it != null && it.substringAfterLast('|') != userId }
 
     fun signIn(server: String, token: String, user: User) {
+        generation++
         this.server = server
         this.token = token
         prefs.edit().putString("server", server).putString("token", token).putString("user", json.encodeToString(user))
@@ -61,6 +75,8 @@ class Session(context: Context) {
     /** Forgets the token on this phone; returns it so the caller can revoke it on the server in the background. */
     fun signOut(): String? {
         val old = token
+        generation++
+        onSignOut()
         ListCache.clear()
         Connection.reset()
         token = null

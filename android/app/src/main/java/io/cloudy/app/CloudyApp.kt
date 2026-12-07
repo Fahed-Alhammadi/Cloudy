@@ -34,6 +34,7 @@ class CloudyApp : Application(), ImageLoaderFactory {
         // A rejected token (revoked under Devices on the web, account deleted) signs out, also when only a background
         // job (photo backup, offline sync) is running; set here so it never holds on to an old activity.
         val main = android.os.Handler(mainLooper)
+        Services.session.onSignOut = { io.cloudy.app.ui.forgetAccount() }
         Services.api.onUnauthorized = { main.post { if (Services.session.token != null) Services.session.signOut() } }
         if (Services.session.isLoggedIn) Jobs.schedule(this) // runs in the background
         // Load the small settings files now, off the UI thread, so screens never wait for the disk on first use.
