@@ -95,11 +95,13 @@ class CloudyColors(
     /** The fill of buttons, the FAB and switches (#2563EB in both modes). */
     val primaryFill: Color,
     val subtle: Color,
+    /** Behind a warning (Camera backup without photo access). */
+    val warningSoft: Color,
 )
 private val LightExtra = CloudyColors(T.successTextLight, T.warningTextLight, T.dangerTextLight, T.infoTextLight,
-    T.successFillLight, T.infoFillLight, T.primaryButtonLight, T.textSubtleLight)
+    T.successFillLight, T.infoFillLight, T.primaryButtonLight, T.textSubtleLight, T.warningSoftLight)
 private val DarkExtra = CloudyColors(T.successTextDark, T.warningTextDark, T.dangerTextDark, T.infoTextDark,
-    T.successFillDark, T.infoFillDark, T.primaryButtonDark, T.textSubtleDark)
+    T.successFillDark, T.infoFillDark, T.primaryButtonDark, T.textSubtleDark, T.warningSoftDark)
 val LocalCloudyColors = staticCompositionLocalOf { LightExtra }
 
 /** Cloudy's own colours (status text, fills) for the current theme. */

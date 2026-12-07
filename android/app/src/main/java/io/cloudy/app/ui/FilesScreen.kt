@@ -1,64 +1,48 @@
 package io.cloudy.app.ui
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.CheckBox
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.outlined.People
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.content.ClipData
-import android.net.Uri
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,32 +50,52 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.UploadFile
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -101,83 +105,84 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
-import androidx.navigation.NavController
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import io.cloudy.app.R
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
+import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.ApiException
-import io.cloudy.app.data.SafeName
-import androidx.compose.ui.res.stringResource
-import androidx.compose.material.icons.outlined.DocumentScanner
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
+import io.cloudy.app.data.BatchFile
+import io.cloudy.app.data.BatchPlan
+import io.cloudy.app.data.Connection
 import io.cloudy.app.data.FileNode
-import io.cloudy.app.data.NodeListing
-import io.cloudy.app.data.Live
 import io.cloudy.app.data.ListCache
+import io.cloudy.app.data.Live
+import io.cloudy.app.data.NodeListing
+import io.cloudy.app.data.SafeName
 import io.cloudy.app.data.Transfer
 import io.cloudy.app.data.Transfers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
+import java.io.File
+import java.io.IOException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.io.IOException
-import io.cloudy.app.data.BatchFile
-import io.cloudy.app.data.BatchPlan
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.ui.unit.Dp
-import androidx.compose.material.icons.outlined.History
+import kotlinx.coroutines.withContext
 
 /** Upload progress shown above the file list. */
 class UploadState {
@@ -599,7 +604,7 @@ suspend fun openExternally(context: Context, node: FileNode) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: Boolean, onChanged: () -> Unit) {
+fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: Boolean, onChanged: () -> Unit, pickRequest: MutableState<Boolean>? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
@@ -614,6 +619,10 @@ fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: B
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { startUpload(it) }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { startUpload(it) }
     val scan = rememberDocumentScanner { scanned = it }
+    // Asked from outside (the empty folder's "Upload files"): the same picker, once per tap.
+    if (pickRequest != null) LaunchedEffect(pickRequest.value) {
+        if (pickRequest.value) { pickRequest.value = false; pickFiles.launch(arrayOf("*/*")) }
+    }
 
     // The button moves up while a snackbar is shown under it (board 15), instead of being covered.
     val lift by animateDpAsState(if (Snacks.host.currentSnackbarData != null) 64.dp else 0.dp, label = "fab lift")
@@ -722,15 +731,20 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
     var listing by remember { mutableStateOf(ListCache.folder(folderId)) }
     var offlineMode by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    /** The last load failed for want of a connection (not an answer of the server). */
+    var noConnection by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     val viewPrefs = remember { ViewPrefs(context) }
     var grid by remember { mutableStateOf(viewPrefs.grid) }
     var sort by remember { mutableStateOf(viewPrefs.sort) }
+    /** "Upload files" in the empty folder: opens the + button's file picker. */
+    val pickFiles = remember { mutableStateOf(false) }
 
     /** The server can't be reached: show the folder as it was saved for offline use, if it was. */
     suspend fun unreachable(why: String?) {
         val cached = withContext(Dispatchers.IO) { Services.offline.cachedListing(folderId) }
+        noConnection = true
         if (cached != null) { listing = cached; offlineMode = true } else error = context.getString(R.string.offline_error, why ?: "")
     }
     suspend fun load() {
@@ -739,6 +753,7 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
             listing = l
             ListCache.putFolder(l)
             offlineMode = false
+            noConnection = false
             error = null
             withContext(Dispatchers.IO) { if (Services.offline.hasCachedListing(folderId)) Services.offline.cacheListing(l) }
         } catch (e: ApiException) {
@@ -783,15 +798,17 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
                     isRoot -> TabHeader(title, actions = actions)
                     else -> BackTopBar(title, nav, actions = actions)
                 }
-                SortRow(grid, sort, onGrid = { grid = it; viewPrefs.grid = it }, onSort = { sort = it; viewPrefs.sort = it },
+                // Nothing to sort in an empty folder (board 15b).
+                if (listing?.children?.isEmpty() != true) SortRow(grid, sort, onGrid = { grid = it; viewPrefs.grid = it }, onSort = { sort = it; viewPrefs.sort = it },
                     onSelectAll = selected?.onSelectAll)
             }
         },
-        floatingActionButton = { AddButton(folderId, title.ifEmpty { stringResource(R.string.tab_files) }, nav, visible = canEdit && !selecting, onChanged = reload) },
+        floatingActionButton = { AddButton(folderId, title.ifEmpty { stringResource(R.string.tab_files) }, nav, visible = canEdit && !selecting, onChanged = reload, pickRequest = pickFiles) },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            if (offlineMode) Text(stringResource(R.string.offline_mode), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
+            // The server can't be reached: say what is shown instead (board "offline").
+            if (offlineMode) OfflineBanner(stringResource(R.string.offline_banner_saved), onRetry = reload)
+            else if (error != null && listing != null) OfflineBanner(stringResource(R.string.offline_banner_stale), onRetry = reload)
             if (listing?.perm == "read") Text(stringResource(R.string.read_only_folder), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
             UploadBanner()
@@ -799,9 +816,15 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = refresh) {
                 val l = listing
                 val empty: @Composable () -> Unit = {
-                    EmptyState(Icons.Outlined.FolderOpen, stringResource(if (canEdit) R.string.empty_folder_tap else R.string.empty_folder))
+                    // Board 15b: the next step offered; the + button stays.
+                    if (canEdit) EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.empty_folder_add), title = stringResource(R.string.empty_folder_title),
+                        action = stringResource(R.string.upload_files), actionIcon = Icons.Outlined.FileUpload, onAction = { pickFiles.value = true })
+                    else EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.empty_folder_read_only), title = stringResource(R.string.empty_folder_title))
                 }
                 when {
+                    // No connection and no saved copy: say so plainly, and where the offline files are.
+                    error != null && l == null && noConnection -> EmptyState(Icons.Outlined.CloudOff, stringResource(R.string.offline_folder_text),
+                        title = stringResource(R.string.offline_title), onRetry = reload)
                     error != null && l == null -> EmptyState(Icons.Outlined.CloudOff, error!!, onRetry = reload)
                     l == null -> Loading()
                     l.children.isNullOrEmpty() -> empty()
@@ -1153,7 +1176,12 @@ fun NodeActions(
         // without a password or end date; else the sharing sheet, where those are filled in.
         "copylink" -> LaunchedEffect(node.id) {
             when (val r = SharingWork.quickLink(app, node).await()) {
-                is QuickLink.Url -> { copyText(context, r.url); act {} }
+                is QuickLink.Url -> {
+                    // A link made just now is news (the file is shared from now on): a snackbar says so on every version.
+                    copyText(context, r.url, say = !r.created)
+                    if (r.created) toast(app, app.getString(R.string.link_created_copied))
+                    act {}
+                }
                 QuickLink.NeedsSheet -> dialog = "share"
                 is QuickLink.Failed -> { onClose(); toast(app, r.message) }
             }
@@ -1214,13 +1242,63 @@ fun RecentScreen(nav: NavController) {
     }
 }
 
-/** Available offline (from Settings): the files and folders kept on this phone, on a screen of their own. */
+/** "Update now" on Available offline: one run at a time, in the app's scope (rotation and leaving the screen keep it). */
+object OfflineNow {
+    var running by mutableStateOf(false)
+        private set
+    /** Goes up after every run, so the screen counts again. */
+    var runs by mutableIntStateOf(0)
+        private set
+
+    fun start(context: Context) {
+        if (running) return
+        val app = context.applicationContext
+        running = true
+        Services.appScope.launch {
+            try {
+                val n = Services.offline.sync()
+                toast(app, if (n == 0) app.getString(R.string.offline_synced) else app.resources.getQuantityString(R.plurals.offline_n_updated, n, n))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                toast(app, e.message ?: app.getString(R.string.failed))
+            } finally { running = false; runs++ }
+        }
+    }
+}
+
+/**
+ * More → Available offline: what is kept on this phone (how much, and how much space), Update now, and the files and
+ * folders themselves. Without a connection a banner says the saved copies still open.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OfflineScreen(nav: NavController) {
+    val context = LocalContext.current
     val selection = remember { SelectionHost() }
+    val connection by Connection.state.collectAsStateWithLifecycle()
+    val count by produceState<Int?>(null, OfflineNow.runs) { Services.offline.ready(); value = Services.offline.pinned.size }
+    val bytes by produceState<Long?>(null, OfflineNow.runs) { value = withContext(Dispatchers.IO) { Services.offline.usedBytes() } }
     Scaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.available_offline), nav) }) { pad ->
-        NodeListContent(nav, "offline", Modifier.padding(pad), selection)
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            if (connection == Connection.State.OFFLINE) OfflineBanner(stringResource(R.string.offline_banner_files))
+            val n = count
+            if (n != null && n > 0) {
+                val colors = MaterialTheme.colorScheme
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp)).background(colors.surfaceContainer).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ColorTile(Icons.Outlined.DownloadForOffline, Color(0xFF0D9488))
+                    Column(Modifier.padding(start = 14.dp, end = 8.dp).weight(1f).semantics(mergeDescendants = true) { }) {
+                        Text(pluralStringResource(R.plurals.offline_n_items, n, n), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.offline_summary, formatSize(bytes ?: 0)), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                    OutlinedButton(enabled = !OfflineNow.running && connection != Connection.State.OFFLINE, onClick = { OfflineNow.start(context) }) {
+                        if (OfflineNow.running) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Text(stringResource(R.string.offline_sync_now))
+                    }
+                }
+            }
+            NodeListContent(nav, "offline", Modifier.weight(1f), selection)
+        }
     }
 }
 
@@ -1250,7 +1328,8 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
                 "offline" -> coroutineScope {
                     Services.offline.ready()
                     Services.offline.pinned.map { id ->
-                        async { runCatching { Services.api.node(id).node }.getOrNull() ?: Services.offline.savedNode(id) }
+                        // Without a connection: as last seen online. Folders used to drop out of the list (only files were known).
+                        async { runCatching { Services.api.node(id).node }.getOrNull() ?: withContext(Dispatchers.IO) { Services.offline.savedItem(id) } }
                     }.awaitAll().filterNotNull()
                 }
                 else -> emptyList()
@@ -1270,7 +1349,12 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
         val empty: @Composable () -> Unit = {
             if (kind == "favorites") EmptyState(Icons.Outlined.StarOutline, stringResource(R.string.favorites_empty_text), title = stringResource(R.string.favorites_empty_title))
             else if (kind == "recent") EmptyState(Icons.Outlined.History, stringResource(R.string.home_recent_empty), title = stringResource(R.string.recent_empty_title))
-            else EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.nothing_here))
+            else when (kind) {
+                "shared-in" -> EmptyState(Icons.Outlined.People, stringResource(R.string.shared_in_empty_text), title = stringResource(R.string.shared_in_empty_title))
+                "shared-out" -> EmptyState(Icons.Outlined.Share, stringResource(R.string.shared_out_empty_text), title = stringResource(R.string.shared_out_empty_title))
+                "offline" -> EmptyState(Icons.Outlined.DownloadForOffline, stringResource(R.string.offline_empty_text), title = stringResource(R.string.offline_empty_title))
+                else -> EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.nothing_here))
+            }
         }
         when {
             error != null && list == null -> EmptyState(Icons.Outlined.CloudOff, error!!) { scope.launch { load() } }
@@ -1326,7 +1410,7 @@ fun SearchScreen(nav: NavController) {
             when {
                 q.isNotBlank() && searched != q.trim() && shown.isEmpty() -> Loading()
                 error != null && q.isNotBlank() -> EmptyState(Icons.Outlined.CloudOff, error!!)
-                q.isNotBlank() && shown.isEmpty() -> EmptyState(Icons.Outlined.Search, stringResource(R.string.no_matches))
+                q.isNotBlank() && shown.isEmpty() -> EmptyState(Icons.Outlined.Search, stringResource(R.string.no_matches_text), title = stringResource(R.string.no_matches))
                 // Results include files shared with you: only your own can be renamed, moved or deleted (as in Favorites).
                 else -> NodeList(shown, nav, canModify = { it.owner == me?.id }, reload = { reloadKey++ }, scope = scope, host = selection,
                     subtitle = { it.path?.trim('/')?.ifEmpty { null } ?: filesLabel })

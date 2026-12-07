@@ -1,9 +1,9 @@
 package io.cloudy.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,9 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -90,6 +91,8 @@ private const val HOME_ROWS = 3
 @Composable
 fun HomeScreen(nav: NavController) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val connection by io.cloudy.app.data.Connection.state.collectAsStateWithLifecycle()
     var recent by remember { mutableStateOf(ListCache.list("home-recent")) }
     var favorites by remember { mutableStateOf(ListCache.list("home-favorites")) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -112,7 +115,8 @@ fun HomeScreen(nav: NavController) {
             error = null
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            if (recent == null) error = e.message
+            val offline = e is java.io.IOException || (e is ApiException && e.status in 502..504)
+            if (recent == null) error = if (offline) context.getString(R.string.offline_section) else e.message
         }
     }
     LaunchedEffect(Unit) { load() }
@@ -125,6 +129,10 @@ fun HomeScreen(nav: NavController) {
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } },
             modifier = Modifier.padding(pad).fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize().readableWidth(840.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                // No connection: what still works, above the cards (the Server card says "Offline" too).
+                if (connection == io.cloudy.app.data.Connection.State.OFFLINE) item(key = "offline", contentType = "offline") {
+                    OfflineBanner(stringResource(R.string.offline_banner_files), onRetry = reload)
+                }
                 item(key = "status", contentType = "status") { StatusCards(nav) }
                 item(key = "recent-head", contentType = "head") {
                     SectionHeader(stringResource(R.string.recent), onSeeAll = { nav.navigate("recent") }.takeIf { (recent?.size ?: 0) > 0 })
@@ -213,7 +221,14 @@ private fun StatusCards(nav: NavController) {
     val backup = rememberBackupStatus().line()
     val server = rememberServerLine()
     val transfers = rememberTransfersLine()
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+    // Very large text: one card per line (three side by side cut "Camera backup" to "Camer…").
+    if (LocalDensity.current.fontScale >= 1.5f) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatusCard(Icons.Outlined.PhotoCamera, stringResource(R.string.photo_backup), backup, Modifier.fillMaxWidth(), wide = true) { nav.navigate("backup") }
+        StatusCard(Icons.Outlined.SwapVert, stringResource(R.string.transfers), transfers, Modifier.fillMaxWidth(), wide = true) { nav.navigate("transfers") }
+        StatusCard(Icons.Outlined.Dns, stringResource(R.string.server), server, Modifier.fillMaxWidth(), wide = true) { nav.navigate("server") }
+    }
+    else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StatusCard(Icons.Outlined.PhotoCamera, stringResource(R.string.photo_backup), backup, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("backup") }
         StatusCard(Icons.Outlined.SwapVert, stringResource(R.string.transfers), transfers, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("transfers") }
@@ -222,22 +237,28 @@ private fun StatusCards(nav: NavController) {
 }
 
 @Composable
-private fun StatusCard(icon: ImageVector, title: String, status: StatusLine, modifier: Modifier, onClick: () -> Unit) {
+private fun StatusCard(icon: ImageVector, title: String, status: StatusLine, modifier: Modifier, wide: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // The card is one button: TalkBack reads its title and state ("Camera backup, Off").
     Card(onClick = onClick, modifier = modifier,
         shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, colors.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer)) {
-        Column(Modifier.padding(start = 12.dp, top = 12.dp, end = 8.dp, bottom = 12.dp)) {
+        val tile: @Composable () -> Unit = {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = colors.onSecondaryContainer, modifier = Modifier.size(22.dp))
             }
-            Text(title, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(status.icon, null, tint = status.color, modifier = Modifier.size(14.dp))
-                Text(status.text, Modifier.padding(start = 4.dp), color = status.color, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val texts: @Composable (Modifier) -> Unit = { m ->
+            Column(m) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) // "Camera backup" breaks in two with larger text
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(status.icon, null, tint = status.color, modifier = Modifier.size(14.dp))
+                    Text(status.text, Modifier.padding(start = 4.dp), color = status.color, style = MaterialTheme.typography.bodySmall,
+                        maxLines = if (wide) 2 else 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
+        if (wide) Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) { tile(); texts(Modifier.padding(start = 12.dp)) }
+        else Column(Modifier.padding(start = 12.dp, top = 12.dp, end = 8.dp, bottom = 12.dp)) { tile(); texts(Modifier.padding(top = 10.dp)) }
     }
 }

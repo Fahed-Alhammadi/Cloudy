@@ -1,29 +1,31 @@
 package io.cloudy.app.ui
 
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.draw.clip
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.background
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Pin
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -31,33 +33,36 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.cloudy.app.R
 import io.cloudy.app.Services
-import androidx.compose.ui.res.stringResource
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.material3.TextButton
 import io.cloudy.app.data.PrivateHost
 import io.cloudy.app.work.BackupSettings
 import io.cloudy.app.work.Jobs
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.LaunchedEffect
+import java.io.IOException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.IOException
 
 /**
  * Runs [work], trying again a few times when the connection itself failed (not when the server answered): on the
@@ -129,29 +134,36 @@ fun LoginScreen() {
         runCatching { Services.api.checkServer(if (url.contains("://")) url else "https://$url") }
     }
 
+    // Board 01: the mark and the name, "Log in" and one line on what to enter, the three fields with their icons,
+    // the button, then help for people without a server. No permission screen before it (store rules): the network
+    // question some phones ask comes from the address probe above.
     Scaffold { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
-            Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // The mark, the name and one line on what this is: the first thing a new user reads.
-                Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(painterResource(R.drawable.ic_cloudy_logo), null, modifier = Modifier.width(76.dp))
-                    Text("Cloudy", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
-                    Text(stringResource(R.string.login_tagline), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.padding(top = 32.dp).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.ic_cloudy_logo), null, modifier = Modifier.width(46.dp))
+                    Text("Cloudy", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
                 }
+                Text(stringResource(R.string.login_button), Modifier.padding(top = 36.dp).semantics { heading() }, style = MaterialTheme.typography.displaySmall)
+                Text(stringResource(R.string.login_intro), Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(server, { server = it }, label = { Text(stringResource(R.string.login_server)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
+                    leadingIcon = { Icon(Icons.Outlined.Language, null) },
+                    supportingText = { Text(stringResource(R.string.login_server_hint)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next))
                 OutlinedTextField(user, { user = it }, label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+                    leadingIcon = { Icon(Icons.Outlined.Person, null) },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
                 PasswordField(password, { password = it }, stringResource(R.string.login_password), Modifier.fillMaxWidth(),
                     imeAction = ImeAction.Go,
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) submit() }))
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) submit() }),
+                    leadingIcon = { Icon(Icons.Outlined.Lock, null) })
                 if (needCode) {
                     OutlinedTextField(code, { code = it }, label = { Text(stringResource(R.string.login_code)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = { Icon(Icons.Outlined.Pin, null) },
                         supportingText = { Text(stringResource(R.string.login_code_hint)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) submit() }))
@@ -166,20 +178,23 @@ fun LoginScreen() {
                         Text(shown[0], color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
                     }
                 }
-                Button(colors = cloudyButtonColors(), onClick = ::submit, enabled = !busy && user.isNotBlank() && password.isNotEmpty() && server.length > 8, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.login_button), style = MaterialTheme.typography.titleMedium)
+                Button(colors = cloudyButtonColors(), onClick = ::submit, enabled = !busy && user.isNotBlank() && password.isNotEmpty() && server.length > 8,
+                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = androidx.compose.ui.graphics.Color.White)
+                    else Text(stringResource(R.string.login_button), style = MaterialTheme.typography.titleMedium)
                 }
                 // Password reset by email happens on the web (the link in the email opens the browser anyway).
                 TextButton(enabled = server.length > 8, onClick = {
                     var url = server.trim().trimEnd('/')
                     if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$url/#/forgot"))) }
-                }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.login_forgot)) }
-                Text(stringResource(R.string.login_token_note),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.login_forgot)) }
+                Text(stringResource(R.string.login_token_note), Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 // Cloudy is a client for your own server: new users land here without one, so point them at the install guide.
-                TextButton(onClick = { openUrl(context, INSTALL_URL) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text(stringResource(R.string.login_no_server))
+                TextButton(onClick = { openUrl(context, INSTALL_URL) }, modifier = Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally)) {
+                    Text(stringResource(R.string.login_no_server), style = MaterialTheme.typography.titleSmall)
                 }
             }
         }

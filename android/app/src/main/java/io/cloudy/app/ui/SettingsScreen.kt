@@ -3,13 +3,19 @@ package io.cloudy.app.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -48,9 +54,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,11 +72,11 @@ import io.cloudy.app.Services
 import io.cloudy.app.data.AppLock
 import io.cloudy.app.work.BackupSettings
 import io.cloudy.app.work.Jobs
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.DateFormat
-import java.util.Date
 
 /** Storage used and the picture come only from `/api/me`: asked again when Settings or Account opens. */
 @Composable
@@ -77,9 +88,9 @@ internal fun RefreshAccount() = LaunchedEffect(Unit) {
 }
 
 /**
- * More → the account card: everything about the account in one place. The picture (tap to change or remove it)
- * and who is signed in where, the password and the signed-in devices, then Log out, and Delete account last, with
- * what it means under it (store rule: an account can be deleted from inside the app).
+ * More → the account card: everything about the account in one place, in More's style. The picture (tap to change
+ * or remove it), the name, who is signed in where and the storage, then the password and the signed-in devices, then
+ * Log out, and Delete account last with what it means under it (store rule: an account can be deleted in the app).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,41 +100,43 @@ fun AccountScreen(nav: NavController) {
     var deleteAccount by rememberSaveable { mutableStateOf(false) }
     RefreshAccount()
 
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.account)) },
-            navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                ProfilePicture(u, 88.dp)
-                Text(u?.displayName?.ifBlank { null } ?: u?.id ?: "", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    Scaffold(topBar = { BackTopBar(stringResource(R.string.account), nav) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 24.dp)) {
+            val colors = MaterialTheme.colorScheme
+            Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                ProfilePicture(u, 96.dp)
+                Text(u?.displayName?.ifBlank { null } ?: u?.id ?: "", Modifier.padding(top = 14.dp).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                u?.email?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            SettingsGroup {
+            // The details: a label and its value per row, like Server connection.
+            Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp)).background(colors.surfaceContainer)) {
                 @Composable
-                fun Detail(label: Int, value: String) = ListItem(colors = settingsRowColors(),
-                    overlineContent = { Text(stringResource(label)) }, headlineContent = { Text(value) })
-                val line = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                fun Detail(label: Int, value: String) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp)
+                    .semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(label), Modifier.weight(0.4f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    Text(value, Modifier.weight(0.6f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 Detail(R.string.username, u?.id ?: "")
-                HorizontalDivider(Modifier.padding(start = 16.dp), color = line)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
                 Detail(R.string.server, serverName())
-                HorizontalDivider(Modifier.padding(start = 16.dp), color = line)
-                // Without a quota there is no bar to draw: a line like the two above.
-                if (u?.quotaBytes == null) Detail(R.string.storage, stringResource(R.string.storage_used, formatSize(u?.used ?: 0)))
-                else Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(stringResource(R.string.storage), Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) { }) {
+                    Text(stringResource(R.string.storage), Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     StorageMeter(u)
                 }
             }
-            SettingsGroup {
-                SettingsEntry(stringResource(R.string.change_password), Icons.Outlined.Password, SettingColor.Orange) { nav.navigate("password") }
-                SettingsEntry(stringResource(R.string.devices), Icons.Outlined.Devices, SettingColor.Indigo) { nav.navigate("devices") }
-            }
-            SettingsGroup { SettingsDangerEntry(stringResource(R.string.log_out), Icons.AutoMirrored.Outlined.Logout) { confirmLogout = true } }
-            SettingsGroup { SettingsDangerEntry(stringResource(R.string.delete_account), Icons.Outlined.PersonRemove) { deleteAccount = true } }
-            Text(stringResource(R.string.delete_account_note), Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            AccountRow(Icons.Outlined.Password, TilePassword, stringResource(R.string.change_password)) { nav.navigate("password") }
+            AccountRow(Icons.Outlined.Devices, TileDevices, stringResource(R.string.devices)) { nav.navigate("devices") }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
+            AccountRow(Icons.AutoMirrored.Outlined.Logout, TileDanger, stringResource(R.string.log_out), danger = true) { confirmLogout = true }
+            AccountRow(Icons.Outlined.PersonRemove, TileDanger, stringResource(R.string.delete_account), danger = true) { deleteAccount = true }
+            Text(stringResource(R.string.delete_account_note), Modifier.padding(start = 72.dp, end = 24.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
     if (deleteAccount) DeleteAccountDialog { deleteAccount = false }
@@ -134,6 +147,22 @@ fun AccountScreen(nav: NavController) {
         Services.session.signOut()?.let { token -> Services.appScope.launch { Services.api.revoke(server, token) } }
     }
 }
+
+private val TilePassword = Color(0xFFEA580C)
+private val TileDevices = Color(0xFF4F46E5)
+/** White on it in both themes (the dark scheme's error is a light red). */
+private val TileDanger = Color(0xFFDC2626)
+
+/** An Account row like More's: a coloured tile, the title, an arrow; red for Log out and Delete account. */
+@Composable
+private fun AccountRow(icon: ImageVector, tile: Color, title: String, danger: Boolean = false, onClick: () -> Unit) =
+    ListItem(
+        modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
+        colors = settingsRowColors(),
+        leadingContent = { ColorTile(icon, tile) },
+        headlineContent = { Text(title, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
+        trailingContent = if (danger) null else ({ Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }),
+    )
 
 /**
  * Deletes the account and everything in it (App Store / Google Play rule: users can delete their account in the app).
@@ -183,84 +212,5 @@ fun DeleteAccountDialog(onDismiss: () -> Unit) {
             }) { Text(stringResource(R.string.delete_account), color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-/** Settings → Photo backup, in the same cards as Settings: the main switch, what and when, where to, then the one button. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun BackupScreen(nav: NavController) {
-    val context = LocalContext.current
-    val settings = remember { BackupSettings(context) }
-    // The switch stays on while the "existing photos" question is open; both survive rotation.
-    var enabled by rememberSaveable { mutableStateOf(settings.enabled) }
-    var wifiOnly by remember { mutableStateOf(settings.wifiOnly) }
-    var videos by remember { mutableStateOf(settings.includeVideos) }
-    var folder by remember { mutableStateOf(settings.folder) }
-    var askExisting by rememberSaveable { mutableStateOf(false) }
-    var permissionDenied by rememberSaveable { mutableStateOf(false) }
-
-    fun apply() {
-        settings.enabled = enabled; settings.wifiOnly = wifiOnly; settings.includeVideos = videos
-        settings.folder = folder.trim().ifEmpty { "Camera Uploads" }
-        Jobs.schedule(context)
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.all { it }) askExisting = true
-        else { enabled = false; permissionDenied = true }
-    }
-
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.photo_backup)) }, navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
-    }) { pad ->
-        Column(Modifier.padding(pad).imePadding().fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 16.dp)) {
-            val rows = settingsRowColors()
-            SettingsGroup {
-                ListItem(headlineContent = { Text(stringResource(R.string.backup_auto)) }, supportingContent = { Text(stringResource(R.string.backup_auto_summary)) },
-                    colors = rows,
-                    modifier = Modifier.toggleRow(enabled) { on ->
-                        if (on) {
-                            enabled = true
-                            if (Jobs.hasMediaPermission(context)) askExisting = true else permission.launch(Jobs.mediaPermissions())
-                        } else { enabled = false; apply() }
-                    },
-                    trailingContent = { Switch(enabled, onCheckedChange = null, colors = cloudySwitchColors()) })
-            }
-            SettingsGroup {
-                ListItem(headlineContent = { Text(stringResource(R.string.backup_videos)) }, colors = rows, modifier = Modifier.toggleRow(videos) { videos = it; apply() },
-                    trailingContent = { Switch(videos, onCheckedChange = null, colors = cloudySwitchColors()) })
-                ListItem(headlineContent = { Text(stringResource(R.string.backup_wifi)) }, colors = rows, modifier = Modifier.toggleRow(wifiOnly) { wifiOnly = it; apply() },
-                    trailingContent = { Switch(wifiOnly, onCheckedChange = null, colors = cloudySwitchColors()) })
-            }
-            SettingsGroup {
-                OutlinedTextField(folder, { folder = it; apply() }, label = { Text(stringResource(R.string.backup_folder)) }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp))
-            }
-            // The one filled button on the screen.
-            Button(colors = cloudyButtonColors(), enabled = enabled, onClick = {
-                apply(); Jobs.backupNow(context)
-                toast(context, context.getString(if (Jobs.waitsForWifi(context)) R.string.backup_waits_wifi else R.string.backup_started))
-            }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) { Text(stringResource(R.string.backup_now)) }
-            if (settings.lastRun > 0) Text(stringResource(R.string.backup_last_run, DateFormat.getDateTimeInstance().format(Date(settings.lastRun)), settings.lastResult),
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-        }
-    }
-    // Declined (or declined before, so Android no longer shows its dialog): say why and offer the app's settings.
-    if (permissionDenied) AlertDialog(
-        onDismissRequest = { permissionDenied = false },
-        title = { Text(stringResource(R.string.photo_backup)) },
-        text = { Text(stringResource(R.string.backup_permission_needed)) },
-        confirmButton = { TextButton(onClick = {
-            permissionDenied = false
-            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }
-        }) { Text(stringResource(R.string.open_settings)) } },
-        dismissButton = { TextButton(onClick = { permissionDenied = false }) { Text(stringResource(R.string.cancel)) } },
-    )
-    if (askExisting) AlertDialog(
-        onDismissRequest = {},
-        title = { Text(stringResource(R.string.backup_existing_title)) },
-        text = { Text(stringResource(R.string.backup_existing_text)) },
-        confirmButton = { TextButton(onClick = { askExisting = false; settings.lastAdded = 0; settings.failed = emptyMap(); apply(); Jobs.backupNow(context) }) { Text(stringResource(R.string.backup_upload_all)) } },
-        dismissButton = { TextButton(onClick = { askExisting = false; settings.lastAdded = System.currentTimeMillis() / 1000; settings.failed = emptyMap(); apply() }) { Text(stringResource(R.string.backup_only_new)) } },
     )
 }

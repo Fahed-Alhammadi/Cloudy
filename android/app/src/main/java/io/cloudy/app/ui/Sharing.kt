@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,8 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -81,9 +83,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -101,16 +104,16 @@ import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.Share
 import io.cloudy.app.data.Sharees
 import io.cloudy.app.data.SharingRules
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------- Shared tab
 
@@ -253,14 +256,15 @@ private fun SharedLinks(nav: NavController) {
 // ---------------------------------------------------------------- sharing one file or folder
 
 /** Puts a link on the clipboard. Android 13 and later say so themselves; older versions get a short message. */
-fun copyText(context: Context, text: String) {
+fun copyText(context: Context, text: String, say: Boolean = true) {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.public_link), text))
-    if (Build.VERSION.SDK_INT < 33) systemToast(context, context.getString(R.string.link_copied))
+    if (say && Build.VERSION.SDK_INT < 33) systemToast(context, context.getString(R.string.link_copied))
 }
 
 /** What "Copy link" in a file's actions found: a link to copy, a sheet to fill in first, or why it can't. */
 sealed interface QuickLink {
-    class Url(val url: String) : QuickLink
+    /** [created]: the link was made just now (the snackbar says so). */
+    class Url(val url: String, val created: Boolean = false) : QuickLink
     data object NeedsSheet : QuickLink
     class Failed(val message: String) : QuickLink
 }
@@ -338,7 +342,7 @@ object SharingWork {
                 else -> {
                     val made = Services.api.createLink(node.id, null)
                     changes.bump(node.id)
-                    made.url?.let { QuickLink.Url(Services.api.url(it)) } ?: QuickLink.NeedsSheet
+                    made.url?.let { QuickLink.Url(Services.api.url(it), created = true) } ?: QuickLink.NeedsSheet
                 }
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -473,8 +477,10 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                 thumbContent = if (checked) { { Icon(Icons.Filled.Check, null, Modifier.size(SwitchDefaults.IconSize)) } } else null)
         }
 
-    // Fully open at once: half-open, the forms would sit under the keyboard. No wider than Material's 640 dp on tablets.
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))) {
+    // Fully open at once: half-open, the forms would sit under the keyboard. 640 dp wide on tablets (Material), 1040 dp with two columns on large windows.
+    val twoColumns = windowSize().width >= 840.dp
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        sheetMaxWidth = if (twoColumns) 1040.dp else BottomSheetDefaults.SheetMaxWidth) {
         val focus = LocalFocusManager.current // the sheet's own (it is a window of its own), to put the keyboard away
         LaunchedEffect(linksMade) {
             if (linksMade > linksSeen) { newLinkForm = false; newPassword = ""; newEnd = null; focus.clearFocus() }
@@ -508,165 +514,183 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
             val links = list.orEmpty().filter { it.type == "link" }
             val people = list.orEmpty().filter { it.type != "link" }
 
-            // ---- people and groups
-            Heading(R.string.people_and_groups)
-            OutlinedTextField(target, { target = it }, Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.add_people_or_groups)) }, singleLine = true, shape = RoundedCornerShape(8.dp),
-                leadingIcon = { Icon(Icons.Outlined.PersonAdd, null) },
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
-            // People with their picture, then groups; five at most. Not the one already in the field.
-            val typed = target.trim()
-            val users = suggestions?.users.orEmpty().filter { it.id != typed }.take(5)
-            users.forEach { u ->
-                Row(Modifier.fillMaxWidth().clickable { target = u.id }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(u.displayName.ifBlank { u.id }, 32.dp, u.id, u.avatar)
-                    Text(if (u.displayName.isBlank()) u.id else "${u.displayName} (${u.id})", Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            suggestions?.groups.orEmpty().filter { "group:${it.id}" != typed }.take(5 - users.size).forEach { g ->
-                Row(Modifier.fillMaxWidth().clickable { target = "group:${g.id}" }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Groups, null) }
-                    Text(stringResource(R.string.group_name, g.id), Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            // Who is being added may view or edit; Share sends it (disabled meanwhile: a second tap would share twice).
-            if (target.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                AccessButton(canEdit, enabled = true, who = target.trim(), onEdit = { canEdit = it }, onRemove = null)
-                Button(onClick = { SharingWork.shareWith(app, node.id, target.trim(), canEdit) }, enabled = !adding, colors = cloudyButtonColors(),
-                    modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.share)) }
-            }
-            // The owner first: you, or whoever shared it with you.
-            val ownerIsMe = node.owner.isEmpty() || node.owner == me?.id
-            val ownerName = if (ownerIsMe) me?.displayName?.ifBlank { null } ?: me?.id ?: "" else node.ownerName ?: node.owner
-            PersonRow({ Avatar(ownerName, 40.dp, if (ownerIsMe) me?.id else node.owner, if (ownerIsMe) me?.avatar else node.ownerAvatar) },
-                if (ownerIsMe) stringResource(R.string.name_you, ownerName) else ownerName, if (ownerIsMe) me?.id ?: "" else node.owner) {
-                Text(stringResource(R.string.owner), Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            people.forEach { sh ->
-                val group = sh.type == "group"
-                val name = if (group) sh.shareWith ?: "" else sh.shareWithName?.ifBlank { null } ?: sh.shareWith ?: ""
-                PersonRow(
-                    leading = {
-                        if (group) Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.Groups, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        else Avatar(name, 40.dp, sh.shareWith, sh.shareWithAvatar)
-                    },
-                    title = name,
-                    detail = if (group) stringResource(R.string.group) else sh.shareWith ?: "",
-                ) {
-                    AccessButton(sh.canEdit, enabled = sh.id !in SharingWork.updating, who = name,
-                        onEdit = { SharingWork.setEdit(app, node.id, sh, it) }, onRemove = { stopping = sh })
-                }
-            }
-
-            HorizontalDivider(Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-            // ---- public links
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Heading(R.string.public_link, Modifier.weight(1f))
-                if (rules.publicLinks && links.isNotEmpty() && !newLinkForm) TextButton(enabled = !creating, onClick = {
-                    if (rules.requirePassword || latest != null) newLinkForm = true
-                    else SharingWork.createLink(app, node.id, "", null, false)
-                }, modifier = Modifier.padding(top = 12.dp)) {
-                    Icon(Icons.Outlined.Add, null, Modifier.size(20.dp)); Text(stringResource(R.string.new_link), Modifier.padding(start = 8.dp))
-                }
-            }
-            if (!rules.publicLinks) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(stringResource(R.string.links_off), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            val card = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).padding(16.dp)
-            links.forEach { sh ->
-                val busy = sh.id in SharingWork.updating
-                val url = sh.url?.let { Services.api.url(it) }
-                Column(card) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.Link, null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                        Column(Modifier.padding(start = 16.dp)) {
-                            Text(url?.let(::shortUrl) ?: stringResource(R.string.public_link), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(stringResource(if (sh.canEdit) R.string.link_view_upload else if (node.isDir) R.string.link_view_folder else R.string.link_view_file),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+            // People on one side and links on the other on wide windows: stacked, a 10" tablet on its side had to scroll.
+            val peopleSection: @Composable () -> Unit = {
+                // ---- people and groups
+                Heading(R.string.people_and_groups)
+                OutlinedTextField(target, { target = it }, Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(R.string.add_people_or_groups)) }, singleLine = true, shape = RoundedCornerShape(8.dp),
+                    leadingIcon = { Icon(Icons.Outlined.PersonAdd, null) },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+                // People with their picture, then groups; five at most. Not the one already in the field.
+                val typed = target.trim()
+                val users = suggestions?.users.orEmpty().filter { it.id != typed }.take(5)
+                users.forEach { u ->
+                    Row(Modifier.fillMaxWidth().clickable { target = u.id }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(u.displayName.ifBlank { u.id }, 32.dp, u.id, u.avatar)
+                        Text(if (u.displayName.isBlank()) u.id else "${u.displayName} (${u.id})", Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    HorizontalDivider(Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    // Password: on → a field and Save; set → "Change". Required by the server: it stays on.
-                    val typing = passwordFor == sh.id
-                    LinkOption(stringResource(R.string.password),
-                        stringResource(if (sh.hasPassword && !typing) R.string.link_password_change else if (rules.requirePassword) R.string.link_password_required else R.string.link_password_detail),
-                        checked = sh.hasPassword || typing, enabled = !busy && !(rules.requirePassword && sh.hasPassword),
-                        onDetail = if (sh.hasPassword && !typing && !busy) ({ passwordFor = sh.id; passwordText = "" }) else null) { on ->
-                        if (on) { passwordFor = sh.id; passwordText = "" }
-                        else if (typing && !sh.hasPassword) passwordFor = null
-                        else { passwordFor = null; SharingWork.setPassword(app, node.id, sh, null) }
+                }
+                suggestions?.groups.orEmpty().filter { "group:${it.id}" != typed }.take(5 - users.size).forEach { g ->
+                    Row(Modifier.fillMaxWidth().clickable { target = "group:${g.id}" }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Groups, null) }
+                        Text(stringResource(R.string.group_name, g.id), Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (typing) {
-                        val short = passwordText.isNotEmpty() && passwordText.length < 4
-                        // Shown as typed: it has to be passed on to whoever gets the link. The password keyboard keeps it out of suggestions.
-                        val field = remember { androidx.compose.ui.focus.FocusRequester() }
-                        LaunchedEffect(sh.id) { runCatching { field.requestFocus() } } // the keyboard comes up with the field
+                }
+                // Who is being added may view or edit; Share sends it (disabled meanwhile: a second tap would share twice).
+                if (target.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                    AccessButton(canEdit, enabled = true, who = target.trim(), onEdit = { canEdit = it }, onRemove = null)
+                    Button(onClick = { SharingWork.shareWith(app, node.id, target.trim(), canEdit) }, enabled = !adding, colors = cloudyButtonColors(),
+                        modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.share)) }
+                }
+                // The owner first: you, or whoever shared it with you.
+                val ownerIsMe = node.owner.isEmpty() || node.owner == me?.id
+                val ownerName = if (ownerIsMe) me?.displayName?.ifBlank { null } ?: me?.id ?: "" else node.ownerName ?: node.owner
+                PersonRow({ Avatar(ownerName, 40.dp, if (ownerIsMe) me?.id else node.owner, if (ownerIsMe) me?.avatar else node.ownerAvatar) },
+                    if (ownerIsMe) stringResource(R.string.name_you, ownerName) else ownerName, if (ownerIsMe) me?.id ?: "" else node.owner) {
+                    Text(stringResource(R.string.owner), Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                people.forEach { sh ->
+                    val group = sh.type == "group"
+                    val name = if (group) sh.shareWith ?: "" else sh.shareWithName?.ifBlank { null } ?: sh.shareWith ?: ""
+                    PersonRow(
+                        leading = {
+                            if (group) Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Groups, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            else Avatar(name, 40.dp, sh.shareWith, sh.shareWithAvatar)
+                        },
+                        title = name,
+                        detail = if (group) stringResource(R.string.group) else sh.shareWith ?: "",
+                    ) {
+                        AccessButton(sh.canEdit, enabled = sh.id !in SharingWork.updating, who = name,
+                            onEdit = { SharingWork.setEdit(app, node.id, sh, it) }, onRemove = { stopping = sh })
+                    }
+                }
+
+            }
+            val linksSection: @Composable () -> Unit = {
+                // ---- public links
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Heading(R.string.public_link, Modifier.weight(1f))
+                    if (rules.publicLinks && links.isNotEmpty() && !newLinkForm) TextButton(enabled = !creating, onClick = {
+                        if (rules.requirePassword || latest != null) newLinkForm = true
+                        else SharingWork.createLink(app, node.id, "", null, false)
+                    }, modifier = Modifier.padding(top = 12.dp)) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(20.dp)); Text(stringResource(R.string.new_link), Modifier.padding(start = 8.dp))
+                    }
+                }
+                if (!rules.publicLinks) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.links_off), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                val card = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).padding(16.dp)
+                links.forEach { sh ->
+                    val busy = sh.id in SharingWork.updating
+                    val url = sh.url?.let { Services.api.url(it) }
+                    Column(card) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(passwordText, { passwordText = it }, Modifier.weight(1f).focusRequester(field), label = { Text(stringResource(R.string.link_password_new)) },
-                                singleLine = true, isError = short, shape = RoundedCornerShape(8.dp),
-                                supportingText = { Text(stringResource(R.string.link_password_short)) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-                            TextButton(enabled = passwordText.length >= 4 && !busy, onClick = { SharingWork.setPassword(app, node.id, sh, passwordText) },
-                                modifier = Modifier.padding(start = 4.dp, bottom = 16.dp)) { Text(stringResource(R.string.save)) }
+                            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Link, null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Column(Modifier.padding(start = 16.dp)) {
+                                Text(url?.let(::shortUrl) ?: stringResource(R.string.public_link), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(stringResource(if (sh.canEdit) R.string.link_view_upload else if (node.isDir) R.string.link_view_folder else R.string.link_view_file),
+                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
-                    }
-                    // End date: on → the latest day the rules allow, else a week; the day opens the calendar.
-                    val end = sh.expiresAt?.let { runCatching { Instant.parse(it).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull() }
-                    LinkOption(stringResource(R.string.expiry_date),
-                        end?.let { stringResource(R.string.link_stops_after, it.format(dayFormat)) } ?: stringResource(R.string.link_expiry_off),
-                        checked = end != null, enabled = !busy && !(latest != null && end != null),
-                        onDetail = if (end != null && !busy) ({ pickDay(end) { SharingWork.setExpiry(app, node.id, sh, it.toString()) } }) else null) { on ->
-                        SharingWork.setExpiry(app, node.id, sh, if (on) (latest ?: today.plusDays(7)).toString() else null)
-                    }
-                    // Folders: visitors may add files (unless the administrator turned that off).
-                    if (node.isDir) LinkOption(stringResource(R.string.link_allow_upload), stringResource(R.string.link_upload_detail), sh.canEdit,
-                        enabled = !busy && (rules.uploadLinks || sh.canEdit)) { SharingWork.setEdit(app, node.id, sh, it) }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { stopping = sh }, enabled = !busy) {
-                            Text(stringResource(R.string.delete_link), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+                        HorizontalDivider(Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        // Password: on → a field and Save; set → "Change". Required by the server: it stays on.
+                        val typing = passwordFor == sh.id
+                        LinkOption(stringResource(R.string.password),
+                            stringResource(if (sh.hasPassword && !typing) R.string.link_password_change else if (rules.requirePassword) R.string.link_password_required else R.string.link_password_detail),
+                            checked = sh.hasPassword || typing, enabled = !busy && !(rules.requirePassword && sh.hasPassword),
+                            onDetail = if (sh.hasPassword && !typing && !busy) ({ passwordFor = sh.id; passwordText = "" }) else null) { on ->
+                            if (on) { passwordFor = sh.id; passwordText = "" }
+                            else if (typing && !sh.hasPassword) passwordFor = null
+                            else { passwordFor = null; SharingWork.setPassword(app, node.id, sh, null) }
                         }
-                        Spacer(Modifier.weight(1f))
-                        url?.let { u ->
-                            IconButton(onClick = { shareText(context, u) }) { Icon(Icons.Outlined.Share, stringResource(R.string.send_link)) }
-                            Button(onClick = { copyText(context, u) }, colors = cloudyButtonColors(), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                                Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)); Text(stringResource(R.string.copy_link), Modifier.padding(start = 8.dp))
+                        if (typing) {
+                            val short = passwordText.isNotEmpty() && passwordText.length < 4
+                            // Shown as typed: it has to be passed on to whoever gets the link. The password keyboard keeps it out of suggestions.
+                            val field = remember { androidx.compose.ui.focus.FocusRequester() }
+                            LaunchedEffect(sh.id) { runCatching { field.requestFocus() } } // the keyboard comes up with the field
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(passwordText, { passwordText = it }, Modifier.weight(1f).focusRequester(field), label = { Text(stringResource(R.string.link_password_new)) },
+                                    singleLine = true, isError = short, shape = RoundedCornerShape(8.dp),
+                                    supportingText = { Text(stringResource(R.string.link_password_short)) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                                TextButton(enabled = passwordText.length >= 4 && !busy, onClick = { SharingWork.setPassword(app, node.id, sh, passwordText) },
+                                    modifier = Modifier.padding(start = 4.dp, bottom = 16.dp)) { Text(stringResource(R.string.save)) }
+                            }
+                        }
+                        // End date: on → the latest day the rules allow, else a week; the day opens the calendar.
+                        val end = sh.expiresAt?.let { runCatching { Instant.parse(it).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull() }
+                        LinkOption(stringResource(R.string.expiry_date),
+                            end?.let { stringResource(R.string.link_stops_after, it.format(dayFormat)) } ?: stringResource(R.string.link_expiry_off),
+                            checked = end != null, enabled = !busy && !(latest != null && end != null),
+                            onDetail = if (end != null && !busy) ({ pickDay(end) { SharingWork.setExpiry(app, node.id, sh, it.toString()) } }) else null) { on ->
+                            SharingWork.setExpiry(app, node.id, sh, if (on) (latest ?: today.plusDays(7)).toString() else null)
+                        }
+                        // Folders: visitors may add files (unless the administrator turned that off).
+                        if (node.isDir) LinkOption(stringResource(R.string.link_allow_upload), stringResource(R.string.link_upload_detail), sh.canEdit,
+                            enabled = !busy && (rules.uploadLinks || sh.canEdit)) { SharingWork.setEdit(app, node.id, sh, it) }
+                        // Very large text: Copy link and Delete link get a line each (side by side, Copy link broke in two).
+                        val deleteButton: @Composable () -> Unit = {
+                            TextButton(onClick = { stopping = sh }, enabled = !busy) {
+                                Text(stringResource(R.string.delete_link), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                        val big = LocalDensity.current.fontScale >= 1.5f
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!big) deleteButton()
+                            Spacer(Modifier.weight(1f))
+                            url?.let { u ->
+                                IconButton(onClick = { shareText(context, u) }) { Icon(Icons.Outlined.Share, stringResource(R.string.send_link)) }
+                                Button(onClick = { copyText(context, u) }, colors = cloudyButtonColors(), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                                    Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)); Text(stringResource(R.string.copy_link), Modifier.padding(start = 8.dp), maxLines = 1)
+                                }
+                            }
+                        }
+                        if (big) deleteButton()
+                    }
+                }
+                // No link yet, or another one that needs a password or end date first.
+                if (rules.publicLinks && list != null && (links.isEmpty() || newLinkForm)) Column(card) {
+                    Text(stringResource(if (links.isEmpty()) R.string.link_none else R.string.new_link), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.link_anyone_detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val short = newPassword.isNotEmpty() && newPassword.length < 4
+                    if (rules.requirePassword || latest != null) {
+                        Text(stringResource(R.string.link_rules), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (rules.requirePassword) OutlinedTextField(newPassword, { newPassword = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                            label = { Text(stringResource(R.string.password)) }, singleLine = true, isError = short, shape = RoundedCornerShape(8.dp),
+                            supportingText = { Text(stringResource(R.string.link_password_short)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                        latest?.let { last ->
+                            val day = newEnd ?: last
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { pickDay(day) { newEnd = it } }, verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.link_stops_after, day.format(dayFormat)), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
-                }
-            }
-            // No link yet, or another one that needs a password or end date first.
-            if (rules.publicLinks && list != null && (links.isEmpty() || newLinkForm)) Column(card) {
-                Text(stringResource(if (links.isEmpty()) R.string.link_none else R.string.new_link), style = MaterialTheme.typography.bodyLarge)
-                Text(stringResource(R.string.link_anyone_detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val short = newPassword.isNotEmpty() && newPassword.length < 4
-                if (rules.requirePassword || latest != null) {
-                    Text(stringResource(R.string.link_rules), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (rules.requirePassword) OutlinedTextField(newPassword, { newPassword = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
-                        label = { Text(stringResource(R.string.password)) }, singleLine = true, isError = short, shape = RoundedCornerShape(8.dp),
-                        supportingText = { Text(stringResource(R.string.link_password_short)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-                    latest?.let { last ->
-                        val day = newEnd ?: last
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { pickDay(day) { newEnd = it } }, verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.link_stops_after, day.format(dayFormat)), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                        }
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                        if (newLinkForm && links.isNotEmpty()) TextButton(onClick = { newLinkForm = false }) { Text(stringResource(R.string.cancel)) }
+                        Button(enabled = !creating && (!rules.requirePassword || newPassword.length >= 4), colors = cloudyButtonColors(), onClick = {
+                            SharingWork.createLink(app, node.id, if (rules.requirePassword) newPassword else "", latest?.let { (newEnd ?: it).toString() }, false)
+                        }) { Text(stringResource(R.string.create_link)) }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                    if (newLinkForm && links.isNotEmpty()) TextButton(onClick = { newLinkForm = false }) { Text(stringResource(R.string.cancel)) }
-                    Button(enabled = !creating && (!rules.requirePassword || newPassword.length >= 4), colors = cloudyButtonColors(), onClick = {
-                        SharingWork.createLink(app, node.id, if (rules.requirePassword) newPassword else "", latest?.let { (newEnd ?: it).toString() }, false)
-                    }) { Text(stringResource(R.string.create_link)) }
-                }
+            }
+            if (twoColumns) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) { peopleSection() }
+                Spacer(Modifier.width(32.dp))
+                Column(Modifier.weight(1f)) { linksSection() }
+            } else {
+                peopleSection()
+                HorizontalDivider(Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                linksSection()
             }
         }
     }

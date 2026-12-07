@@ -23,23 +23,24 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -209,7 +210,7 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
                 TABS.forEach { t ->
                     val selected = t.route == currentTab
                     NavigationBarItem(selected = selected, icon = { Icon(if (selected) t.selectedIcon else t.icon, null) },
-                        label = { Text(stringResource(t.label), maxLines = 1) }, onClick = { select(t.route) },
+                        label = { Text(stringResource(t.label), maxLines = 1, style = cappedText(MaterialTheme.typography.labelMedium)) }, onClick = { select(t.route) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
                             selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.secondaryContainer))
                 }
@@ -225,11 +226,12 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
                 exit = shrinkHorizontally(tween(NAV_MS, easing = NavEasing)) + fadeOut(tween(NAV_MS / 2))) {
                 NavigationRail(containerColor = MaterialTheme.colorScheme.background,
                     windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) {
-                    Spacer(Modifier.weight(1f))
+                    // At the top, as on board 14 (they used to sit in the middle of the edge).
+                    Spacer(Modifier.height(12.dp))
                     TABS.forEach { t ->
                         val selected = t.route == currentTab
                         NavigationRailItem(selected = selected, icon = { Icon(if (selected) t.selectedIcon else t.icon, null) },
-                            label = { Text(stringResource(t.label), maxLines = 1) }, onClick = { select(t.route) },
+                            label = { Text(stringResource(t.label), maxLines = 1, style = cappedText(MaterialTheme.typography.labelMedium)) }, onClick = { select(t.route) },
                             colors = NavigationRailItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
                                 selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.secondaryContainer))
                     }

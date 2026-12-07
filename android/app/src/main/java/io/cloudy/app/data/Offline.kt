@@ -68,6 +68,12 @@ class Offline(context: Context, private val api: Api) {
     /** The node as last seen online, if its content is on the device: lets the app open it without network. */
     fun savedNode(id: Long): FileNode? = state.nodes[id]?.takeIf { localFile(it) != null }
 
+    /**
+     * A pinned file or folder as last seen online, when it can be opened without network: a file with its content
+     * here, a folder with its saved listing. Reads the disk (folders): call it off the UI thread.
+     */
+    fun savedItem(id: Long): FileNode? = state.nodes[id]?.takeIf { if (it.isDir) hasCachedListing(id) else localFile(it) != null }
+
     fun hasCachedListing(id: Long): Boolean = File(root, "dirs/$id.json").exists()
 
     fun cachedListing(id: Long): NodeListing? =
