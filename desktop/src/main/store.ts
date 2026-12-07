@@ -4,7 +4,7 @@ import { app, safeStorage } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { packState, unpackState, type SyncState } from './sync.ts';
+import { packState, unpackState, type Activity, type SyncState } from './sync.ts';
 import { parseSettings, MIGRATED_ID, type Account, type Settings } from './accounts.ts';
 
 export type { Account, Settings };
@@ -104,3 +104,24 @@ export const loadState = async (id: string) => unpackState(await readJson<unknow
 export const saveState = (id: string, s: SyncState) => writeJson(stateName(id), packState(s));
 /** After any save still in flight, so a late write cannot bring the old state back. */
 export const clearState = (id: string) => queued(stateName(id), () => rm(file(stateName(id)), { force: true }));
+
+/** What happened in an account, newest first (the window's Activity page). */
+const activityName = (id: string) => `activity-${id}.json`;
+export const loadActivity = async (id: string): Promise<Activity[]> => {
+  const raw = await readJson<unknown>(activityName(id));
+  return Array.isArray(raw) ? raw.filter((x): x is Activity => !!x && typeof x.time === 'number' && typeof x.path === 'string' && typeof x.kind === 'string') : [];
+};
+export const saveActivity = (id: string, list: Activity[]) => writeJson(activityName(id), list);
+export const clearActivity = (id: string) => queued(activityName(id), () => rm(file(activityName(id)), { force: true }));
+
+/** Files edited in two places whose two copies are both kept, until someone decides (the window's Conflicts page). */
+export interface Conflict { path: string; copy: string; time: number }
+const conflictsName = (id: string) => `conflicts-${id}.json`;
+/** null: no file yet (an account from before Conflicts existed). */
+export const loadConflicts = async (id: string): Promise<Conflict[] | null> => {
+  const raw = await readJson<unknown>(conflictsName(id));
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((x): x is Conflict => !!x && typeof x.path === 'string' && typeof x.copy === 'string' && typeof x.time === 'number');
+};
+export const saveConflicts = (id: string, list: Conflict[]) => writeJson(conflictsName(id), list);
+export const clearConflicts = (id: string) => queued(conflictsName(id), () => rm(file(conflictsName(id)), { force: true }));

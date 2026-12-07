@@ -20,6 +20,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { ApiError, isNetworkError, type Api, type RemoteNode } from './api.ts';
+import { compileRules, type Rules } from './ignore.ts';
 
 /**
  * What both sides looked like after the last sync (`size`/`mtime`/`ino` local, `id`/`etag`/`rmtime` server).
@@ -45,8 +46,25 @@ export type Phase = 'idle' | 'syncing' | 'paused' | 'offline' | 'error' | 'auth'
 /** `code`: set for problems that stop the whole cycle (SyncError codes), so the app can explain them. */
 export interface Status { phase: Phase; done: number; total: number; current?: string; lastSync?: number; error?: string; code?: string }
 export type ActivityKind = 'uploaded' | 'downloaded' | 'deleted-local' | 'deleted-remote' | 'moved' | 'conflict' | 'folder';
-export interface Activity { time: number; path: string; kind: ActivityKind }
+/** `size`: a file that went up or down; `from`: where a moved item was; `copy`: the name ours was kept under. */
+export interface Activity { time: number; path: string; kind: ActivityKind; size?: number; from?: string; copy?: string }
+/** What is synced, for the app's overview: files and bytes in the sync state, per top-level item too. `busy`: items
+ * the running pass still works on; `problems`: items that could not be synced. */
+export interface FolderStats { dir: boolean; items: number; bytes: number; busy: number; problems: number }
+/** `top`: each top-level item; `sub`: for each folder asked for (Sync folders page, opened rows), its direct items. */
+export interface Summary { files: number; bytes: number; top: Record<string, FolderStats>; sub: Record<string, Record<string, FolderStats>> }
 export interface Problem { path: string; message: string }
+/** A file going up or down: in this pass (waiting, active) or lately (failed, cancelled, done). `done`: bytes so far;
+ * `rate`: bytes per second; `batch`: sent with other small files in one request (no progress, no cancel). */
+export interface Transfer {
+  path: string; up: boolean; size: number; done: number; state: 'waiting' | 'active' | 'failed' | 'cancelled' | 'done';
+  started?: number; ended?: number; rate?: number; error?: string; batch?: boolean;
+}
+/** What the Transfers page shows; long lists are cut (`count` and `bytes` are for the whole group). */
+export interface TransferList {
+  active: Transfer[]; waiting: { list: Transfer[]; count: number; bytes: number }; failed: Transfer[];
+  done: { list: Transfer[]; count: number }; limit: number;
+}
 /** What the file manager shows on an item (Finder badges): in sync, waiting or being synced, or not synced (a problem). */
 export type Badge = 'synced' | 'syncing' | 'error';
 
@@ -55,6 +73,8 @@ export interface EngineOptions {
   root: string;
   rootId: number;
   excluded?: string[];
+  /** The user's ignore rules (see ignore.ts): never synced in either direction, nothing deleted for them. */
+  ignore?: string[];
   state?: SyncState | null;
   saveState(s: SyncState): Promise<void>;
   /** Moves a local file or folder to the computer's trash. */
@@ -73,7 +93,7 @@ export interface EngineOptions {
   live?: boolean;
 }
 
-type MessageKey = 'case' | 'windowsName' | 'spaces' | 'noParent' | 'locked' | 'badName' | 'incomplete' | 'outside';
+type MessageKey = 'case' | 'windowsName' | 'spaces' | 'noParent' | 'locked' | 'badName' | 'incomplete' | 'outside' | 'cancelled';
 const MESSAGES: Record<MessageKey, string> = {
   case: 'Another item has the same name with different upper/lower case',
   windowsName: 'The name is not allowed on Windows',
@@ -83,6 +103,7 @@ const MESSAGES: Record<MessageKey, string> = {
   locked: 'The file is in use by another program',
   incomplete: 'The download was incomplete. It is tried again.',
   outside: 'Its folder links to a place outside the sync folder',
+  cancelled: 'Cancelled. It waits until you choose Retry.',
 };
 
 /** Raised for problems that stop the whole cycle (as opposed to one file). */
@@ -183,6 +204,7 @@ const MASS_DELETE = 100;
 const MASS_DELETE_ALWAYS = 1000;
 /** Downloads/uploads at once. */
 const TRANSFERS = 6;
+const TRANSFER_OPS = new Set<string>(['upload', 'download', 'compare', 'conflict']);
 /** Server requests at once for listings, new folders and deletions (small, latency-bound requests). */
 const REQUESTS = 8;
 /** Local folders read at once (each folder's entries are lstat'ed in parallel). */
@@ -373,8 +395,19 @@ export class SyncEngine extends EventEmitter {
   private badgeFold: { pass: number; map: Map<string, string> } | null = null;
   /** Finished passes (sync() calls), so lookups built during one are rebuilt for the next. */
   private passes = 0;
+  /** This pass's uploads and downloads by path (waiting or active); the ones that ended lately, newest first. */
+  private xfers = new Map<string, Transfer & { sig?: AbortSignal; ctl?: AbortController; seen?: [number, number]; moved?: boolean }>();
+  private ended: Transfer[] = [];
+  /** Files whose transfer was cancelled: left alone (and listed as not synced) until Retry or the next start. */
+  private held = new Set<string>();
   /** `excluded` as of the start of the running cycle (see isExcluded). */
   private cycleExcluded: string[] | null = null;
+  /** The ignore rules, and those as of the start of the running cycle (the walk and the scan must agree). */
+  private rules: Rules;
+  private cycleRules: Rules | null = null;
+  /** Per rule, what the last full scan of this computer's folder left out (top-most items only: an ignored folder
+   * counts once, nothing inside it is read). */
+  ignoredHere = new Map<string, { items: number; dirs: number }>();
 
   constructor(o: EngineOptions) {
     super();
@@ -383,6 +416,7 @@ export class SyncEngine extends EventEmitter {
     this.root = o.root;
     this.rootId = o.rootId;
     this.excluded = o.excluded ?? [];
+    this.rules = compileRules(o.ignore ?? []);
     this.platform = o.platform ?? process.platform;
     this.caseInsensitive = this.platform === 'darwin' || this.platform === 'win32';
     // A state for another account or folder, or one that is damaged, is not used: an empty base is always safe
@@ -456,7 +490,7 @@ export class SyncEngine extends EventEmitter {
     if (this.stopped) return;
     if (rel === null) { this.fullScan = true; this.schedule(1500); return; }
     if (path.sep !== '/') rel = rel.split(path.sep).join('/');
-    if (!rel || isIgnored(nameOf(rel))) return;
+    if (!rel || isIgnored(nameOf(rel)) || this.rules.covers(rel)) return; // npm install in an ignored folder: no cycles
     const f = this.foldPath(rel);
     this.dirtyDirs.add(parentOf(f));
     this.dirtyDirs.add(f); // a folder of its own: read it too (it is new, or something in it changed)
@@ -583,6 +617,9 @@ export class SyncEngine extends EventEmitter {
         this.problemBadges();
       } while (this.again && !this.paused && !this.stopped);
       if (!this.paused && !this.stopped) {
+        // Failures fixed since (or gone: deleted, excluded) leave the Transfers list; cancelled files stay problems.
+        const still = new Set(this.problems.map((x) => x.path));
+        this.ended = this.ended.filter((t) => t.state === 'done' || still.has(t.path));
         this.clearRetry(); // it worked: the next failure starts with the short wait again
         this.setStatus({ phase: 'idle', done: 0, total: 0, current: undefined, lastSync: Date.now(), error: undefined, code: undefined });
       }
@@ -596,6 +633,8 @@ export class SyncEngine extends EventEmitter {
       else { this.setStatus({ phase: 'error', current: undefined, error: msg, code: e instanceof SyncError ? e.code : undefined }); this.retryLater(); }
     } finally {
       this.clearBusy(); // whatever was left (aborted, offline) waits for the next pass: shown as not yet synced
+      this.xfers.clear();
+      this.emit('transfers');
       this.passes++;
       this.running = false;
       this.inflight = null;
@@ -621,6 +660,107 @@ export class SyncEngine extends EventEmitter {
     this.failures = 0;
   }
 
+  // ---------------------------------------------------------------- transfers (the window's Transfers page)
+
+  /** The server's id of a synced item ("" = the sync folder itself); undefined when it is not synced (yet). */
+  nodeId(rel: string): number | undefined {
+    return rel ? this.state.base[rel]?.id : this.rootId;
+  }
+
+  /** What is going up or down now, what waits, what failed and what was done today. */
+  transfers(max = 100): TransferList {
+    const plain = ({ sig, ctl, seen, moved, ...t }: Transfer & { sig?: unknown; ctl?: unknown; seen?: unknown; moved?: unknown }): Transfer => ({ ...t });
+    const active: Transfer[] = [];
+    const waiting: Transfer[] = [];
+    const cancelled: Transfer[] = []; // cancelled while waiting: listed with the failed ones
+    let waitingBytes = 0;
+    let waitingCount = 0;
+    for (const t of this.xfers.values()) {
+      if (t.state === 'active') active.push(plain(t));
+      else if (t.state === 'cancelled') cancelled.push(plain(t));
+      else if (t.state === 'waiting') {
+        waitingCount++;
+        waitingBytes += t.size;
+        if (waiting.length < max) waiting.push(plain(t));
+      }
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const done = this.ended.filter((t) => t.state === 'done' && (t.ended ?? 0) >= today.getTime());
+    return {
+      active,
+      waiting: { list: waiting, count: waitingCount, bytes: waitingBytes },
+      failed: [...cancelled, ...this.ended.filter((t) => t.state !== 'done' && !this.xfers.has(t.path))],
+      done: { list: done.slice(0, max), count: done.length },
+      limit: TRANSFERS,
+    };
+  }
+
+  /** Stops the upload or download of `p` (one that waits never starts); the file waits until Retry. */
+  cancelTransfer(p: string): boolean {
+    const t = this.xfers.get(p);
+    if (!t || t.batch || (t.state !== 'waiting' && t.state !== 'active')) return false;
+    this.held.add(p);
+    const running = t.state === 'active';
+    t.state = 'cancelled';
+    t.error = this.msg('cancelled');
+    if (running) t.ctl?.abort(new Error(t.error));
+    this.emit('transfers');
+    return true;
+  }
+
+  /** Tries `p` again (or every failed and cancelled file): it is taken off the list and synced now. */
+  retryTransfers(p?: string): void {
+    if (p == null) this.held.clear();
+    else this.held.delete(p);
+    this.ended = this.ended.filter((t) => t.state === 'done' || (p != null && t.path !== p));
+    this.emit('transfers');
+    this.schedule(0);
+  }
+
+  clearCompleted(): void {
+    this.ended = this.ended.filter((t) => t.state !== 'done');
+    this.emit('transfers');
+  }
+
+  private endTransfer(p: string, state: 'done' | 'failed' | 'cancelled', error?: string): void {
+    const t = this.xfers.get(p);
+    if (!t) return;
+    this.xfers.delete(p);
+    // Nothing went over the network (the same content was already there, only the time changed): not a transfer.
+    if (state === 'done' && !t.moved) return void this.emit('transfers');
+    const { sig, ctl, seen, moved, ...out } = t;
+    out.state = state;
+    out.ended = Date.now();
+    if (state === 'done') { out.done = out.size; delete out.error; }
+    if (error) out.error = error;
+    delete out.rate;
+    this.ended = [out, ...this.ended.filter((x) => x.path !== p)].slice(0, 500);
+    this.emit('transfers');
+  }
+
+  /** The bytes of `p`'s transfer so far, from the API (its speed is averaged over half-second steps). */
+  private progress(p: string): ((bytes: number) => void) | undefined {
+    const t = this.xfers.get(p);
+    if (!t) return undefined;
+    return (bytes) => {
+      t.moved = true;
+      const now = Date.now();
+      if (!t.seen) t.seen = [now, bytes];
+      else if (now - t.seen[0] >= 500) {
+        const r = ((bytes - t.seen[1]) * 1000) / (now - t.seen[0]);
+        t.rate = t.rate == null ? r : t.rate * 0.6 + r * 0.4;
+        t.seen = [now, bytes];
+      }
+      t.done = bytes;
+    };
+  }
+
+  /** Aborts when the engine stops or pauses, or when this one transfer is cancelled. */
+  private signalFor(p: string): AbortSignal {
+    return this.xfers.get(p)?.sig ?? this.abort.signal;
+  }
+
   // ---------------------------------------------------------------- badges (Finder)
 
   /**
@@ -630,13 +770,72 @@ export class SyncEngine extends EventEmitter {
    * (ignored names, excluded folders, items the scan leaves alone).
    */
   badge(rel: string): Badge | null {
-    if (rel && (isIgnored(nameOf(rel)) || this.isExcluded(rel))) return null;
+    if (rel && (isIgnored(nameOf(rel)) || this.isExcluded(rel) || this.rules.covers(rel) || this.rules.match(nameOf(rel), true))) return null;
     const key = this.badgeKey(rel);
     if (this.problemPaths.has(key)) return 'error'; // before "left alone": a name the server refuses is both
     if (rel && this.isUnknown(rel)) return null;
     if (this.busy.has(key) || this.busyBelow.has(key)) return 'syncing';
     if (!key) return this.signedOut || this.status.phase === 'auth' || this.status.phase === 'error' ? 'error' : 'synced';
     return Object.hasOwn(this.state.base, key) ? 'synced' : 'syncing';
+  }
+
+  /** Counts what the sync state holds (one pass over it; the app asks only while its window shows the numbers). */
+  summary(open: string[] = []): Summary {
+    const top: Summary['top'] = {};
+    const sub: Summary['sub'] = {};
+    for (const o of open) sub[o] = {};
+    let files = 0;
+    let bytes = 0;
+    // Where `k` counts: its top-level item, and the item right below each opened folder it is inside.
+    const slots = (k: string): { map: Record<string, FolderStats>; name: string; self: boolean }[] => {
+      const out = [{ map: top, name: k.includes('/') ? k.slice(0, k.indexOf('/')) : k, self: !k.includes('/') }];
+      for (const o of open) {
+        if (!under(k, o)) continue;
+        const rest = k.slice(o.length + 1);
+        const i = rest.indexOf('/');
+        out.push({ map: sub[o], name: i < 0 ? rest : rest.slice(0, i), self: i < 0 });
+      }
+      return out;
+    };
+    for (const [k, e] of Object.entries(this.state.base)) {
+      if (!e.dir) { files++; bytes += e.size; }
+      for (const { map, name, self } of slots(k)) {
+        const t = (map[name] ??= { dir: true, items: 0, bytes: 0, busy: 0, problems: 0 });
+        if (self) t.dir = e.dir;
+        else t.items++;
+        if (!e.dir) t.bytes += e.size;
+      }
+    }
+    const mark = (p: string, field: 'busy' | 'problems') => { for (const { map, name } of slots(p)) if (map[name]) map[name][field]++; };
+    for (const p of this.busy) mark(p, 'busy');
+    for (const { path: p } of this.problems) mark(p, 'problems');
+    return { files, bytes, top, sub };
+  }
+
+  /**
+   * After "Stop syncing" with "Also remove the files from this computer" (the engine is stopped): everything that is
+   * exactly as last synced goes to the Trash; new, edited or unreadable files stay, with the folders holding them.
+   * Returns how many files stayed. The sync folder itself stays.
+   */
+  async removeLocalCopies(): Promise<{ kept: number }> {
+    let kept = 0;
+    const visit = async (rel: string): Promise<void> => {
+      const file = this.full(rel);
+      const st = await lstat(file).catch(() => null);
+      if (!st) return;
+      if (await this.localTreeUnchanged(rel)) {
+        try { await this.o.trash(file); return; } catch { /* in use: keep what is inside */ }
+        if (!st.isDirectory()) { kept++; return; }
+      }
+      if (!st.isDirectory()) { kept++; return; }
+      let names: string[];
+      try { names = await readdir(file); } catch { kept++; return; }
+      for (const n of names) if (!IGNORED.test(n)) await visit(`${rel}/${n}`);
+    };
+    let names: string[] = [];
+    try { names = await readdir(this.root); } catch { return { kept }; }
+    for (const n of names) if (!IGNORED.test(n)) await visit(n);
+    return { kept };
   }
 
   /** `rel` as the state spells it: Finder passes the name on disk, which can differ in Unicode form or case. */
@@ -699,8 +898,8 @@ export class SyncEngine extends EventEmitter {
     this.emit('status', this.status);
   }
 
-  private log(p: string, kind: ActivityKind): void {
-    const a = { time: Date.now(), path: p, kind };
+  private log(p: string, kind: ActivityKind, extra?: Pick<Activity, 'size' | 'from' | 'copy'>): void {
+    const a: Activity = { time: Date.now(), path: p, kind, ...extra };
     this.activity = [a, ...this.activity].slice(0, 100);
     this.emit('activity', a);
   }
@@ -796,6 +995,21 @@ export class SyncEngine extends EventEmitter {
     this.schedule(0);
   }
 
+  /**
+   * New ignore rules. Items they now leave out are simply no longer synced (forgotten, never deleted on either side);
+   * items they no longer leave out are compared like a first sync. Everything is read again.
+   */
+  setIgnore(list: string[]): void {
+    this.rules = compileRules([...list]);
+    this.fullScan = true;
+    this.schedule(0);
+  }
+
+  /** Left out by the ignore rules in force for this cycle. */
+  private ruled(name: string, dir: boolean): boolean {
+    return (this.cycleRules ?? this.rules).match(name, dir) !== null;
+  }
+
   private async removeExcluded(): Promise<void> {
     for (const e of this.pendingRemove.splice(0)) {
       if (!this.excluded.includes(e) || !Object.keys(this.state.base).some((k) => k === e || under(k, e))) continue;
@@ -855,6 +1069,7 @@ export class SyncEngine extends EventEmitter {
       return await this.cycleInner();
     } finally {
       this.cycleExcluded = null;
+      this.cycleRules = null;
     }
   }
 
@@ -867,6 +1082,7 @@ export class SyncEngine extends EventEmitter {
     this.baseIndex = null;
     this.dirNames.clear();
     this.cycleExcluded = this.excluded; // setExcluded replaces the array, so this one stays as it is
+    this.cycleRules = this.rules;
     const now = Date.now();
     for (const [k, w] of this.selfWrites) if (!w.busy && w.until < now) this.selfWrites.delete(k);
     await this.probeFs();
@@ -985,7 +1201,7 @@ export class SyncEngine extends EventEmitter {
       const seen = new Map<string, string>();
       for (const c of children) {
         const p = rel ? `${rel}/${c.name}` : c.name;
-        if (isIgnored(c.name) || this.isExcluded(p)) continue;
+        if (isIgnored(c.name) || this.isExcluded(p) || this.ruled(c.name, c.isDir)) continue;
         const bad = this.checkName(c.name);
         if (bad) { this.problem(p, bad); this.markUnknown(p); continue; }
         if (this.caseInsensitive) {
@@ -1025,6 +1241,8 @@ export class SyncEngine extends EventEmitter {
     this.dirtyDirs = new Set();
     const old = this.dirCache;
     const cache = new Map<string, Listing>();
+    const hits = full ? new Map<string, { items: number; dirs: number }>() : null;
+    const rules = this.cycleRules ?? this.rules;
     const stats = { full, read: 0, dirs: 0 };
     const read = async (dir: string, diskRel: string, ino: number): Promise<Listing> => {
       stats.read++;
@@ -1036,7 +1254,18 @@ export class SyncEngine extends EventEmitter {
         if (/^\.cloudy-tmp-/i.test(name)) { await rm(path.join(dir, name), { force: true }).catch(() => {}); continue; } // left by a crash
         if (!isIgnored(name)) names.push(name);
       }
-      return { full: dir, ino, names, stats: await lstatAll(dir, names) };
+      const st0 = await lstatAll(dir, names);
+      if (!rules.list.length) return { full: dir, ino, names, stats: st0 };
+      const keep: string[] = [];
+      const keepStats: Listing['stats'] = [];
+      names.forEach((name, i) => {
+        const st = st0[i];
+        const isDir = !!st && st !== 'other' && st.dir;
+        const rule = rules.match(name, isDir);
+        if (!rule) { keep.push(name); keepStats.push(st); return; }
+        if (hits) { const h = hits.get(rule) ?? { items: 0, dirs: 0 }; if (isDir) h.dirs++; else h.items++; hits.set(rule, h); }
+      });
+      return { full: dir, ino, names: keep, stats: keepStats };
     };
     try {
       const rootIno = (await lstat(this.root)).ino;
@@ -1097,6 +1326,7 @@ export class SyncEngine extends EventEmitter {
     }
     this.dirCache = cache;
     this.lastScan = stats;
+    if (hits) this.ignoredHere = hits;
     return local;
   }
 
@@ -1322,7 +1552,7 @@ export class SyncEngine extends EventEmitter {
           if (!r.dir) Object.assign(base[m.to], { etag: r.etag, rmtime: r.mtime });
         }
         done.add(m.from);
-        this.log(m.to, 'moved');
+        this.log(m.to, 'moved', { from: m.from });
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) throw e;
         if (isNetworkError(e)) throw e;
@@ -1425,8 +1655,16 @@ export class SyncEngine extends EventEmitter {
 
     if (this.paused || this.stopped) return false; // paused while the question was open ("keep the files" is remembered)
 
-    const work = ops.filter((o) => o.op !== 'forget');
+    const work = ops.filter((o) => o.op !== 'forget' && !(TRANSFER_OPS.has(o.op) && this.held.has(o.p)));
     for (const o of ops) if (o.op === 'forget') this.forget(o.p);
+    for (const o of ops) if (TRANSFER_OPS.has(o.op) && this.held.has(o.p)) this.problem(o.p, this.msg('cancelled'));
+    this.xfers.clear();
+    for (const o of work) {
+      if (!TRANSFER_OPS.has(o.op)) continue;
+      const up = o.op === 'upload';
+      this.xfers.set(o.p, { path: o.p, up, size: (up ? local.get(o.p)?.size : remote.get(o.p)?.size) ?? 0, done: 0, state: 'waiting' });
+    }
+    this.emit('transfers');
     this.flushForget();
     let done = 0;
     let again = false;
@@ -1438,17 +1676,41 @@ export class SyncEngine extends EventEmitter {
     if (marked.size) this.emit('badges', [...marked]);
     const run = async (o: { op: Op; p: string }) => {
       if (this.paused || this.stopped || fatal) return;
+      const t = this.xfers.get(o.p);
+      if (t?.state === 'cancelled') { // cancelled while it waited
+        this.endTransfer(o.p, 'cancelled');
+        this.problem(o.p, this.msg('cancelled'));
+        this.setBusy(o.p, false);
+        this.setStatus({ done: ++done });
+        return;
+      }
+      if (t) {
+        t.state = 'active';
+        t.started = Date.now();
+        t.batch = false; // a file a batch handed back
+        t.ctl = new AbortController();
+        t.sig = AbortSignal.any([this.abort.signal, t.ctl.signal]);
+        this.emit('transfers');
+      }
       this.setStatus({ current: o.p });
       const writes = o.op === 'mkdirLocal' || o.op === 'download' || o.op === 'compare' || o.op === 'conflict' || o.op === 'deleteLocal'
         ? this.beginWrite([o.p]) : null;
       try {
         if (await this.execute(o.op, o.p, local.get(o.p), remote.get(o.p), remote, local)) again = true;
         if (o.op !== 'record' && o.op !== 'mkdirLocal' && o.op !== 'deleteLocal') serverErrors = 0; // those never ask the server
+        this.endTransfer(o.p, 'done');
       } catch (e: any) {
-        if (this.paused || this.stopped) return; // aborted on purpose
-        if (isFatal(e)) { fatal ??= e; return; }
-        if (isServerError(e) && ++serverErrors >= SERVER_ERRORS) { fatal ??= e; return; }
-        this.problem(o.p, e?.code === 'EBUSY' || e?.code === 'EPERM' ? this.msg('locked') : e?.message ?? String(e));
+        if ((t?.state as Transfer['state'] | undefined) === 'cancelled') { // cancelled while it ran (state changed meanwhile): nothing of it was kept (see fetchTemp, Api.upload)
+          this.endTransfer(o.p, 'cancelled');
+          this.problem(o.p, this.msg('cancelled'));
+        } else {
+          if (this.paused || this.stopped) return; // aborted on purpose
+          if (isFatal(e)) { fatal ??= e; return; }
+          if (isServerError(e) && ++serverErrors >= SERVER_ERRORS) { fatal ??= e; return; }
+          const message = e?.code === 'EBUSY' || e?.code === 'EPERM' ? this.msg('locked') : e?.message ?? String(e);
+          this.problem(o.p, message);
+          this.endTransfer(o.p, 'failed', message);
+        }
       } finally {
         if (writes) await this.endWrite(writes);
         this.setBusy(o.p, false);
@@ -1470,6 +1732,9 @@ export class SyncEngine extends EventEmitter {
       if (this.paused || this.stopped || fatal) return;
       if (ops.length === 1) return run(ops[0]);
       this.setStatus({ current: ops[0].p });
+      const started = Date.now();
+      for (const o of ops) { const t = this.xfers.get(o.p); if (t) { t.state = 'active'; t.started = started; } }
+      this.emit('transfers');
       let singles: Work[];
       try {
         const r = await this.uploadMany(ops.map((o) => o.p), remote, local);
@@ -1485,7 +1750,10 @@ export class SyncEngine extends EventEmitter {
         singles = ops; // refused as a whole (no batch route after all, a failing server): each file on its own
       }
       for (const o of ops) {
-        if (singles.includes(o)) continue;
+        if (singles.includes(o)) { const t = this.xfers.get(o.p); if (t) t.state = 'waiting'; continue; }
+        const t = this.xfers.get(o.p);
+        if (t) t.moved = true;
+        this.endTransfer(o.p, 'done');
         this.setBusy(o.p, false);
         this.setStatus({ done: ++done });
       }
@@ -1508,6 +1776,7 @@ export class SyncEngine extends EventEmitter {
         bytes += size;
       }
       if (cur.length) batches.push(cur);
+      for (const b of batches) if (b.length > 1) for (const o of b) { const t = this.xfers.get(o.p); if (t) t.batch = true; }
       const batched = new Set(small);
       units = [...batches, ...transfers.filter((o) => !batched.has(o))];
     }
@@ -1530,13 +1799,13 @@ export class SyncEngine extends EventEmitter {
     return parentOf(p) ? `${parentOf(p)}/${out}` : out;
   }
 
-  /** Moves the local `p` aside under a conflict name that is free (rename would replace an earlier copy). */
-  private async keepAside(p: string): Promise<void> {
+  /** Moves the local `p` aside under a conflict name that is free (rename would replace an earlier copy); its path. */
+  private async keepAside(p: string): Promise<string> {
     for (let n = 1; n < 1000; n++) {
       const c = this.conflictName(p, n);
       if (await lstat(this.full(c)).catch(() => null)) continue;
       await rename(this.full(p), this.full(c));
-      return;
+      return c;
     }
     throw new Error('No free name for a conflicted copy');
   }
@@ -1559,7 +1828,7 @@ export class SyncEngine extends EventEmitter {
     if (!(await this.insideRoot(p))) throw new Error(this.msg('outside'));
     const tmp = this.tmpFor(p);
     try {
-      await this.api.download(r.id, tmp, this.abort.signal);
+      await this.api.download(r.id, tmp, this.signalFor(p), this.progress(p));
       // A short file must never replace a good one (a connection cut that the HTTP stack did not report, or the file
       // changed on the server since the listing: the next cycle gets the new one).
       if ((await lstat(tmp)).size !== r.size) throw new Error(this.msg('incomplete'));
@@ -1581,8 +1850,7 @@ export class SyncEngine extends EventEmitter {
     const now = await lstat(dest).catch(() => null);
     let kept = false;
     if (now && (!scanned || !now.isFile() || now.size !== scanned.size || Math.floor(now.mtimeMs) !== scanned.mtime)) {
-      await this.keepAside(p);
-      this.log(p, 'conflict');
+      this.log(p, 'conflict', { copy: await this.keepAside(p) });
       kept = true;
     }
     await rename(tmp, dest);
@@ -1633,7 +1901,7 @@ export class SyncEngine extends EventEmitter {
       // As after a single upload: the size/mtime from before reading; if the file changed meanwhile, the next pass sends it again.
       this.setBase(p, { dir: false, id: n.id, etag: n.etag, rmtime: n.mtime, size: before.size, mtime: Math.floor(before.mtimeMs), ino: before.ino });
       this.spell(p, local.get(p)?.name ?? nameOf(p));
-      this.log(p, 'uploaded');
+      this.log(p, 'uploaded', { size: before.size });
       const after = await lstat(this.full(p)).catch(() => null);
       if (after && (after.size !== before.size || Math.floor(after.mtimeMs) !== Math.floor(before.mtimeMs))) again = true;
     }
@@ -1683,13 +1951,13 @@ export class SyncEngine extends EventEmitter {
           this.spell(p, l?.name ?? nameOf(p));
           return false;
         }
-        const up = await this.api.upload(parentId, nameOf(p), this.full(p), before.size, this.abort.signal);
+        const up = await this.api.upload(parentId, nameOf(p), this.full(p), before.size, this.signalFor(p), this.progress(p));
         // Servers from 1.16 answer the last chunk with the whole node; older ones only with its id.
         const n = up.etag && up.mtime ? up : (await this.api.node(up.id)).node;
         // The size/mtime from before the upload: if the file changed meanwhile, the next pass uploads it again.
         this.setBase(p, { dir: false, id: n.id, etag: n.etag, rmtime: n.mtime, size: before.size, mtime: Math.floor(before.mtimeMs), ino: before.ino });
         this.spell(p, l?.name ?? nameOf(p));
-        this.log(p, 'uploaded');
+        this.log(p, 'uploaded', { size: before.size });
         const after = await lstat(this.full(p)).catch(() => null);
         return !!after && (after.size !== before.size || Math.floor(after.mtimeMs) !== Math.floor(before.mtimeMs));
       }
@@ -1700,7 +1968,7 @@ export class SyncEngine extends EventEmitter {
         try {
           const { kept, disk } = await this.place(p, tmp, l);
           await this.record(p, r!, disk);
-          this.log(p, 'downloaded');
+          this.log(p, 'downloaded', { size: r!.size });
           return kept;
         } finally {
           await rm(tmp, { force: true });
@@ -1721,10 +1989,10 @@ export class SyncEngine extends EventEmitter {
             await this.record(p, r!, l?.name);
             return false;
           }
-          await this.keepAside(p);
+          const copy = await this.keepAside(p);
           await rename(tmp, this.full(p));
           await this.record(p, r!);
-          this.log(p, 'conflict');
+          this.log(p, 'conflict', { copy });
           return true;
         } finally {
           await rm(tmp, { force: true });
@@ -1740,7 +2008,7 @@ export class SyncEngine extends EventEmitter {
           const tmp = await this.fetchTemp(p, r);
           try {
             const { kept } = await this.place(p, tmp, undefined);
-            if (!kept) this.log(p, 'downloaded'); // ours was removed meanwhile: nothing to keep
+            if (!kept) this.log(p, 'downloaded', { size: r.size }); // ours was removed meanwhile: nothing to keep
             this.forget(p); // only now: if ours could not be renamed (in use), the state stays as it was
             await this.record(p, r);
           } finally {
@@ -1748,9 +2016,9 @@ export class SyncEngine extends EventEmitter {
           }
           return true;
         }
-        await this.keepAside(p);
+        const copy = await this.keepAside(p);
         this.forget(p);
-        this.log(p, 'conflict');
+        this.log(p, 'conflict', { copy });
         return true;
       }
 
