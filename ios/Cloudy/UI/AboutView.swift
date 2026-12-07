@@ -14,7 +14,7 @@ private let feedbackURL = URL(string: "https://github.com/Fahed-Alhammadi/Cloudy
 /// Opens the App Store's review sheet (6826676331 = the app's App Store Connect id for io.cloudy.app).
 private let rateURL = URL(string: "https://apps.apple.com/app/id6826676331?action=write-review")!
 
-/// Settings → About Cloudy. One bold element: the website's night-sky panel with the logo, name, copyright line (the README's
+/// More → About Cloudy. One bold element: the website's night-sky panel with the logo, name, copyright line (the README's
 /// footer) and version; below it Help, Send feedback and Rate Cloudy, then the website and the privacy policy.
 struct AboutView: View {
     var body: some View {
@@ -24,12 +24,14 @@ struct AboutView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.nightSky)
             }
+            .cloudyRows()
             // What you do (help, feedback, rating), then what you read (website, privacy policy).
             Section {
                 Link(destination: helpURL) { AboutRow(title: "Help", detail: nil, icon: "questionmark.circle") }.tint(.primary)
                 Link(destination: feedbackURL) { AboutRow(title: "Send feedback", detail: nil, icon: "bubble.left") }.tint(.primary)
                 Link(destination: rateURL) { AboutRow(title: "Rate Cloudy", detail: nil, icon: "star") }.tint(.primary)
             }
+            .cloudyRows()
             Section {
                 Link(destination: websiteURL) { AboutRow(title: "Website", detail: "fahed-alhammadi.github.io/Cloudy", icon: "globe") }.tint(.primary)
                 Link(destination: privacyPolicyURL) { AboutRow(title: "Privacy policy", detail: nil, icon: "hand.raised") }.tint(.primary)
@@ -39,16 +41,19 @@ struct AboutView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 20)
             }
+            .cloudyRows()
         }
+        .groupedBackground()
         .navigationTitle("About Cloudy")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
 extension Color {
-    /// The website's night-sky navy (#062b66) and its sky blue (#4da3ff), the same in light and dark mode.
-    static let nightSky = Color(red: 0x06 / 255, green: 0x2B / 255, blue: 0x66 / 255)
-    static let skyBlue = Color(red: 0x4D / 255, green: 0xA3 / 255, blue: 0xFF / 255)
+    /// The brand's deep navy (blue-950, #172554, under the brand blue #2563EB) and its light blue (#93C5FD), the same
+    /// in light and dark mode.
+    static let nightSky = Color(red: 0x17 / 255, green: 0x25 / 255, blue: 0x54 / 255)
+    static let skyBlue = Color(red: 0x93 / 255, green: 0xC5 / 255, blue: 0xFD / 255)
 }
 
 private struct NightSkyHeader: View {

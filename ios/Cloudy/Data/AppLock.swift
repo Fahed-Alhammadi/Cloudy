@@ -50,4 +50,16 @@ enum AppLock {
         if ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) { return false }
         return ctx.biometryType == .faceID && error?.code == LAError.biometryNotAvailable.rawValue
     }
+
+    /// What unlocks Cloudy on this iPhone, for More's App Lock row: "Face ID", "Touch ID", "Optic ID" or "Passcode".
+    static var methodName: String {
+        let ctx = LAContext()
+        _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) // fills in biometryType
+        switch ctx.biometryType {
+        case .faceID: return "Face ID"
+        case .touchID: return "Touch ID"
+        case .opticID: return "Optic ID"
+        default: return String(localized: "Passcode")
+        }
+    }
 }

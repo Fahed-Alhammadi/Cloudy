@@ -17,20 +17,42 @@ func formatSize(_ bytes: Int64) -> String {
     return String(format: n < 10 ? "%.1f %@" : "%.0f %@", locale: Locale(identifier: "en_US_POSIX"), shown, units[i])
 }
 
-/// "9 Nov", the day without its year.
+/// "Jan 20", the day without its year, and "Jan 20, 2025" for other years (in the phone's own order of day and month).
 private let dayMonth: DateFormatter = {
     let f = DateFormatter()
-    f.dateFormat = "d MMM"
+    f.setLocalizedDateFormatFromTemplate("MMMd")
+    return f
+}()
+private let dayMonthYear: DateFormatter = {
+    let f = DateFormatter()
+    f.setLocalizedDateFormatFromTemplate("MMMdyyyy")
     return f
 }()
 
-/// Short date for lists, the same as Android's `formatWhen`: the time today, "9 Nov" this year, the full date for
-/// other years.
+/// Short date for lists, as on the boards: "Today, 11:20", "Yesterday, 18:42", "Jan 20" this year, "Jan 20, 2025"
+/// for other years.
 func formatDate(_ d: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
     guard let d else { return "" }
-    if calendar.isDate(d, inSameDayAs: now) { return d.formatted(date: .omitted, time: .shortened) }
+    let time = d.formatted(date: .omitted, time: .shortened)
+    if calendar.isDate(d, inSameDayAs: now) { return String(localized: "Today, \(time)") }
+    if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) {
+        return String(localized: "Yesterday, \(time)")
+    }
     if calendar.component(.year, from: d) == calendar.component(.year, from: now) { return dayMonth.string(from: d) }
-    return d.formatted(date: .abbreviated, time: .omitted)
+    return dayMonthYear.string(from: d)
+}
+
+/// A day as a heading (Photos): "Today", "Yesterday", "Jan 12", "Jan 12, 2025".
+func formatDay(_ d: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    if calendar.isDate(d, inSameDayAs: now) { return String(localized: "Today") }
+    if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return String(localized: "Yesterday") }
+    if calendar.component(.year, from: d) == calendar.component(.year, from: now) { return dayMonth.string(from: d) }
+    return dayMonthYear.string(from: d)
+}
+
+/// "12 items", "1 item".
+func formatItems(_ n: Int) -> String {
+    n == 1 ? String(localized: "1 item") : String(localized: "\(n.formatted()) items")
 }
 
 // MARK: - File types
@@ -58,8 +80,8 @@ enum TypeColor {
     static let doc = adaptive(0x3B66D9)
     static let other = adaptive(0x64748B)
 
-    /// Favorite stars: Android's `FavoriteColor` (system yellow is too pale on a white row).
-    static let favorite = Color(red: 0xE5 / 255, green: 0xA5 / 255, blue: 0x0A / 255)
+    /// Favorite stars: the tokens' warning fill (system yellow is too pale on a white row).
+    static let favorite = CloudyColor.warningFill
 
     /// `rgb` in light mode, lifted 40 % toward white in dark mode so glyphs keep their contrast (as on Android).
     private static func adaptive(_ rgb: Int) -> Color {
@@ -71,41 +93,75 @@ enum TypeColor {
     }
 }
 
-func fileIcon(_ n: FileNode) -> (String, Color) {
-    if n.isDir { return ("folder.fill", TypeColor.folder) }
+/// The kind of file, for its icon (`Resources/Assets.xcassets/FileTypes`, from Cloudy-redesign/icons/files).
+enum FileKind: String {
+    case folder, folderShared = "folder-shared", folderBackup = "folder-backup"
+    case image, video, audio, pdf, archive, spreadsheet, presentation, document, code, text, other
+
+    var asset: String { "file-" + rawValue }
+}
+
+private let codeExtensions: Set = ["js", "ts", "jsx", "tsx", "py", "swift", "kt", "java", "c", "h", "cpp", "go", "rs", "sh",
+                                   "css", "html", "htm", "json", "xml", "yml", "yaml", "toml", "sql", "rb", "php"]
+
+func fileKind(_ n: FileNode) -> FileKind {
+    if n.isDir {
+        if let backup = Backup.shared.settings.folderId, backup == n.id, Backup.shared.settings.enabled { return .folderBackup }
+        // Shared by the user, or someone else's folder shared with them.
+        if n.shared == true || (n.owner != nil && Session.shared.user.map { $0.id != n.owner && !$0.id.isEmpty } == true) {
+            return .folderShared
+        }
+        return .folder
+    }
     let mime = n.mime ?? ""
     switch true {
-    case mime.hasPrefix("image/"): return ("photo.fill", TypeColor.image)
-    case mime.hasPrefix("video/"): return ("film.fill", TypeColor.video)
-    case mime.hasPrefix("audio/"): return ("music.note", TypeColor.audio)
-    case mime == "application/pdf" || n.ext == "pdf": return ("doc.richtext.fill", TypeColor.pdf)
-    case ["zip", "gz", "tgz", "7z", "rar", "tar"].contains(n.ext): return ("archivebox.fill", TypeColor.archive)
-    case ["xls", "xlsx", "ods", "csv", "numbers"].contains(n.ext): return ("tablecells.fill", TypeColor.sheet)
-    case ["ppt", "pptx", "odp", "key"].contains(n.ext): return ("play.rectangle.fill", TypeColor.slides)
-    case ["doc", "docx", "odt", "rtf", "pages"].contains(n.ext): return ("doc.text.fill", TypeColor.doc)
-    case isText(n): return ("doc.plaintext.fill", TypeColor.other)
-    default: return ("doc.fill", TypeColor.other)
+    case mime.hasPrefix("image/"): return .image
+    case mime.hasPrefix("video/"): return .video
+    case mime.hasPrefix("audio/"): return .audio
+    case mime == "application/pdf" || n.ext == "pdf": return .pdf
+    case ["zip", "gz", "tgz", "7z", "rar", "tar", "bz2", "xz"].contains(n.ext): return .archive
+    case ["xls", "xlsx", "ods", "csv", "numbers", "tsv"].contains(n.ext): return .spreadsheet
+    case ["ppt", "pptx", "odp", "key"].contains(n.ext): return .presentation
+    case ["doc", "docx", "odt", "rtf", "pages"].contains(n.ext): return .document
+    case codeExtensions.contains(n.ext): return .code
+    case isText(n): return .text
+    default: return .other
     }
 }
 
-/// The file's type as a tinted rounded square (list rows). The tint is 12 % in light mode and 22 % in dark mode, as on
-/// Android: a 12 % tile nearly vanishes on a dark row. Grows with Dynamic Type (up to 1.4×) so it keeps up with the text.
+/// The file's type icon (list rows): the blue folder, the red PDF page… Pictures show their thumbnail instead when
+/// `thumbnail` is on and one can be had. Grows with Dynamic Type (up to 1.4×) so it keeps up with the text.
 struct TypeTile: View {
     let node: FileNode
-    var size: CGFloat = 38
-    @Environment(\.colorScheme) private var scheme
+    var size: CGFloat = 40
+    var thumbnail = true
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    @State private var image: UIImage?
+    private var serverThumbs: Bool { Session.shared.user?.thumbnails == true }
 
     var body: some View {
-        let (icon, color) = fileIcon(node)
         let side = size * min(scale, 1.4)
-        RoundedRectangle(cornerRadius: side * 0.27, style: .continuous)
-            .fill(color.opacity(scheme == .dark ? 0.22 : 0.12))
-            .frame(width: side, height: side)
-            .overlay { Image(systemName: icon).font(.system(size: side * 0.46, weight: .semibold)).foregroundStyle(color) }
-            // VoiceOver: a folder is announced as one; for files the name (with its extension) says enough.
-            .accessibilityLabel(Text("Folder"))
-            .accessibilityHidden(!node.isDir)
+        let kind = fileKind(node)
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: side, height: side)
+                    .clipShape(RoundedRectangle(cornerRadius: side * 0.2, style: .continuous))
+                    .transition(.opacity)
+            } else {
+                Image(kind.asset).resizable().scaledToFit().frame(width: side, height: side)
+            }
+        }
+        .frame(width: side, height: side)
+        // VoiceOver: a folder is announced as one; for files the name (with its extension) says enough.
+        .accessibilityElement()
+        .accessibilityLabel(Text("Folder"))
+        .accessibilityHidden(!node.isDir)
+        .task(id: thumbnail && kind == .image ? "\(node.id)|\(node.etag ?? "")|\(serverThumbs)" : "") {
+            guard thumbnail, kind == .image, Thumbnails.supports(node, server: serverThumbs) else { image = nil; return }
+            let loaded = await Thumbnails.shared.image(for: node, server: serverThumbs)
+            withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+        }
     }
 }
 
@@ -123,26 +179,26 @@ struct NodeRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             TypeTile(node: node)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(node.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+            VStack(alignment: .leading, spacing: 3) {
+                // The star follows the name, as on the boards.
+                (Text(node.name).foregroundStyle(Theme.text)
+                 + (node.isFavorite ? Text(verbatim: " ") + Text(Image(systemName: "star.fill")).font(.footnote).foregroundStyle(TypeColor.favorite) : Text(verbatim: "")))
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 HStack(spacing: 5) {
                     if let person { Avatar(name: person.name, size: 16, userId: person.id, version: person.avatar) }
-                    Text(subtitle ?? defaultSubtitle).font(.footnote).foregroundStyle(.secondary)
+                    Text(subtitle ?? defaultSubtitle).font(.subheadline).foregroundStyle(Theme.textMuted)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
             }
             Spacer(minLength: 0)
-            if node.isFavorite {
-                Image(systemName: "star.fill").font(.caption).foregroundStyle(TypeColor.favorite)
-                    .transition(.scale(scale: 0.2).combined(with: .opacity)) // pops in when the file becomes a favorite
-                    .accessibilityLabel(Text("Favorites"))
-            }
             if pinned { OfflineMark().font(.caption).transition(.scale(scale: 0.2).combined(with: .opacity)) }
-            if node.shared == true { Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.secondary) }
         }
+        .padding(.vertical, 1)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(node.isFavorite ? Text("Favorite") : Text(verbatim: ""))
         .animation(.spring(duration: 0.35, bounce: 0.45), value: node.isFavorite)
         .animation(.spring(duration: 0.35, bounce: 0.45), value: pinned)
     }
@@ -151,16 +207,18 @@ struct NodeRow: View {
     /// pinned folder.
     private var pinned: Bool { Offline.shared.isPinned(node.id) }
 
+    /// "2.4 MB · Today, 11:20"; folders "24 items · Jan 20" when the server says how many (Home), else the date.
     private var defaultSubtitle: String {
         let date = formatDate(node.modified)
-        return node.isDir ? date : [date, formatSize(node.bytes)].filter { !$0.isEmpty }.joined(separator: " · ")
+        let first = node.isDir ? node.items.map(formatItems) : formatSize(node.bytes)
+        return [first, date].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
 /// The mark on a file or folder that is kept on this iPhone (list rows and grid tiles).
 struct OfflineMark: View {
     var body: some View {
-        Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
+        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
             .accessibilityLabel(Text("Available offline"))
     }
 }
@@ -168,21 +226,12 @@ struct OfflineMark: View {
 // MARK: - Shared looks
 
 extension Color {
-    /// Fill for solid shapes that carry white text or glyphs (the "+" button, prominent buttons, the selected day).
-    /// The accent color turns light in dark mode, where white on it drops to 2.7:1; this stays deep enough for 4.5:1.
-    static let solidAccent = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0x18 / 255, green: 0x77 / 255, blue: 0xDD / 255, alpha: 1)
-                                           : UIColor(red: 0x0B / 255, green: 0x6B / 255, blue: 0xCB / 255, alpha: 1)
-    })
+    /// Fill for solid shapes that carry white text or glyphs (the "+" button, prominent buttons): the brand blue in
+    /// both modes (the accent turns light in dark mode, where white on it would drop below 3:1).
+    static let solidAccent = CloudyColor.primaryButton
 }
 
 extension View {
-    /// The grouped gray behind a list, also while it has no rows (an empty list paints the plain background otherwise,
-    /// so empty folders and an empty trash turned white).
-    func groupedBackground() -> some View {
-        scrollContentBackground(.hidden).background(Color(.systemGroupedBackground).ignoresSafeArea())
-    }
-
     /// The app's main button: full width, large (50 pt), filled.
     func primaryButton() -> some View {
         buttonStyle(.borderedProminent).controlSize(.large).tint(.solidAccent)
@@ -203,14 +252,13 @@ func avatarColor(_ name: String) -> Color {
 }
 
 /// A person as a circle: their profile picture when `userId` and `version` (the picture's version from the server) are
-/// known, else initials tinted with the name's color (16 % in light mode, 30 % in dark mode, as on Android). The
+/// known, else white initials on the name's color. The
 /// initials stay underneath, so a picture that can't load shows them. Grows with Dynamic Type like `TypeTile`.
 struct Avatar: View {
     let name: String
     var size: CGFloat = 40
     var userId: String? = nil
     var version: String? = nil
-    @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @State private var picture: UIImage?
 
@@ -220,9 +268,11 @@ struct Avatar: View {
         let side = size * min(scale, 1.4)
         Text(letters.isEmpty ? "?" : letters)
             .font(.system(size: side * 0.38, weight: .semibold))
-            .foregroundStyle(color)
+            .foregroundStyle(.white)
             .frame(width: side, height: side)
-            .background(Circle().fill(color.opacity(scheme == .dark ? 0.3 : 0.16)))
+            // A solid circle with white initials (boards 02, 06, 07); the colour's light-mode shade in both modes, so
+            // the white initials keep their contrast.
+            .background(Circle().fill(color).environment(\.colorScheme, .light))
             .overlay {
                 if let picture {
                     Image(uiImage: picture).resizable().scaledToFill().frame(width: side, height: side).clipShape(Circle())

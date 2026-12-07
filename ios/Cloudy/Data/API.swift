@@ -158,6 +158,22 @@ final class API: @unchecked Sendable {
     func delete(_ id: Int64) async throws { try await send("DELETE", "/api/nodes/\(id)") }
     func setFavorite(_ id: Int64, _ fav: Bool) async throws { try await send(fav ? "POST" : "DELETE", "/api/nodes/\(id)/favorite") }
     func favorites() async throws -> [FileNode] { try await get("/api/favorites") }
+    func recent() async throws -> [FileNode] { try await get("/api/recent") }
+    /// Home: top folders, recent files, favorites (server 2.6+; older servers answer 404).
+    func home() async throws -> HomeData { try await get("/api/home") }
+    /// Every picture and video of the account, newest first by the date taken (server 2.6+). `after` = the previous
+    /// page's `next`.
+    func photos(after: String? = nil, limit: Int = 200) async throws -> PhotosPage {
+        var path = "/api/photos?limit=\(limit)&tz=\(enc(TimeZone.current.identifier))"
+        if let after { path += "&after=\(enc(after))" }
+        return try await get(path)
+    }
+    /// The server's version, asked without signing in (`GET /status`).
+    func serverStatus() async throws -> String? {
+        struct Status: Decodable { var version: String? }
+        let s: Status = try await get("/status")
+        return s.version
+    }
     func search(_ q: String) async throws -> [FileNode] { try await get("/api/search?q=\(enc(q))") }
     func sharedWithMe() async throws -> [FileNode] { try await get("/api/shares/incoming") }
     func sharedByMe() async throws -> [Share] { try await get("/api/shares/outgoing") }

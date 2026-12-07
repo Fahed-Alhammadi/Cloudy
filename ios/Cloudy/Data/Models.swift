@@ -69,11 +69,55 @@ struct FileNode: Codable, Identifiable, Hashable {
     var path: String?
     /// Content hash (server 1.16+; may be missing until the server has computed it).
     var sha256: String?
+    /// `GET /api/home` (server 2.6+): how many items a folder holds, and where the item is ("Travel/Tickets"; "" = the
+    /// user's own top folder).
+    var items: Int?
+    var location: String?
 
     var bytes: Int64 { size ?? 0 }
     var isFavorite: Bool { favorite ?? false }
     var modified: Date? { parseDate(mtime) }
     var ext: String { (name as NSString).pathExtension.lowercased() }
+}
+
+/// `GET /api/home` (server 2.6+): the top folders, the files changed lately (8) and the favorites (6).
+struct HomeData: Codable {
+    var folders: [FileNode]
+    var recent: [FileNode]
+    var favorites: [FileNode]
+}
+
+/// One picture or video of `GET /api/photos` (server 2.6+): the file, the moment it was taken (else the file's date)
+/// and a video's length in seconds when the server could read it.
+struct PhotoItem: Decodable, Identifiable, Hashable {
+    var node: FileNode
+    var at: String?
+    var duration: Double?
+
+    var id: Int64 { node.id }
+    var date: Date? { parseDate(at) ?? node.modified }
+
+    private enum Keys: String, CodingKey { case at, duration }
+
+    init(from decoder: Decoder) throws {
+        node = try FileNode(from: decoder)
+        let c = try decoder.container(keyedBy: Keys.self)
+        at = try c.decodeIfPresent(String.self, forKey: .at)
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration)
+    }
+}
+
+/// A page of `GET /api/photos`: newest first, `next` = the cursor for the following page (nil: that was all). The
+/// first page also counts every month's items (`months`).
+struct PhotosPage: Decodable {
+    struct Month: Decodable, Hashable {
+        var month: String
+        var count: Int
+    }
+
+    var items: [PhotoItem]
+    var next: String?
+    var months: [Month]?
 }
 
 struct Crumb: Codable, Hashable {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum ListKind: String, Hashable { case favorites, shared }
+enum ListKind: String, Hashable { case favorites, recent, shared }
 
 enum Route: Hashable {
     case folder(Int64, String)
@@ -15,14 +15,23 @@ enum Route: Hashable {
     case devices
     case password
     case about
+    /// Home → "See All" under Recent / Favorites.
+    case recent
+    case favorites
+    /// More → Server Connection (and Home's Server tile).
+    case server
+    /// More → Appearance.
+    case appearance
+    /// More → App Lock.
+    case appLock
 }
 
-/// The Files tab, where the app opens: the top folder. `query` is set on iOS 17 only, which has no Search tab: the
-/// top folder carries the pull-down search field there, and what it finds covers the folder while something is typed.
+/// The Files tab: the top folder, with the search field under its title; what the field finds covers the folder while
+/// something is typed.
 struct FilesTab: View {
     @Environment(Session.self) private var session
     @Binding var path: [Route]
-    var query: Binding<String>? = nil
+    @Binding var query: String
     @State private var filter = TypeFilter.all
     #if DEBUG
     @State private var sharing: FileNode?
@@ -30,22 +39,16 @@ struct FilesTab: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
-                if let query {
-                    let searching = !query.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty
-                    // The folder stays underneath (with what it has loaded), so clearing the field shows it at once.
-                    top(searching: searching)
-                        // Results cover the folder: VoiceOver must not reach the rows underneath.
-                        .accessibilityHidden(searching)
-                        .overlay {
-                            if searching { SearchResults(query: query.wrappedValue, filter: filter) }
-                        }
-                        .searchField(query, filter: $filter)
-                } else {
-                    top(searching: false)
+            let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+            // The folder stays underneath (with what it has loaded), so clearing the field shows it at once.
+            top(searching: searching)
+                // Results cover the folder: VoiceOver must not reach the rows underneath.
+                .accessibilityHidden(searching)
+                .overlay {
+                    if searching { SearchResults(query: query, filter: filter) }
                 }
-            }
-            .withRoutes()
+                .searchField($query, filter: $filter, prompt: "Search files and folders")
+                .withRoutes()
         }
         #if DEBUG
         .task { sharing = Screenshots.shareOnOpen }
@@ -82,6 +85,11 @@ extension View {
             case .devices: DevicesView()
             case .password: ChangePasswordView()
             case .about: AboutView()
+            case .recent: NodeListView(kind: .recent)
+            case .favorites: NodeListView(kind: .favorites)
+            case .server: ServerConnectionView()
+            case .appearance: AppearanceView()
+            case .appLock: AppLockView()
             }
         }
     }
@@ -113,9 +121,9 @@ struct FolderOrder: Equatable {
 struct FolderView: View {
     let id: Int64
     let title: String
-    /// The top folder as the Files tab's first screen: its bar also carries the profile picture (Settings).
+    /// The top folder as the Files tab's first screen.
     var root = false
-    /// iOS 17: search results cover the top folder, so its bar buttons and "+" step aside.
+    /// Search results cover the top folder, so its bar buttons and "+" step aside.
     var searching = false
 
     @Environment(Uploads.self) private var uploads
@@ -144,7 +152,8 @@ struct FolderView: View {
             // cross-faded: with both scroll views on screen at once the navigation bar lost its large title.
             .opacity(settled ? 1 : 0)
             .scaleEffect(settled || reduceMotion ? 1 : 0.95)
-            .background(Color(.systemGroupedBackground).ignoresSafeArea()) // stays put while the files fade in
+            .background(Theme.plain.ignoresSafeArea()) // stays put while the files fade in
+            .largeTitleAtStart()
             .onChange(of: grid) {
                 settled = false
                 DispatchQueue.main.async { withAnimation(.snappy(duration: 0.3)) { settled = true } }
@@ -175,13 +184,12 @@ struct FolderView: View {
             }
             .onLiveChange(folders: [id]) { Task { await load() } }
             .toolbar {
-                if !actions.selecting && !searching {
-                    viewButtons
-                    if root { ProfileToolbarItem() }
+                if !actions.selecting && !searching && !shown.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() } }
                 }
             }
             .selectionMode(actions, items: shown, canModify: { _ in canEdit })
-            // iOS 17: results now cover this folder. A selection left underneath would keep its bar, acting on files
+            // Search results now cover this folder. A selection left underneath would keep its bar, acting on files
             // nobody can see.
             .onChange(of: searching) { _, on in if on && actions.selecting { actions.endSelection() } }
             #if DEBUG
@@ -213,6 +221,7 @@ struct FolderView: View {
         if grid {
             ScrollView {
                 VStack(spacing: 12) {
+                    sortBar
                     if offline || listing?.perm == "read" {
                         notes.font(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -226,25 +235,38 @@ struct FolderView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Theme.plain)
             .animation(.default, value: jobs.map(\.id))
         } else {
             List(selection: actions.ticked) {
+                Section {
+                    sortBar
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                        .selectionDisabled()
+                    if offline || listing?.perm == "read" {
+                        notes.font(.footnote).foregroundStyle(Theme.textMuted)
+                            .listRowSeparator(.hidden)
+                            .selectionDisabled()
+                    }
+                }
+                .cloudyPlainRows()
                 if !jobs.isEmpty {
                     Section("Uploading") {
                         ForEach(jobs) { job in UploadRow(job: job) }
                     }
+                    .cloudyPlainRows()
                 }
                 Section {
                     ForEach(shown) { node in
                         FileRow(node: node, actions: actions)
                     }
-                } header: {
-                    if offline || listing?.perm == "read" { notes.textCase(nil) }
                 }
+                .cloudyPlainRows()
             }
+            .listStyle(.plain)
             .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
-            .scrollContentBackground(.hidden) // the grouped gray behind stays when the folder is empty
+            .plainBackground() // stays when the folder is empty
             .animation(.default, value: jobs.map(\.id))
         }
     }
@@ -257,16 +279,23 @@ struct FolderView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var viewButtons: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
+    /// Above the files: the order ("Name ⌄") on the left, list or grid on the right.
+    private var sortBar: some View {
+        HStack {
+            sortMenu
+            Spacer()
             Button { grid.toggle() } label: {
-                Label(grid ? "List view" : "Grid view", systemImage: grid ? "list.bullet" : "square.grid.2x2")
+                Image(systemName: grid ? "list.bullet" : "square.grid.2x2")
+                    .font(.title3)
                     .contentTransition(.symbolEffect(.replace))
                     .animation(.snappy(duration: 0.3), value: grid)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            sortMenu
+            .buttonStyle(.borderless)
+            .accessibilityLabel(grid ? Text("List view") : Text("Grid view"))
         }
+        .disabled(actions.selecting)
     }
 
     /// Files moved to the trash leave at once (`actions.gone`), before the server answers.
@@ -289,9 +318,24 @@ struct FolderView: View {
             }
             Toggle("Descending", isOn: $descending)
         } label: {
-            Label("Sort", systemImage: "arrow.up.arrow.down")
+            HStack(spacing: 5) {
+                Text(sortTitle).font(.body.weight(.medium))
+                Image(systemName: descending ? "chevron.up" : "chevron.down").font(.footnote.weight(.bold))
+            }
+            .foregroundStyle(Color.accentColor)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .menuActionDismissBehavior(.disabled)
+        .accessibilityLabel(Text("Sort by \(sortTitle)"))
+    }
+
+    private var sortTitle: LocalizedStringKey {
+        switch sort {
+        case .name: "Name"
+        case .date: "Date"
+        case .size: "Size"
+        }
     }
 
     /// Whether the rows' menus and swipes offer rename, move and delete: not in a read-only share (like web and

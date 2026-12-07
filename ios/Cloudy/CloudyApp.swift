@@ -7,6 +7,7 @@ struct CloudyApp: App {
 
     init() {
         AppLock.migrate() // before any view reads the switch
+        Theme.applyUIKitLooks()
         FileCache.pruneInBackground()
         // Background tasks are registered before the app has finished launching (iOS refuses them later).
         OfflineRefresh.register()
@@ -26,6 +27,7 @@ struct RootView: View {
     @Environment(Session.self) private var session
     @Environment(\.scenePhase) private var phase
     @AppStorage(AppLock.key, store: AppLock.defaults) private var appLock = false
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
     #if DEBUG
     @State private var locked = AppLock.isOn || Screenshots.lock // screenshots
     #else
@@ -47,8 +49,13 @@ struct RootView: View {
         .onChange(of: locked, initial: true) { _, l in LockWindow.shared.set(visible: l && session.isLoggedIn, unlock: unlock) }
         .onChange(of: session.isLoggedIn) { _, on in
             LockWindow.shared.set(visible: locked && on, unlock: unlock)
-            if !on { ListMemory.clear() } // the next account starts with its own lists
+            if !on {
+                ListMemory.clear() // the next account starts with its own lists
+                ServerStatus.shared.reset()
+            }
         }
+        // More → Appearance: on every window (sheets, Quick Look and the share sheet live inside them).
+        .onChange(of: appearance, initial: true) { _, _ in Appearance.apply() }
         // "Cloudy" in the Files app exists while signed in, except with the app lock on: the Files app would open the
         // same files without Face ID.
         // While the Keychain can't be read nobody knows whether the account is signed in: the location stays as it is
@@ -116,6 +123,8 @@ private final class LockWindow {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
         let w = UIWindow(windowScene: scene)
+        w.overrideUserInterfaceStyle = Appearance.current.style
+        w.tintColor = UIColor(named: "AccentColor") // see Appearance.apply
         w.windowLevel = .alert + 1
         w.rootViewController = UIHostingController(rootView: LockView(unlock: unlock))
         w.isHidden = false
@@ -147,7 +156,7 @@ private struct LockView: View {
         .padding(.horizontal, 24).padding(.bottom, 20)
         .frame(maxWidth: 440)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemGroupedBackground))
+        .background(Theme.grouped)
     }
 }
 
@@ -168,7 +177,7 @@ private struct KeychainWaitView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemGroupedBackground))
+        .background(Theme.grouped)
         .task {
             var tries = 0
             while session.waitingForKeychain {

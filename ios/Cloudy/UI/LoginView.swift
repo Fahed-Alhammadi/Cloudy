@@ -25,6 +25,7 @@ struct LoginView: View {
                     BrandHeader(title: "Cloudy", text: "Sign in to your own Cloudy server: the self-hosted cloud for your files.",
                                 compact: heightClass == .compact)
                 }
+                .cloudyRows()
                 Section {
                     TextField("Server address", text: $server, prompt: Text(verbatim: "https://cloud.example.com"))
                         .keyboardType(.URL).textContentType(.URL)
@@ -48,6 +49,7 @@ struct LoginView: View {
                 } footer: {
                     Text("Use the address of your server, e.g. https://cloud.example.com. Plain http:// only works on your local network.")
                 }
+                .cloudyRows()
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
@@ -57,6 +59,7 @@ struct LoginView: View {
                             }
                         }
                     }
+                    .cloudyRows()
                 }
                 Section {
                     Button(action: signIn) {
@@ -78,6 +81,7 @@ struct LoginView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 4)
                 }
+                .cloudyRows()
                 Section {
                     Button("Forgot password?") {
                         if let u = URL(string: normalized(server) + "/#/forgot") { openURL(u) }
@@ -87,7 +91,9 @@ struct LoginView: View {
                 } footer: {
                     Text("Cloudy doesn't collect any data. Everything stays between this app and the server you sign in to.")
                 }
+                .cloudyRows()
             }
+            .groupedBackground()
             .navigationBarTitleDisplayMode(.inline)
             .animation(.default, value: error) // the error row fades in and out instead of jolting the form
             .animation(.default, value: needsCode)

@@ -30,6 +30,7 @@ struct ShareSheetView: View {
                         Text("No links yet").foregroundStyle(.secondary)
                     }
                 }
+                .cloudyRows()
                 Section {
                     PasswordField("Password (optional)", text: $password, contentType: nil)
                     if passwordTooShort {
@@ -49,6 +50,7 @@ struct ShareSheetView: View {
                 } footer: {
                     Text("Anyone with the link can open it, no account needed.")
                 }
+                .cloudyRows()
                 Section("People and groups") {
                     ForEach(people) { s in
                         LabeledContent {
@@ -77,7 +79,9 @@ struct ShareSheetView: View {
                         Button { shareWith(g.id, group: true) } label: { Label(g.id, systemImage: "person.3") }
                     }
                 }
+                .cloudyRows()
             }
+            .groupedBackground()
             .navigationTitle(node.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -106,7 +110,7 @@ struct ShareSheetView: View {
                     if s.hasPassword == true { Label("Password", systemImage: "lock.fill").labelStyle(.iconOnly) }
                     if let d = parseDate(s.expiresAt) { Text("Until \(d.formatted(date: .abbreviated, time: .omitted))") }
                     if node.isDir && s.canEdit == true { Text("Uploads allowed") }
-                    if copied == s.id { Text("Copied").foregroundStyle(.tint).transition(.opacity) }
+                    if copied == s.id { Text("Copied").foregroundStyle(Color.accentColor).transition(.opacity) }
                 }
                 .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }

@@ -27,14 +27,17 @@ struct AccountView: View {
                     LabeledContent("Server") { Text(verbatim: session.server) }
                     StorageRow(user: user)
                 }
+                .cloudyRows()
             }
             Section {
                 NavigationLink(value: Route.password) { SettingsLabel("Change password", icon: "key.fill", color: .settingsOrange) }
                 NavigationLink(value: Route.devices) { SettingsLabel("Devices", icon: "iphone", color: .settingsIndigo) }
             }
+            .cloudyRows()
             Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
             }
+            .cloudyRows()
             // Same wording and flow as the web and Android.
             Section {
                 Button(role: .destructive) { deletePassword = ""; confirmDelete = true } label: {
@@ -44,7 +47,9 @@ struct AccountView: View {
             } footer: {
                 Text("Deletes your account and all your data on this server for good.")
             }
+            .cloudyRows()
         }
+        .groupedBackground()
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await session.refresh() }
@@ -122,6 +127,7 @@ struct ChangePasswordView: View {
             } footer: {
                 if currentWrong { Text("Current password is wrong").foregroundStyle(.red) }
             }
+            .cloudyRows()
             Section {
                 PasswordField("New password", text: $new, contentType: .newPassword)
                 PasswordField("Repeat new password", text: $repeated, contentType: .newPassword)
@@ -131,6 +137,7 @@ struct ChangePasswordView: View {
                 if mismatch { Text("The passwords do not match.").foregroundStyle(.red) }
                 else { Text("At least 8 characters").foregroundStyle(tooShort ? .red : .secondary) }
             }
+            .cloudyRows()
             Section {
                 Button { Task { await save() } } label: {
                     HStack { Text("Change password"); if saving { Spacer(); ProgressView() } }
@@ -139,10 +146,12 @@ struct ChangePasswordView: View {
             } footer: {
                 Text("Web browsers and your other devices are signed out. This iPhone stays signed in.")
             }
+            .cloudyRows()
         }
         .disabled(saving)
         .onSubmit { Task { await save() } }
         .onChange(of: current) { currentWrong = false }
+        .groupedBackground()
         .navigationTitle("Change password")
         .navigationBarTitleDisplayMode(.inline)
         .alert("Password changed", isPresented: $done) {
@@ -196,7 +205,7 @@ struct DevicesView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         // The badge sits next to the name, or under it when the two don't fit (long names, large text).
                         let badge = Text("This device").font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.15))).foregroundStyle(.tint)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.15))).foregroundStyle(Color.accentColor)
                         ViewThatFits(in: .horizontal) {
                             HStack { Text(p.name).lineLimit(1); if p.current == true { badge } }
                             VStack(alignment: .leading, spacing: 3) { Text(p.name); if p.current == true { badge } }
@@ -215,12 +224,14 @@ struct DevicesView: View {
             } footer: {
                 Text("Devices and apps signed in to your account. Revoke one to sign it out, for example a lost phone.")
             }
+            .cloudyRows()
         }
         .overlay {
             if let loadError, items == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if items == nil { ProgressView() }
         }
         .animation(.default, value: items?.map(\.id))
+        .groupedBackground()
         .navigationTitle("Devices")
         // Shown inside the Settings sheet, whose pages all have the small title.
         .navigationBarTitleDisplayMode(.inline)
