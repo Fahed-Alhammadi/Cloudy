@@ -1,5 +1,14 @@
 package io.cloudy.app.ui
 
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -126,6 +135,11 @@ import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.NodeListing
 import io.cloudy.app.data.Live
 import io.cloudy.app.data.ListCache
+import io.cloudy.app.data.Transfer
+import io.cloudy.app.data.Transfers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -175,9 +189,19 @@ fun queryName(context: Context, uri: Uri): Pair<String, Long> {
 
 /**
  * One thing to upload. [name] replaces the item's own name (e.g. a scan saved under the name the user typed).
- * [copy]: its content, already copied into the app's cache (see [Uploads.startShared]); deleted after the upload.
+ * [copy]: its content, already copied into the app's cache (see [Uploads.startShared]); deleted once it is uploaded
+ * or cancelled (kept while it failed or is paused, for Retry and Resume). [transfer]: its entry on the Transfers
+ * screen; [ticket]: the transfer's ticket when this item was queued (paused, resumed or retried meanwhile = a newer
+ * item carries it on, this one is skipped). [resumeId]: the server's upload session of a paused upload.
  */
-class UploadItem(val uri: Uri, val name: String? = null, val copy: File? = null)
+class UploadItem(
+    val uri: Uri, val name: String? = null, val copy: File? = null,
+    val transfer: Transfer = Transfer(upload = true, name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file", null, null),
+    val ticket: Int = 0, val resumeId: String? = null,
+) {
+    /** Still to be sent by this run: not paused, cancelled or handed to a newer run meanwhile. */
+    val current get() = transfer.status == Transfer.Status.WAITING && Uploads.ticket(transfer) == ticket
+}
 
 /** An [UploadItem] with its name and size looked up ([size] -1: unknown). */
 private class Prepared(val item: UploadItem, val name: String, val size: Long) {
@@ -191,13 +215,17 @@ private suspend fun prepare(context: Context, item: UploadItem): Prepared {
     val (queried, knownSize) = try {
         withContext(Dispatchers.IO) { item.copy?.let { (item.name ?: uri.lastPathSegment ?: "file") to it.length() } ?: queryName(context, uri) }
     } catch (e: Exception) { uri.lastPathSegment.orEmpty() to -1L }
-    return Prepared(item, item.name ?: queried, knownSize)
+    return Prepared(item, item.name ?: queried, knownSize).also {
+        item.transfer.name = it.name
+        item.transfer.size = it.size
+    }
 }
 
 /**
  * Uploads [items] into [parentId]; answers how many arrived. Small files go many in one request when the server
  * can take them so ([Api.uploadBatch], server 2.3+): one by one, each cost two requests, and a folder of a few hundred
  * small files took minutes. Bigger files, files of unknown size and anything a batch could not store go one by one.
+ * Items paused or cancelled on the Transfers screen before their turn are skipped.
  */
 suspend fun uploadUris(context: Context, parentId: Long, items: List<UploadItem>, state: UploadState): Int {
     var ok = 0
@@ -206,7 +234,9 @@ suspend fun uploadUris(context: Context, parentId: Long, items: List<UploadItem>
     var batching = true
     suspend fun flush() {
         if (batch.isEmpty()) return
-        val files = batch.toList()
+        // Paused or cancelled while they waited for the batch: not sent.
+        val files = batch.filter { it.item.current }
+        state.remaining -= batch.size - files.size
         batch.clear()
         plan?.clear()
         // A batch that failed as a whole (an older server, the network) is not tried again in this run.
@@ -219,8 +249,9 @@ suspend fun uploadUris(context: Context, parentId: Long, items: List<UploadItem>
         }
     }
     for (item in items) {
+        if (!item.current) { state.remaining--; continue }
         val p = prepare(context, item)
-        if (plan != null && p.size >= 0 && plan.small(p.size)) {
+        if (plan != null && p.size >= 0 && item.resumeId == null && plan.small(p.size)) {
             if (!plan.fits(p.name, p.size)) flush()
             plan.take(p.name, p.size)
             batch += p
@@ -234,32 +265,68 @@ suspend fun uploadUris(context: Context, parentId: Long, items: List<UploadItem>
     return ok
 }
 
-/** One file on its own (chunked, resumable); failures are shown. */
+/**
+ * One file on its own (chunked, resumable); failures are shown. It runs in a job of its own, so the Transfers screen
+ * can pause it (the server keeps what arrived, and Resume goes on from there) or cancel it without stopping the rest.
+ */
 private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, state: UploadState): Boolean {
-    var temp: File? = p.item.copy
+    val t = p.item.transfer
+    if (!p.item.current) { state.remaining--; return false }
+    var temp: File? = null
+    var keepCopy = false // a failed or paused upload keeps its copy for Retry / Resume
     val name = p.name
     state.name = name
     state.progress = 0f
+    t.started()
+    val job = Job(currentCoroutineContext()[Job])
+    t.job = job
+    t.pause = { t.status = Transfer.Status.PAUSED; job.cancel() }
+    t.cancel = { t.end(Transfer.Status.CANCELLED); job.cancel() }
     try {
         // Unknown size: copy to cache first so the server gets an exact length.
         var source: () -> java.io.InputStream = { p.open(context) }
         var size = p.size
         if (size < 0) {
             val open = source
-            val t = withContext(Dispatchers.IO) { File(context.cacheDir, "up-${System.nanoTime()}") }.also { temp = it }
-            size = withContext(Dispatchers.IO) { open().use { i -> t.outputStream().use { i.copyTo(it) } }; t.length() }
-            source = { t.inputStream() }
+            val tmp = withContext(Dispatchers.IO) { File(context.cacheDir, "up-${System.nanoTime()}") }.also { temp = it }
+            size = withContext(job + Dispatchers.IO) { open().use { i -> tmp.outputStream().use { i.copyTo(it) } }; tmp.length() }
+            source = { tmp.inputStream() }
+            t.size = size
         }
         // keepBoth: a second "image.jpg" shared from another app, or a second scan in the same minute, is added
-        // next to the first. It used to replace it without a question.
-        Services.api.upload(parentId, name, size, source, { sent -> state.progress = if (size > 0) sent.toFloat() / size else 1f }, keepBoth = true)
+        // next to the first. It used to replace it without a question. keepOnFailure: a pause keeps the server's
+        // partial upload; a cancel or a failure removes it below.
+        withContext(job) {
+            Services.api.upload(parentId, name, size, source, { sent ->
+                state.progress = if (size > 0) sent.toFloat() / size else 1f
+                t.progress(sent)
+            }, resumeId = p.item.resumeId, onSession = { Uploads.session(t, it) }, keepOnFailure = true, keepBoth = true)
+        }
+        Uploads.session(t, null)
+        t.done()
         return true
     } catch (e: Exception) {
-        if (e is kotlinx.coroutines.CancellationException) throw e
+        if (e is kotlinx.coroutines.CancellationException) {
+            // The whole upload run was stopped (not this file from the Transfers screen): pass it on.
+            if (!currentCoroutineContext().isActive) { Uploads.discard(t); if (!t.ended) t.end(Transfer.Status.CANCELLED); throw e }
+            if (t.status == Transfer.Status.PAUSED) {
+                keepCopy = true
+                Uploads.paused(context, parentId, p.item, name)
+            } else Uploads.discard(t)
+            return false
+        }
+        Uploads.discard(t)
+        keepCopy = true
+        Uploads.failed(context, parentId, p.item, name, e.message)
         toast(context, "$name: ${e.message}")
         return false
     } finally {
-        temp?.let { withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { it.delete() } }
+        job.complete()
+        t.job = null
+        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            temp?.delete()
+            if (!keepCopy) p.item.copy?.delete()
+        }
         state.remaining--
     }
 }
@@ -268,35 +335,53 @@ private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, sta
  * Small files in one request. The progress bar runs over the batch's bytes and the banner names the file being
  * sent; a file the server refused is shown like a failed single upload, and files the batch did not store (an older
  * server, the network) are sent one by one, so nothing is lost. Answers how many arrived, and whether the batch
- * failed as a whole.
+ * failed as a whole. Files in a batch can't be paused or cancelled on their own.
  */
 private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Prepared>, state: UploadState): Pair<Int, Boolean> {
     val total = files.sumOf { it.size }
+    // Where each file starts in the batch's bytes, to show each one's own progress.
+    val starts = LongArray(files.size).also { var at = 0L; files.forEachIndexed { i, p -> it[i] = at; at += p.size } }
     var ok = 0
     var counted = 0
     var whole = false
     try {
         state.name = files[0].name
         state.progress = 0f
+        files.forEach { it.item.transfer.started() }
         var shown = 0
         val results = Services.api.uploadBatch(files.map { p -> BatchFile(parentId, p.name, p.size, keepBoth = true) { p.open(context) } }) { i, sent ->
             if (i != shown) { shown = i; state.name = files[i].name }
             state.progress = if (total > 0) sent.toFloat() / total else 1f
+            files[i].item.transfer.progress((sent - starts[i]).coerceIn(0, files[i].size))
         }
         whole = results.all { it == null }
         for ((i, p) in files.withIndex()) {
             val r = results[i]
+            val t = p.item.transfer
             if (r == null) {
                 counted++ // uploadOne counts it off itself
+                t.status = Transfer.Status.WAITING // sent on its own now
                 if (uploadOne(context, parentId, p, state)) ok++
                 continue
             }
-            if (r.node != null) ok++ else toast(context, "${p.name}: ${r.error ?: "HTTP ${r.status}"}")
+            if (r.node != null) { ok++; t.done() } else {
+                val why = r.error ?: "HTTP ${r.status}"
+                Uploads.failed(context, parentId, p.item, p.name, why)
+                toast(context, "${p.name}: $why")
+            }
             counted++
             state.remaining--
         }
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        // Not expected (the batch answers per file), but nothing may stay "uploading" for ever.
+        for (p in files) if (p.item.transfer.status == Transfer.Status.ACTIVE) Uploads.failed(context, parentId, p.item, p.name, e.message)
+        toast(context, e.message ?: context.getString(R.string.failed))
     } finally {
-        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { files.forEach { it.item.copy?.delete() } }
+        // Copies of stored files go; failed ones keep theirs for Retry (uploadOne cleaned up after the ones it sent).
+        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            files.forEach { if (it.item.transfer.status == Transfer.Status.DONE) it.item.copy?.delete() }
+        }
         state.remaining -= files.size - counted
     }
     return ok to whole
@@ -304,7 +389,8 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
 
 /**
  * Uploads started from the folder screens. They run in the app's scope, one batch after the other, so going back,
- * opening another folder or rotating the phone doesn't stop them; every folder screen shows the progress.
+ * opening another folder or rotating the phone doesn't stop them; every folder screen shows the progress, and the
+ * Transfers screen each file.
  */
 object Uploads {
     val state = UploadState()
@@ -314,13 +400,93 @@ object Uploads {
     /** Names this process's folder of copies in the cache; whatever an earlier process left there is removed. */
     private val session = System.nanoTime().toString()
     private val copies = java.util.concurrent.atomic.AtomicLong()
+    /** Each transfer's ticket (see [UploadItem.ticket]) and the server's upload session of a running or paused upload. */
+    private val tickets = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+    private val sessions = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
+    fun ticket(t: Transfer) = tickets[t.id] ?: 0
+
+    internal fun session(t: Transfer, id: String?) { if (id == null) sessions.remove(t.id) else sessions[t.id] = id }
+
+    /** Removes the server's partial upload of [t], if there is one (cancelled, failed). */
+    internal suspend fun discard(t: Transfer) {
+        val id = sessions.remove(t.id) ?: return
+        withContext(kotlinx.coroutines.NonCancellable) { runCatching { Services.api.discardUpload(id) } }
+    }
+
+    /** The folder's name for "Uploading to …": the Files tab for the top folder. */
+    private fun folderName(app: Context, parentId: Long): String? =
+        if (parentId == Services.session.user.value?.rootId) app.getString(R.string.tab_files) else ListCache.node(parentId)?.name
+
+    private fun newTransfers(app: Context, parentId: Long, uris: List<Uri>, names: List<String?>): List<Transfer> {
+        val folder = folderName(app, parentId)
+        return Transfers.addAll(uris.mapIndexed { i, uri -> Transfer(upload = true, names[i] ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file", null, folder) })
+    }
+
+    /** Offers what a waiting upload can do: pause (it is skipped when its turn comes) or cancel. */
+    private fun waiting(app: Context, parentId: Long, item: UploadItem) {
+        val t = item.transfer
+        t.status = Transfer.Status.WAITING
+        t.error = null
+        t.retry = null
+        t.resume = null
+        t.pause = { t.status = Transfer.Status.PAUSED; paused(app, parentId, item, item.name ?: t.name) }
+        t.cancel = { forgetCopy(item); t.end(Transfer.Status.CANCELLED) }
+        t.onForget = { forgetCopy(item) }
+    }
+
+    /** [t] paused: Resume sends it again (going on where it stopped when the server still has the partial upload). */
+    internal fun paused(app: Context, parentId: Long, item: UploadItem, name: String) {
+        val t = item.transfer
+        t.rate = 0
+        t.pause = null
+        t.resume = { again(app, parentId, item, name, sessions[t.id]) }
+        t.cancel = {
+            Services.appScope.launch { discard(t) }
+            forgetCopy(item)
+            t.end(Transfer.Status.CANCELLED)
+        }
+        t.onForget = { forgetCopy(item) }
+    }
+
+    /** [t] failed: Retry sends it again from the start; removing it from the list drops the copy kept for that. */
+    internal fun failed(app: Context, parentId: Long, item: UploadItem, name: String, why: String?) {
+        val t = item.transfer
+        t.retry = { again(app, parentId, item, name, null) }
+        t.onForget = { forgetCopy(item) }
+        t.failed(why)
+    }
+
+    private fun forgetCopy(item: UploadItem) {
+        item.copy?.let { f -> Services.appScope.launch(Dispatchers.IO) { f.delete() } }
+    }
+
+    /** Queues [item] again as a new item carrying its transfer (resume or retry). */
+    private fun again(app: Context, parentId: Long, item: UploadItem, name: String, resumeId: String?) {
+        val t = item.transfer
+        val ticket = ticket(t) + 1
+        tickets[t.id] = ticket
+        val next = UploadItem(item.uri, name, item.copy, t, ticket, resumeId)
+        waiting(app, parentId, next)
+        state.remaining++
+        Services.appScope.launch { run(app, parentId, listOf(next)) }
+    }
 
     /** [nameFor] can rename an item (e.g. a scan saved under the name the user typed). */
     fun start(context: Context, parentId: Long, uris: List<Uri>, nameFor: (Uri) -> String? = { null }) {
         if (uris.isEmpty()) return
         val app = context.applicationContext
-        state.remaining += uris.size
-        Services.appScope.launch { run(app, parentId, uris.map { UploadItem(it, nameFor(it)) }) }
+        val names = uris.map(nameFor)
+        val transfers = newTransfers(app, parentId, uris, names)
+        val items = uris.mapIndexed { i, uri -> UploadItem(uri, names[i], transfer = transfers[i]) }
+        items.forEach { waiting(app, parentId, it) }
+        state.remaining += items.size
+        // Their real names and sizes for the Transfers screen at once (the upload looks them up again when it gets to them).
+        Services.appScope.launch(Dispatchers.IO) {
+            for (item in items) if (item.name == null && item.transfer.status == Transfer.Status.WAITING)
+                runCatching { queryName(app, item.uri) }.getOrNull()?.let { (n, size) -> item.transfer.name = n; item.transfer.size = size }
+        }
+        Services.appScope.launch { run(app, parentId, items) }
     }
 
     /**
@@ -331,35 +497,47 @@ object Uploads {
     fun startShared(context: Context, parentId: Long, uris: List<Uri>) {
         if (uris.isEmpty()) return
         val app = context.applicationContext
+        val transfers = newTransfers(app, parentId, uris, uris.map { null })
+        transfers.forEach { t -> t.cancel = { t.end(Transfer.Status.CANCELLED) } } // until the copies are made
         state.remaining += uris.size
-        Services.appScope.launch { run(app, parentId, withContext(Dispatchers.IO) { copyShared(app, uris) }) }
+        Services.appScope.launch {
+            val items = withContext(Dispatchers.IO) { copyShared(app, uris, transfers) }
+            for (item in items) {
+                if (item.transfer.status == Transfer.Status.CANCELLED) forgetCopy(item) else waiting(app, parentId, item)
+            }
+            run(app, parentId, items)
+        }
     }
 
     private suspend fun run(app: Context, parentId: Long, items: List<UploadItem>) {
         val n = queue.withLock { uploadUris(app, parentId, items, state) }
         finished.tryEmit(parentId)
-        toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
+        // A single file resumed or retried from the Transfers screen says so there; no toast for it.
+        if (items.size > 1 || items.firstOrNull()?.ticket == 0) toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
     }
 
-    private fun copyShared(app: Context, uris: List<Uri>): List<UploadItem> {
+    private fun copyShared(app: Context, uris: List<Uri>, transfers: List<Transfer>): List<UploadItem> {
         val all = File(app.cacheDir, "shared")
         all.listFiles()?.forEach { if (it.name != session) it.deleteRecursively() }
         val dir = File(all, session).apply { mkdirs() }
         val out = ArrayList<UploadItem>()
         // A group at a time is opened first and copied after: an open file stays readable when the permission ends,
         // and opening takes a moment where copying videos can take long.
-        for (group in uris.chunked(50)) {
+        for ((g, group) in uris.chunked(50).withIndex()) {
             val opened = group.map { uri ->
                 Triple(uri, runCatching { queryName(app, uri).first }.getOrNull(), runCatching { app.contentResolver.openInputStream(uri) }.getOrNull())
             }
-            for ((uri, name, input) in opened) {
+            for ((i, o) in opened.withIndex()) {
+                val (uri, name, input) = o
+                val t = transfers[g * 50 + i]
+                name?.let { t.name = it }
                 // The banner already names what is being prepared, unless it is busy showing another batch.
                 if (name != null && !queue.isLocked) { state.name = name; state.progress = 0f }
                 val copy = File(dir, copies.incrementAndGet().toString())
-                val ok = input != null && runCatching { input.use { i -> copy.outputStream().use { i.copyTo(it) } } }.isSuccess
-                if (!ok) copy.delete()
+                val ok = t.status != Transfer.Status.CANCELLED && input != null && runCatching { input.use { i -> copy.outputStream().use { i.copyTo(it) } } }.isSuccess
+                if (!ok) { copy.delete(); runCatching { input?.close() } }
                 // No copy (unreadable, or no room for it): the upload tries the original and says what is wrong.
-                out += UploadItem(uri, name, copy.takeIf { ok })
+                out += UploadItem(uri, name, copy.takeIf { ok }, t)
             }
         }
         return out
@@ -375,7 +553,7 @@ internal suspend fun localCopy(context: Context, node: FileNode): Uri {
             withContext(Dispatchers.IO) {
                 it.parentFile?.parentFile?.listFiles()?.filter { d -> d.name.startsWith("${node.id}-") }?.forEach { d -> d.deleteRecursively() }
             }
-            Services.api.download(node.id, it)
+            Transfers.download(node.name, node.mime, node.size) { progress -> Services.api.download(node.id, it, progress) }
         }
     }
     return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
@@ -569,15 +747,27 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
     // The Files tab keeps its title also before anything has loaded (first start without a connection).
     val isRoot = folderId == Services.session.user.value?.rootId
     val title = known?.let { n -> if (n.parentId == null) stringResource(R.string.tab_files) else n.name } ?: if (isRoot) stringResource(R.string.tab_files) else ""
+    val selection = remember { SelectionHost() }
+    val refresh: () -> Unit = { scope.launch { refreshing = true; load(); refreshing = false } }
     Scaffold(
         topBar = {
             Column {
-                val search: @Composable RowScope.() -> Unit = {
+                val actions: @Composable RowScope.() -> Unit = {
                     IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
+                    FolderMenu(
+                        onSelectAll = if (listing?.children.isNullOrEmpty()) null else ({ selection.selectAll.tryEmit(Unit) }),
+                        onRefresh = refresh, onTransfers = { nav.navigate("transfers") })
                 }
-                // The Files tab's first screen has the large tab header; a folder inside it the bar with the back arrow.
-                if (isRoot) TabHeader(title, actions = search) else BackTopBar(title, nav, actions = search)
-                SortRow(grid, sort, onGrid = { grid = it; viewPrefs.grid = it }, onSort = { sort = it; viewPrefs.sort = it })
+                // While files are selected their bar takes the header's place. Otherwise the Files tab's first screen
+                // has the large tab header, a folder inside it the bar with the back arrow.
+                val selected = selection.actions
+                when {
+                    selected != null -> SelectionTopBar(selected)
+                    isRoot -> TabHeader(title, actions = actions)
+                    else -> BackTopBar(title, nav, actions = actions)
+                }
+                SortRow(grid, sort, onGrid = { grid = it; viewPrefs.grid = it }, onSort = { sort = it; viewPrefs.sort = it },
+                    onSelectAll = selected?.onSelectAll)
             }
         },
         floatingActionButton = { AddButton(folderId, nav, visible = canEdit && !selecting, onChanged = reload) },
@@ -589,7 +779,7 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
                 color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
             UploadBanner()
             if (canEdit) SharedUploadRow(sharedUris, folderId)
-            PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }) {
+            PullToRefreshBox(isRefreshing = refreshing, onRefresh = refresh) {
                 val l = listing
                 val empty: @Composable () -> Unit = {
                     EmptyState(Icons.Outlined.FolderOpen, stringResource(if (canEdit) R.string.empty_folder_tap else R.string.empty_folder))
@@ -601,10 +791,27 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
                     else -> {
                         // Sorted once per listing and order, not on every redraw (upload progress redraws this often).
                         val sorted = remember(l.children, sort) { sortNodes(l.children, sort) }
-                        NodeList(sorted, nav, canModify = { canEdit }, reload = reload, scope = scope, grid = grid, onSelecting = { selecting = it }, empty = empty)
+                        NodeList(sorted, nav, canModify = { canEdit }, reload = reload, scope = scope, grid = grid, onSelecting = { selecting = it }, empty = empty, host = selection)
                     }
                 }
             }
+        }
+    }
+}
+
+/** The folder header's ⋮: select everything, load the folder again, and the Transfers screen. */
+@Composable
+private fun FolderMenu(onSelectAll: (() -> Unit)?, onRefresh: () -> Unit, onTransfers: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.folder_menu)) }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text(stringResource(R.string.select_all)) }, leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
+                enabled = onSelectAll != null, onClick = { open = false; onSelectAll?.invoke() })
+            DropdownMenuItem({ Text(stringResource(R.string.refresh)) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
+                onClick = { open = false; onRefresh() })
+            DropdownMenuItem({ Text(stringResource(R.string.transfers)) }, leadingIcon = { Icon(Icons.Outlined.SwapVert, null) },
+                onClick = { open = false; onTransfers() })
         }
     }
 }
@@ -642,6 +849,8 @@ fun NodeList(
     unstarLeaves: Boolean = false,
     /** Shown instead of a blank screen when the last row is on its way out (deleted, or its star removed). */
     empty: @Composable () -> Unit = {},
+    /** The screen shows the selection in its own top bar (see [SelectionHost]); else the bar at the bottom does. */
+    host: SelectionHost? = null,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -688,6 +897,28 @@ fun NodeList(
     val lastCount = remember { IntArray(2) { 1 } }
     if (selected.isNotEmpty()) { lastCount[0] = selected.size; lastCount[1] = if (modifiable.isEmpty()) 0 else 1 }
     val barCanModify = lastCount[1] == 1
+    val onSend = {
+        val files = selected.filter { !it.isDir }
+        if (files.isEmpty()) toast(context, context.getString(R.string.send_files_only))
+        else scope.launch { runCatching { sendManyToApp(context, files) }.onFailure { if (it !is kotlinx.coroutines.CancellationException) toast(context, it.message ?: context.getString(R.string.failed)) } }
+        Unit
+    }
+    val onFavorite = { bulkAct(selected.filter { !it.favorite }) { star(it, true) } }
+    val onMove: (() -> Unit)? = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulk = "move" })
+    // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
+    val onDelete: (() -> Unit)? = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable, leave = true) { trash(it) } })
+    if (host != null) {
+        val starred = selected.filter { it.favorite }
+        SideEffect {
+            host.actions = if (!selecting) null else SelectionActions(
+                count = selected.size, onClose = { selectedIds = emptyList() }, onSelectAll = { selectedIds = shown.map { it.id } },
+                onSend = onSend, onFavorite = onFavorite,
+                onUnfavorite = if (starred.isEmpty()) null else ({ bulkAct(starred, leave = unstarLeaves) { star(it, false) } }),
+                onMove = onMove, onDelete = onDelete)
+        }
+        DisposableEffect(host) { onDispose { host.actions = null } }
+        LaunchedEffect(host) { host.selectAll.collect { selectedIds = shown.map { it.id } } }
+    }
 
     @Composable
     fun LazyItemScope.FileRow(node: FileNode) {
@@ -696,14 +927,9 @@ fun NodeList(
         ListItem(
             modifier = Modifier.animateItem().combinedClickable(onClick = { open(node) }, onLongClick = { longPress(node) }),
             colors = ListItemDefaults.colors(containerColor = rowColor),
-            leadingContent = {
-                // Same footprint for the icon and the checkbox, so names don't shift when selection starts.
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    Crossfade(selecting, label = "icon or checkbox") { on -> if (on) Checkbox(isSelected, onCheckedChange = { toggle(node) }) else FileLead(node) }
-                }
-            },
-            // Everything in "Shared with you" is shared: no mark there (the owner says it).
-            headlineContent = { NameWithBadges(node, sharedMark = subtitlePerson == null) },
+            leadingContent = { FileLead(node) },
+            // Everything in "Shared with you" is shared: no mark there (the owner says it). A ticked row's name is blue.
+            headlineContent = { NameWithBadges(node, sharedMark = subtitlePerson == null, color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Unspecified) },
             supportingContent = {
                 val text = subtitle(node) ?: rowDetails(context, node)
                 val person = subtitlePerson?.invoke(node)
@@ -716,8 +942,12 @@ fun NodeList(
                         Avatar(person.first, 18.dp, person.second, person.third)
                     }))
             },
+            // While selecting, a checkbox at the end takes the place of ⋮ (the same 48 dp, so nothing shifts).
             trailingContent = {
-                if (!selecting) IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Crossfade(selecting, label = "menu or checkbox") { on ->
+                    if (on) Checkbox(isSelected, onCheckedChange = { toggle(node) })
+                    else IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             },
         )
     }
@@ -733,20 +963,12 @@ fun NodeList(
             items(shown, key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
         }
         }
-        AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) { SelectionBar(
+        if (host == null) AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) { SelectionBar(
             // The count stays while the bar slides away (the selection is already empty then).
             count = selected.size.takeIf { it > 0 } ?: lastCount[0],
             onClose = { selectedIds = emptyList() },
             onSelectAll = { selectedIds = shown.map { it.id } },
-            onSend = {
-                val files = selected.filter { !it.isDir }
-                if (files.isEmpty()) toast(context, context.getString(R.string.send_files_only))
-                else scope.launch { runCatching { sendManyToApp(context, files) }.onFailure { toast(context, it.message ?: context.getString(R.string.failed)) } }
-            },
-            onFavorite = { bulkAct(selected.filter { !it.favorite }) { star(it, true) } },
-            onMove = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulk = "move" }),
-            // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
-            onDelete = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable, leave = true) { trash(it) } }),
+            onSend = onSend, onFavorite = onFavorite, onMove = onMove, onDelete = onDelete,
         ) }
     }
     sheetFor?.let { node ->
@@ -766,13 +988,28 @@ fun NodeList(
 fun FileLead(node: FileNode, size: Dp = 40.dp) {
     if (!node.isDir && THUMB_TYPES.matches(node.mime) && node.mime.startsWith("image/"))
         NodePicture(node, Modifier.size(size).clip(RoundedCornerShape(8.dp)), iconFraction = 1f)
+    else if (!node.isDir && node.mime.startsWith("video/")) {
+        // A frame of the video with a small play mark, once the app has one (else the video icon).
+        val picture = rememberPicture(node)
+        Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+            NodePicture(node, Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)), iconFraction = 1f, picture = picture)
+            if (picture.model != null) PlayMark(Modifier.align(Alignment.Center), 18.dp)
+        }
+    }
     else FileTile(node, size)
 }
 
+/** The play mark on a video's picture: a white triangle on a dark disc, readable on any frame. */
+@Composable
+fun PlayMark(modifier: Modifier = Modifier, size: Dp = 24.dp) =
+    Box(modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(size * 0.7f))
+    }
+
 /** The name, then small marks for a favourite, a shared item and one kept offline (each spoken by TalkBack). */
 @Composable
-fun NameWithBadges(node: FileNode, sharedMark: Boolean = true) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Text(node.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+fun NameWithBadges(node: FileNode, sharedMark: Boolean = true, color: Color = Color.Unspecified) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(node.name, Modifier.weight(1f, fill = false), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
     val mark = Modifier.padding(start = 6.dp).size(16.dp)
     if (node.favorite) Icon(Icons.Filled.Star, stringResource(R.string.favorite), mark, tint = FavoriteColor)
     if (sharedMark && node.shared) Icon(Icons.Outlined.People, stringResource(R.string.shared), mark, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -816,7 +1053,9 @@ fun NodeActions(
         if (uri != null) Services.appScope.launch {
             val tmp = File(app.cacheDir, "save-${node.id}")
             try {
-                Services.api.download(node.id, tmp)
+                Transfers.download(node.name + if (node.isDir) ".zip" else "", if (node.isDir) "application/zip" else node.mime, if (node.isDir) -1 else node.size) { progress ->
+                    Services.api.download(node.id, tmp, progress)
+                }
                 withContext(Dispatchers.IO) {
                     val out = app.contentResolver.openOutputStream(uri) ?: error(app.getString(R.string.failed))
                     out.use { o -> tmp.inputStream().use { it.copyTo(o) } }

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -211,9 +212,11 @@ private fun HomeSearchBar(nav: NavController) {
 private fun StatusCards(nav: NavController) {
     val backup = rememberBackupStatus().line()
     val server = rememberServerLine()
+    val transfers = rememberTransfersLine()
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StatusCard(Icons.Outlined.PhotoCamera, stringResource(R.string.photo_backup), backup, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("backup") }
+        StatusCard(Icons.Outlined.SwapVert, stringResource(R.string.transfers), transfers, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("transfers") }
         StatusCard(Icons.Outlined.Dns, stringResource(R.string.server), server, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("server") }
     }
 }
