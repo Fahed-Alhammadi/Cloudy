@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -198,6 +199,14 @@ class Api(private val session: Session) {
         }))
     }
     suspend fun deleteShare(id: Long) { send("DELETE", "/api/shares/$id") }
+    /** A person's or group's access (edit or view), or whether a folder's link takes uploads. */
+    suspend fun setShareEdit(id: Long, canEdit: Boolean): Share = decode(sendJson("PATCH", "/api/shares/$id", buildJsonObject { put("canEdit", canEdit) }))
+    /** A link's password; null removes it. */
+    suspend fun setLinkPassword(id: Long, password: String?): Share =
+        decode(sendJson("PATCH", "/api/shares/$id", buildJsonObject { if (password == null) put("password", JsonNull) else put("password", password) }))
+    /** A link's last day (YYYY-MM-DD, until the end of that day here, as for [createLink]); null: it no longer ends. */
+    suspend fun setLinkExpiry(id: Long, day: String?): Share =
+        decode(sendJson("PATCH", "/api/shares/$id", buildJsonObject { if (day == null) put("expiresAt", JsonNull) else put("expiresAt", endOfDay(day)) }))
     suspend fun sharees(q: String): Sharees = decode(send("GET", "/api/sharees?q=${enc(q)}"))
 
     // ---------------------------------------------------------------- profile pictures (server 1.20+)

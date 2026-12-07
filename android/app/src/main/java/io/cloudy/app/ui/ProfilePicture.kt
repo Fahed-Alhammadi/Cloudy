@@ -190,7 +190,7 @@ fun ProfilePicture(user: User?, size: androidx.compose.ui.unit.Dp = 56.dp) {
                             Services.session.user.value?.let { Services.session.updateUser(it.copy(avatar = version)) }
                             toast(context, context.getString(R.string.picture_saved))
                             chosen = null
-                        } catch (e: Exception) { toast(context, pictureError(context, e)) }
+                        } catch (e: Exception) { systemToast(context, pictureError(context, e)) } // the dialog is still open
                         busy = false
                     }
                 }) { Text(stringResource(R.string.save_picture)) }

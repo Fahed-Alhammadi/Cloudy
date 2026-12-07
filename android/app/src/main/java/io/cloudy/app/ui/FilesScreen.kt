@@ -1,5 +1,16 @@
 package io.cloudy.app.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.SideEffect
@@ -586,11 +597,12 @@ suspend fun openExternally(context: Context, node: FileNode) {
  * The + button with its menu, and everything the entries start: the pickers, the document scanner and the questions
  * for a new folder or text file, all for [folderId]. [onChanged]: something was added here.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddButton(folderId: Long, nav: NavController, visible: Boolean, onChanged: () -> Unit) {
+fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: Boolean, onChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
     // Open dialogs survive rotation (TextPrompt keeps what was typed).
     var newFolder by rememberSaveable { mutableStateOf(false) }
     var newTextFile by rememberSaveable { mutableStateOf(false) }
@@ -603,30 +615,35 @@ fun AddButton(folderId: Long, nav: NavController, visible: Boolean, onChanged: (
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { startUpload(it) }
     val scan = rememberDocumentScanner { scanned = it }
 
-    AnimatedVisibility(visible, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box {
+    // The button moves up while a snackbar is shown under it (board 15), instead of being covered.
+    val lift by animateDpAsState(if (Snacks.host.currentSnackbarData != null) 64.dp else 0.dp, label = "fab lift")
+    AnimatedVisibility(visible, Modifier.padding(bottom = lift), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
         // The brand blue with white on it, in both themes: the tonal default was a pale button in light mode.
         FloatingActionButton(onClick = { menuOpen = true }, modifier = Modifier.sideInsets(), shape = RoundedCornerShape(16.dp),
             containerColor = cloudy.primaryFill, contentColor = androidx.compose.ui.graphics.Color.White) {
             Icon(Icons.Filled.Add, stringResource(R.string.add))
         }
-        DropdownMenu(menuOpen, { menuOpen = false }) {
-            DropdownMenuItem({ Text(stringResource(R.string.upload_media)) }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) }, onClick = {
-                menuOpen = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-            })
-            DropdownMenuItem({ Text(stringResource(R.string.upload_files)) }, leadingIcon = { Icon(Icons.Outlined.UploadFile, null) }, onClick = {
+    }
+    // What can be added here (board 08). The pickers are Android's own: neither asks for a permission.
+    if (menuOpen) ModalBottomSheet(onDismissRequest = { menuOpen = false }, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text(stringResource(R.string.add_to, folderName), Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp).semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            CreateAction(stringResource(R.string.new_folder), null, Icons.Outlined.CreateNewFolder) { menuOpen = false; newFolder = true }
+            CreateAction(stringResource(R.string.upload_files), stringResource(R.string.upload_files_detail), Icons.Outlined.FileUpload) {
                 menuOpen = false; pickFiles.launch(arrayOf("*/*"))
-            })
-            DropdownMenuItem({ Text(stringResource(R.string.scan_document)) }, leadingIcon = { Icon(Icons.Outlined.DocumentScanner, null) }, onClick = {
+            }
+            CreateAction(stringResource(R.string.upload_media), stringResource(R.string.upload_media_detail), Icons.Outlined.PhotoLibrary) {
+                menuOpen = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+            CreateAction(stringResource(R.string.scan_document), stringResource(R.string.scan_document_detail), Icons.Outlined.DocumentScanner) {
                 menuOpen = false; scan()
-            })
-            DropdownMenuItem({ Text(stringResource(R.string.new_folder)) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = {
-                menuOpen = false; newFolder = true
-            })
-            DropdownMenuItem({ Text(stringResource(R.string.new_text_file)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.NoteAdd, null) }, onClick = {
+            }
+            CreateAction(stringResource(R.string.new_text_file), stringResource(R.string.new_text_file_detail), Icons.AutoMirrored.Outlined.NoteAdd) {
                 menuOpen = false; newTextFile = true
-            })
+            }
         }
-    } }
+    }
 
     if (newFolder) TextPrompt(stringResource(R.string.new_folder), stringResource(R.string.new_folder), confirm = stringResource(R.string.create), onDismiss = { newFolder = false }) { name ->
         newFolder = false
@@ -770,7 +787,7 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
                     onSelectAll = selected?.onSelectAll)
             }
         },
-        floatingActionButton = { AddButton(folderId, nav, visible = canEdit && !selecting, onChanged = reload) },
+        floatingActionButton = { AddButton(folderId, title.ifEmpty { stringResource(R.string.tab_files) }, nav, visible = canEdit && !selecting, onChanged = reload) },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (offlineMode) Text(stringResource(R.string.offline_mode), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -849,8 +866,8 @@ fun NodeList(
     unstarLeaves: Boolean = false,
     /** Shown instead of a blank screen when the last row is on its way out (deleted, or its star removed). */
     empty: @Composable () -> Unit = {},
-    /** The screen shows the selection in its own top bar (see [SelectionHost]); else the bar at the bottom does. */
-    host: SelectionHost? = null,
+    /** The screen shows the selection in its own top bar (see [SelectionHost] and [SelectionTopBar]). */
+    host: SelectionHost,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -880,23 +897,23 @@ fun NodeList(
      * Runs [action] on each node, then clears the selection and reloads; failures are counted, not fatal. [leave]:
      * the action removes the files, so their rows go at once (and those it fails for come back).
      */
-    fun bulkAct(nodes: List<FileNode>, leave: Boolean = false, action: suspend (FileNode) -> Unit) {
+    fun bulkAct(nodes: List<FileNode>, leave: Boolean = false, then: ((List<FileNode>) -> Unit)? = null, action: suspend (FileNode) -> Unit) {
         selectedIds = emptyList()
         if (leave) leaving = leaving + nodes.map { it.id }
         // In the app's scope: in the screen's own, rotating the phone or leaving the folder stopped it half-way.
         // reload() does nothing once the screen is gone.
         val app = context.applicationContext
         Services.appScope.launch {
-            val failed = nodes.count { n -> runCatching { action(n) }.onFailure { if (leave) leaving = leaving - n.id }.isFailure }
-            if (failed > 0) toast(app, app.getString(R.string.n_failed, failed))
+            val done = nodes.filter { n -> runCatching { action(n) }.onFailure { if (leave) leaving = leaving - n.id }.isSuccess }
+            if (done.size < nodes.size) toast(app, app.getString(R.string.n_failed, nodes.size - done.size))
+            else then?.invoke(done)
             reload()
         }
     }
+    /** Undo after a delete: the rows come back (they may still be marked as leaving when the list hasn't reloaded yet). */
+    fun trashed(nodes: List<FileNode>) = Snacks.trashed(context, nodes) { leaving = leaving - nodes.map { it.id }.toSet(); reload() }
     val modifiable = selected.filter(canModify)
-    // What the bar showed last, for the moment it slides away (the selection is already empty then).
-    val lastCount = remember { IntArray(2) { 1 } }
-    if (selected.isNotEmpty()) { lastCount[0] = selected.size; lastCount[1] = if (modifiable.isEmpty()) 0 else 1 }
-    val barCanModify = lastCount[1] == 1
+    val barCanModify = modifiable.isNotEmpty()
     val onSend = {
         val files = selected.filter { !it.isDir }
         if (files.isEmpty()) toast(context, context.getString(R.string.send_files_only))
@@ -906,8 +923,8 @@ fun NodeList(
     val onFavorite = { bulkAct(selected.filter { !it.favorite }) { star(it, true) } }
     val onMove: (() -> Unit)? = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulk = "move" })
     // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
-    val onDelete: (() -> Unit)? = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable, leave = true) { trash(it) } })
-    if (host != null) {
+    val onDelete: (() -> Unit)? = if (!barCanModify) null else ({ if (modifiable.isNotEmpty()) bulkAct(modifiable, leave = true, then = ::trashed) { trash(it) } })
+    run {
         val starred = selected.filter { it.favorite }
         SideEffect {
             host.actions = if (!selecting) null else SelectionActions(
@@ -963,17 +980,10 @@ fun NodeList(
             items(shown, key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
         }
         }
-        if (host == null) AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) { SelectionBar(
-            // The count stays while the bar slides away (the selection is already empty then).
-            count = selected.size.takeIf { it > 0 } ?: lastCount[0],
-            onClose = { selectedIds = emptyList() },
-            onSelectAll = { selectedIds = shown.map { it.id } },
-            onSend = onSend, onFavorite = onFavorite, onMove = onMove, onDelete = onDelete,
-        ) }
     }
     sheetFor?.let { node ->
         NodeActions(node, nav, canModify(node), reload, scope, onSelect = { selectedIds = listOf(node.id) }, unstarLeaves = unstarLeaves,
-            onLeaving = { on -> leaving = if (on) leaving + node.id else leaving - node.id }) { sheetFor = null }
+            onLeaving = { on -> leaving = if (on) leaving + node.id else leaving - node.id }, onTrashed = { trashed(listOf(node)) }) { sheetFor = null }
     }
     when (bulk) {
         "move" -> FolderPicker(stringResource(R.string.move_copy_n, modifiable.size), modifiable.map { it.id }.toSet(), onDismiss = { bulk = null }) { dest, copy ->
@@ -1037,7 +1047,9 @@ private suspend fun star(node: FileNode, on: Boolean) {
 @Composable
 fun NodeActions(
     node: FileNode, nav: NavController, canModify: Boolean, reload: () -> Unit, scope: CoroutineScope, onSelect: (() -> Unit)? = null,
-    unstarLeaves: Boolean = false, onLeaving: (Boolean) -> Unit = {}, onClose: () -> Unit,
+    unstarLeaves: Boolean = false, onLeaving: (Boolean) -> Unit = {},
+    /** After a delete went through: the snackbar (with Undo). By default it reloads with [reload]. */
+    onTrashed: (() -> Unit)? = null, onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext // for work that goes on after this screen is gone
@@ -1074,13 +1086,13 @@ fun NodeActions(
     }
 
     /** [leave]: the action takes the file out of the list it is shown in. */
-    fun act(leave: Boolean = false, block: suspend () -> Unit) {
+    fun act(leave: Boolean = false, done: (() -> Unit)? = null, block: suspend () -> Unit) {
         onClose()
         if (leave) onLeaving(true)
         // In the app's scope: in the screen's own, rotating the phone or leaving the folder stopped the action (making
         // a folder available offline ended half-way). reload() does nothing once the screen is gone.
         Services.appScope.launch {
-            try { block() } catch (e: Exception) {
+            try { block(); done?.invoke() } catch (e: Exception) {
                 if (leave) onLeaving(false)
                 toast(app, e.message ?: app.getString(R.string.failed))
             }
@@ -1088,51 +1100,64 @@ fun NodeActions(
         }
     }
 
-    if (dialog == null) ModalBottomSheet(onDismissRequest = onClose) {
-        Row(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            FileTile(node, 44.dp)
-            Column(Modifier.padding(start = 14.dp)) {
-                Text(node.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val details = listOfNotNull(formatWhen(node.mtime).ifEmpty { null }, if (node.isDir) null else formatSize(node.size)).joinToString(" · ")
-                if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        @Composable
-        fun Item(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, onClick: () -> Unit) =
-            ListItem(
-                modifier = Modifier.clickable(onClick = onClick), colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-                leadingContent = { Icon(icon, null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
-                headlineContent = { Text(stringResource(label), color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
-            )
+    // The actions in four groups (board 09): Select; sharing, getting and keeping the file; changing it; deleting it.
+    // Fully open at once (board 09): half-open, Delete was below the screen's edge.
+    if (dialog == null) ModalBottomSheet(onDismissRequest = onClose, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val failed = stringResource(R.string.failed)
-        onSelect?.let { select -> Item(R.string.select, Icons.Outlined.CheckCircle) { onClose(); select() } }
-        if (!node.isDir) Item(R.string.send_to, Icons.AutoMirrored.Outlined.Send) { onClose(); scope.launch { runCatching { sendToApp(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: failed) } } }
-        if (!node.isDir) Item(R.string.open_with, Icons.AutoMirrored.Outlined.OpenInNew) { onClose(); scope.launch { runCatching { openExternally(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: failed) } } }
-        Item(if (node.isDir) R.string.save_as_zip else R.string.save_to_device, Icons.Outlined.Download) { saveAs.launch(node.name + if (node.isDir) ".zip" else "") }
-        if (Services.offline.isPinned(node.id)) Item(R.string.remove_offline, Icons.Outlined.CloudOff) { act { Services.offline.unpin(node.id) } }
-        else Item(R.string.make_offline, Icons.Outlined.DownloadForOffline) { act { Services.offline.pin(node); toast(app, app.getString(R.string.available_offline)) } }
-        // Links and people in one sheet (it replaced "Share link", "Share with people" and "Manage sharing").
-        if (isOwner) Item(R.string.share, Icons.Outlined.PersonAdd) { dialog = "share" }
-        Item(if (node.favorite) R.string.remove_favorite else R.string.add_favorite, if (node.favorite) Icons.Outlined.StarOutline else Icons.Outlined.Star) {
-            act(leave = unstarLeaves && node.favorite) { star(node, !node.favorite) }
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SheetFileHeader(node)
+            onSelect?.let { select ->
+                SheetDivider()
+                SheetAction(stringResource(R.string.select), Icons.Outlined.CheckBox) { onClose(); select() }
+            }
+            SheetDivider()
+            // Links and people in one sheet (it replaced "Share link", "Share with people" and "Manage sharing").
+            if (isOwner) {
+                SheetAction(stringResource(R.string.share), Icons.Outlined.Share) { dialog = "share" }
+                SheetAction(stringResource(R.string.copy_link), Icons.Outlined.Link) { dialog = "copylink" }
+            }
+            SheetAction(stringResource(if (node.isDir) R.string.download_zip else R.string.download), Icons.Outlined.Download) { saveAs.launch(node.name + if (node.isDir) ".zip" else "") }
+            if (!node.isDir) SheetAction(stringResource(R.string.send_to), Icons.AutoMirrored.Outlined.Send) { onClose(); scope.launch { runCatching { sendToApp(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: failed) } } }
+            if (!node.isDir) SheetAction(stringResource(R.string.open_with), Icons.AutoMirrored.Outlined.OpenInNew) { onClose(); scope.launch { runCatching { openExternally(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: failed) } } }
+            if (Services.offline.isPinned(node.id)) SheetAction(stringResource(R.string.remove_offline), Icons.Outlined.CloudOff) { act { Services.offline.unpin(node.id) } }
+            else SheetAction(stringResource(R.string.make_offline), Icons.Outlined.DownloadForOffline) { act { Services.offline.pin(node); toast(app, app.getString(R.string.available_offline)) } }
+            SheetAction(stringResource(if (node.favorite) R.string.remove_favorite else R.string.add_favorite), if (node.favorite) Icons.Filled.Star else Icons.Outlined.StarOutline) {
+                act(leave = unstarLeaves && node.favorite) { star(node, !node.favorite) }
+            }
+            SheetDivider()
+            if (canModify) {
+                SheetAction(stringResource(R.string.rename), Icons.Outlined.Edit) { dialog = "rename" }
+                SheetAction(stringResource(R.string.move_or_copy), Icons.AutoMirrored.Outlined.DriveFileMove) { dialog = "move" }
+            }
+            SheetAction(stringResource(R.string.details), Icons.Outlined.Info) { dialog = "details" }
+            val leave = node.shareId?.takeIf { node.shareType == "user" }
+            if (canModify || leave != null) SheetDivider()
+            // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks),
+            // and the snackbar offers Undo.
+            if (canModify) SheetAction(stringResource(R.string.delete), Icons.Outlined.Delete, danger = true) {
+                act(leave = true, done = { onTrashed?.invoke() ?: Snacks.trashed(app, listOf(node), reload) }) { trash(node) }
+            }
+            leave?.let { sid ->
+                SheetAction(stringResource(R.string.leave_share), Icons.AutoMirrored.Outlined.Logout, danger = true) { act(leave = true) { Services.api.deleteShare(sid) } }
+            }
+            Spacer(Modifier.height(16.dp))
         }
-        if (canModify) {
-            Item(R.string.rename, Icons.Outlined.Edit) { dialog = "rename" }
-            Item(R.string.move_or_copy, Icons.AutoMirrored.Outlined.DriveFileMove) { dialog = "move" }
-            // Straight to the trash, no question: it can be restored from Deleted files (only deleting from there asks).
-            Item(R.string.delete, Icons.Outlined.Delete, danger = true) { act(leave = true) { trash(node) } }
-        }
-        node.shareId?.takeIf { node.shareType == "user" }?.let { sid ->
-            Item(R.string.leave_share, Icons.Outlined.Delete, danger = true) { act(leave = true) { Services.api.deleteShare(sid) } }
-        }
-        Spacer(Modifier.heightIn(min = 24.dp))
     }
 
     when (dialog) {
-        "rename" -> TextPrompt(stringResource(R.string.rename), node.name, confirm = stringResource(R.string.rename), onDismiss = onClose) { name -> act { Services.api.rename(node.id, name) } }
+        "rename" -> TextPrompt(stringResource(R.string.rename), node.name, confirm = stringResource(R.string.rename), keepExtension = !node.isDir, onDismiss = onClose) { name -> act { Services.api.rename(node.id, name) } }
         "move" -> FolderPicker(stringResource(R.string.move_copy_title, node.name), setOf(node.id), onDismiss = onClose) { dest, copy -> act { if (copy) Services.api.copy(node.id, dest) else Services.api.move(node.id, dest) } }
         "share" -> SharingSheet(node) { act {} } // reloads: the row's "shared" mark may have changed
+        "details" -> DetailsDialog(node, onClose)
+        // The file's link to the clipboard: the one it has, else a new one when this server's rules allow a link
+        // without a password or end date; else the sharing sheet, where those are filled in.
+        "copylink" -> LaunchedEffect(node.id) {
+            when (val r = SharingWork.quickLink(app, node).await()) {
+                is QuickLink.Url -> { copyText(context, r.url); act {} }
+                QuickLink.NeedsSheet -> dialog = "share"
+                is QuickLink.Failed -> { onClose(); toast(app, r.message) }
+            }
+        }
     }
 }
 
@@ -1174,24 +1199,29 @@ fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPic
 /** Home → Favorites → See all: starred files and folders (folders first, by name). */
 @Composable
 fun FavoritesScreen(nav: NavController) {
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.tab_favorites), nav) }) { pad -> NodeListContent(nav, "favorites", Modifier.padding(pad)) }
+    val selection = remember { SelectionHost() }
+    Scaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.tab_favorites), nav) }) { pad ->
+        NodeListContent(nav, "favorites", Modifier.padding(pad), selection)
+    }
 }
 
 /** Home → Recent → See all: the files changed lately, newest first. */
 @Composable
 fun RecentScreen(nav: NavController) {
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.recent), nav) }) { pad -> NodeListContent(nav, "recent", Modifier.padding(pad)) }
+    val selection = remember { SelectionHost() }
+    Scaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.recent), nav) }) { pad ->
+        NodeListContent(nav, "recent", Modifier.padding(pad), selection)
+    }
 }
 
 /** Available offline (from Settings): the files and folders kept on this phone, on a screen of their own. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OfflineScreen(nav: NavController) {
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.available_offline)) }, navigationIcon = {
-            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-        })
-    }) { pad -> NodeListContent(nav, "offline", Modifier.padding(pad)) }
+    val selection = remember { SelectionHost() }
+    Scaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.available_offline), nav) }) { pad ->
+        NodeListContent(nav, "offline", Modifier.padding(pad), selection)
+    }
 }
 
 /**
@@ -1199,13 +1229,12 @@ fun OfflineScreen(nav: NavController) {
  * in the background and on live updates. The Favorites tab, the two sides of the Shared tab, and Available offline.
  */
 @Composable
-fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modifier) {
+fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modifier, host: SelectionHost) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf(ListCache.list(kind)) }
     var error by remember { mutableStateOf<String?>(null) }
     val me by Services.session.user.collectAsStateWithLifecycle()
-    val linkWord = stringResource(R.string.link_word)
     var outgoing by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
 
     suspend fun load() {
@@ -1214,8 +1243,9 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
                 "favorites" -> Services.api.favorites()
                 "recent" -> Services.api.recent()
                 "shared-in" -> Services.api.sharedWithMe()
-                "shared-out" -> Services.api.sharedByMe().also { list ->
-                    outgoing = list.groupBy { it.nodeId }.mapValues { (_, s) -> s.joinToString { if (it.type == "link") linkWord else it.shareWith ?: "" } }
+                // People and groups only: links have their own side (Shared → Links).
+                "shared-out" -> Services.api.sharedByMe().filter { it.type != "link" }.also { list ->
+                    outgoing = list.groupBy { it.nodeId }.mapValues { (_, s) -> s.joinToString { if (it.type == "group") it.shareWith ?: "" else it.shareWithName?.ifBlank { null } ?: it.shareWith ?: "" } }
                 }.mapNotNull { it.node }.distinctBy { it.id }
                 "offline" -> coroutineScope {
                     Services.offline.ready()
@@ -1246,7 +1276,7 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
             error != null && list == null -> EmptyState(Icons.Outlined.CloudOff, error!!) { scope.launch { load() } }
             list == null -> Loading()
             list.isEmpty() -> empty()
-            else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, unstarLeaves = kind == "favorites", empty = empty, subtitle = { n ->
+            else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, unstarLeaves = kind == "favorites", empty = empty, host = host, subtitle = { n ->
                 when (kind) {
                     "shared-in" -> listOfNotNull(n.ownerName ?: n.owner, if (n.isDir) null else formatSize(n.size),
                         context.getString(if (n.canEdit == true) R.string.can_edit else R.string.view_only)).joinToString(" · ")
@@ -1281,8 +1311,10 @@ fun SearchScreen(nav: NavController) {
         catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = e.message; results = emptyList() }
         searched = query
     }
+    val selection = remember { SelectionHost() }
     Scaffold(topBar = {
-        TopAppBar(
+        // While results are selected their bar takes the search field's place (what was typed stays).
+        selection.actions?.let { SelectionTopBar(it) } ?: TopAppBar(
             title = { SearchField(q, { q = it }, stringResource(R.string.search_files), Modifier.padding(end = 12.dp).height(48.dp).focusRequester(focus)) },
             navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
         )
@@ -1296,7 +1328,7 @@ fun SearchScreen(nav: NavController) {
                 error != null && q.isNotBlank() -> EmptyState(Icons.Outlined.CloudOff, error!!)
                 q.isNotBlank() && shown.isEmpty() -> EmptyState(Icons.Outlined.Search, stringResource(R.string.no_matches))
                 // Results include files shared with you: only your own can be renamed, moved or deleted (as in Favorites).
-                else -> NodeList(shown, nav, canModify = { it.owner == me?.id }, reload = { reloadKey++ }, scope = scope,
+                else -> NodeList(shown, nav, canModify = { it.owner == me?.id }, reload = { reloadKey++ }, scope = scope, host = selection,
                     subtitle = { it.path?.trim('/')?.ifEmpty { null } ?: filesLabel })
             }
         }

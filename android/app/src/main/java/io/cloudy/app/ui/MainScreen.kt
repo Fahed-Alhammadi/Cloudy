@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
@@ -195,7 +197,12 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
     }
     // The screens inset themselves (each has its own Scaffold); here only the bar's height is added, and consumed,
     // so nothing below pads for the system navigation bar a second time.
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), bottomBar = {
+    // Messages show as snackbars while this screen is on view (see Snacks), above the navigation bar; without the
+    // bar (a file, a settings page) above the system's own.
+    androidx.lifecycle.compose.LifecycleStartEffect(Unit) { Snacks.attached++; onStopOrDispose { Snacks.attached-- } }
+    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), snackbarHost = {
+        CloudySnackbarHost(if (showBar && !useRail) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
+    }, bottomBar = {
         AnimatedVisibility(showBar && !useRail, enter = if (navReady) expandVertically(tween(NAV_MS, easing = NavEasing)) + fadeIn(tween(NAV_MS)) else EnterTransition.None,
             exit = shrinkVertically(tween(NAV_MS, easing = NavEasing)) + fadeOut(tween(NAV_MS / 2))) {
             NavigationBar {
