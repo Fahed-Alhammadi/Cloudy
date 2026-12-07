@@ -67,8 +67,8 @@ and notarized by Apple, so it opens without warnings. The Windows installer isn'
 "Unknown publisher" the first time; choose "More info" → "Run anyway". The app updates itself.
 
 <p align="center">
-  <img src="Website/screenshots/desktop/desktop.png" alt="The Cloudy desktop app: an account with its sync status, sync folder and the folders being synced" height="340">
-  <img src="Website/screenshots/desktop/settings.png" alt="Settings in the Cloudy desktop app: start at login, updates with the automatic updates switch, and About" height="340">
+  <img src="Website/screenshots/desktop/desktop.png" alt="The Cloudy desktop app's Overview: sync status, synced files, local size, the server, and the synced folders" height="300">
+  <img src="Website/screenshots/desktop/settings.png" alt="Settings in the Cloudy desktop app: start at login, light or dark appearance, notifications and automatic updates" height="300">
 </p>
 
 More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · [Desktop](desktop/README.md).
@@ -85,8 +85,10 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
 - **Desktop sync:** pick which folders to sync; changes go up and down within seconds; renames and moves aren't
   transferred again; edits in two places keep both copies; deletions go to the trash. Several accounts at once, each
   in its own folder (`~/Cloudy/<username>`). Badges in Finder, File Explorer and Linux file managers (GNOME Files,
-  Nemo, Caja, Dolphin) show what is synced, still syncing or could not be synced. It runs in the menu bar or system
-  tray.
+  Nemo, Caja, Dolphin) show what is synced, still syncing or could not be synced. A window shows the overview,
+  transfers (cancel, retry), activity and conflicts (keep both, this computer's or the server's), lets you turn
+  subfolders off one by one, limit upload and download speed and add your own ignore rules. It runs in the menu bar
+  (status and recent files) or the system tray (on Windows a small panel above the tray icon).
 - **Phone apps:** browse, preview and share files, send them to other apps and receive files from any app's share
   sheet ("Share to Cloudy"), scan documents to PDF, text editing, app lock, a Favorites tab for the files and folders
   you starred, a Shared tab, offline files and automatic photo backup (on the iPhone, photos upload while Cloudy
