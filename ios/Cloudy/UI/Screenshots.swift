@@ -166,6 +166,8 @@ enum Screenshots {
         case openNode(FileNode)
         /// The viewer's actions sheet.
         case actions
+        /// The folder on screen asks the server again (after `offline`).
+        case reload
         /// For the Photo backup page: "switch" or "ask".
         case backup(String)
     }
@@ -204,6 +206,10 @@ enum Screenshots {
             case "done": step = .done
             case "add": step = .add
             case "actions": step = .actions
+            case "offline":
+                // Every request now fails as without a connection; the folder on screen tries again (board 16a).
+                API.debugOffline = true
+                step = .reload
             case "open", "share": await openOrShare(p[1], name.isEmpty ? arg : arg + ":" + name)
             case "landscape", "portrait": await rotate(landscape: p[1] == "landscape")
             case "pin", "unpin": await offline(pin: p[1] == "pin", name: name.isEmpty ? arg : arg + ":" + name)

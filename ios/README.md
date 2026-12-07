@@ -95,6 +95,8 @@ name in the top folder (logged as `CLOUDY pin: …`), and `route:offline` opens 
 `SIMCTL_CHILD_CLOUDY_METERED=1` makes the connection count as mobile data (no refresh by itself). The copies are in the app's
 `Library/Application Support/Offline/` (`xcrun simctl get_app_container booted io.cloudy.app data`). To look at the app
 without a connection, stop the server and launch with the shortcut sign-in: it keeps the profile of the last sign-in.
+The step `offline` (Debug only) makes every request fail as "not connected" from then on (`API.debugOffline`) and
+reloads the folder on screen: Files then shows its offline banner with the saved listing, without stopping the shared server.
 Photo backup: `route:backup` opens More → Camera Backup; `backup:switch` taps its switch (the page must be open; iOS
 then asks for the photo library) and `backup:ask` shows the "Existing photos" question. Without the page:
 `backup:on:all` / `backup:on:new` switch it on with that answer, `backup:now`, `backup:off`, `backup:videos:on|off`,
@@ -137,7 +139,7 @@ plays steps such as `tab:1`, `folder:<id>:<name>` (in Files), `route:favorites` 
 `appearance`, `applock`, `transfers`: that screen on the More tab), `close` (More back to its first screen), `shared:by` (or `with`,
 `links`: the Shared tab's side), `add` (the "+" sheet of the folder on screen), `open:<name>` (opens that file of the top folder
 in Cloudy's viewer), `actions` (the viewer's ⋯ sheet), `share:<name>` (the sharing sheet of that item of the top folder),
-`search:<text>` (Home's search field), `pop`, `grid`, `sort:date`, `select:3`,
+`search:<text>` (Home's search field), `offline` (see Available offline above), `pop`, `grid`, `sort:date`, `select:3`,
 `select:names:<name>|<name>` (those files of the folder ticked), `done`, `download:<name>` (downloads that file of the
 top folder as opening it does, so it shows in Transfers; the listing needs the server),
 `landscape`; `CLOUDY_LANDSCAPE=1` starts rotated (the simulator can't be rotated from the command line),
@@ -166,4 +168,4 @@ throwaway server with the demo account, `appstore/render.py` frames the captures
 | `CloudyBackup/` | Background upload extension (`io.cloudy.app.backup`, ExtensionKit, iOS 27+, `PHBackgroundResourceUploadJobExtension`): iOS starts it when photos were added; each pass writes down and acknowledges the jobs that are over (`settle`; a failed file gets a new job later, after 3 tries it is the app's; jobs made for another sign-in are dropped), calls back jobs nobody needs any more (`reconcile`) and hands the system one upload job per waiting file (the same `PUT`, `createJobs`). After a pass in which every job failed it makes no new ones for a while (`pause.txt`: an hour, doubling to a day). It makes no requests itself |
 | `Cloudy/Data/Connection.swift` | The connection as iOS describes it (`NWPathMonitor`): mobile data / Low Data Mode or not |
 | `Cloudy/UI/*.swift` | SwiftUI screens: Main (tabs), Home, Files, Photos, Search, Lists (the Shared tab: With me / By me / Links, Recent/Favorites lists, trash), More (incl. App Lock and Appearance), ServerConnection, AddMenu (the "+" sheet and its upload/scan/new flows), FileActions (menus, opening files), Preview (the viewer: Quick Look under Cloudy's bar, and its ⋯ actions sheet), ShareSheet (people and groups, the link, its password and expiry), Account and Backup (the Camera Backup page); Theme + CloudyTokens = the redesign's colours (from `Cloudy-redesign/tokens`) and the Appearance setting |
-| `Cloudy/Resources/` | Assets (icon), `Localizable.xcstrings` / `InfoPlist.xcstrings` (English texts), `PrivacyInfo.xcprivacy` |
+| `Cloudy/Resources/` | Assets (icon), `Localizable.xcstrings` / `InfoPlist.xcstrings` (English texts; `xcodebuild` does not add new keys, the compiler lists them in `build/**/*.stringsdata`), `PrivacyInfo.xcprivacy` |

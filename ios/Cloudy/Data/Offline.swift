@@ -268,6 +268,12 @@ final class Offline: @unchecked Sendable {
         return readListing(id)
     }
 
+    /// When the saved listing was last written: the moment the folder was last seen on the server.
+    func savedListingDate(_ id: Int64) async -> Date? {
+        await ready()
+        return (try? fm.attributesOfItem(atPath: listingFile(id).path))?[.modificationDate] as? Date
+    }
+
     private func readListing(_ id: Int64) -> NodeListing? {
         (try? Data(contentsOf: listingFile(id))).flatMap { try? JSONDecoder().decode(NodeListing.self, from: $0) }
     }

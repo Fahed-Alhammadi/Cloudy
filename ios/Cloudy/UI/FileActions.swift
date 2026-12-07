@@ -30,6 +30,8 @@ final class FileActions {
         confirmed.subtract(ids)
     }
     var leaving: FileNode?
+    /// Counted up by an empty folder's "Add Files": the "+" opens its sheet.
+    var wantsAdd = 0
     /// Whether the user may rename, move or delete a file here (edit on its folder); the screen sets it. Read-only
     /// shares only offer the other actions, the same as on the web and Android.
     var canModify: (FileNode) -> Bool = { _ in true }
@@ -245,38 +247,51 @@ final class FileActions {
     /// Only the owner can share a file (the server answers 403 to everyone else).
     func isOwner(_ node: FileNode) -> Bool { node.owner == nil || node.owner == Session.shared.user?.id }
 
-    /// Context-menu / swipe actions for a row.
+    /// The row's ⋯ menu and long-press menu: the same labels, order and groups as the viewer's actions sheet
+    /// (`FileActionsSheet`), with Select and Open first.
     @MainActor @ViewBuilder
     func menu(for node: FileNode) -> some View {
         let modify = canModify(node)
-        Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
-        if !node.isDir {
-            Button { self.open(node) } label: { Label("Open", systemImage: "eye") }
+        let leave = node.shareId != nil && node.shareType == "user"
+        Section {
+            Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
+            if !node.isDir {
+                Button { self.open(node) } label: { Label("Open", systemImage: "eye") }
+            }
         }
-        Button { self.export(node) } label: { Label(node.isDir ? "Send as ZIP" : "Send to…", systemImage: "square.and.arrow.up") }
-        if isOwner(node) {
-            Button { self.sharing = node } label: { Label("Share", systemImage: "person.crop.circle.badge.plus") }
+        Section {
+            if isOwner(node) {
+                Button { self.sharing = node } label: { Label("Share Link", systemImage: "link") }
+                Button { self.sharing = node } label: { Label("Manage Access", systemImage: "person.badge.plus") }
+            }
+            Button { self.export(node) } label: { Label("Send a Copy", systemImage: "square.and.arrow.up") }
         }
-        Button { self.setFavorite(node, !node.isFavorite) } label: {
-            node.isFavorite ? Label("Remove from favorites", systemImage: "star.slash") : Label("Add to favorites", systemImage: "star")
+        Section {
+            if Offline.shared.isPinned(node.id) {
+                Button { self.setOffline(node, false) } label: { Label("Remove Offline Copy", systemImage: "xmark.circle") }
+            } else {
+                Button { self.setOffline(node, true) } label: { Label("Make Available Offline", systemImage: "arrow.down.circle") }
+            }
+            Button { self.setFavorite(node, !node.isFavorite) } label: {
+                node.isFavorite ? Label("Remove from Favorites", systemImage: "star.slash") : Label("Add to Favorites", systemImage: "star")
+            }
         }
-        if Offline.shared.isPinned(node.id) {
-            Button { self.setOffline(node, false) } label: { Label("Remove offline copy", systemImage: "xmark.circle") }
-        } else {
-            Button { self.setOffline(node, true) } label: { Label("Make available offline", systemImage: "arrow.down.circle") }
+        Section {
+            if modify {
+                Button { self.renameText = node.name; self.renaming = node } label: { Label("Rename", systemImage: "pencil") }
+                Button { self.transferring = Transfer(nodes: [node], copy: false) } label: { Label("Move", systemImage: "folder") }
+            }
+            Button { self.transferring = Transfer(nodes: [node], copy: true) } label: { Label("Copy", systemImage: "doc.on.doc") }
         }
-        Divider()
-        if modify {
-            Button { self.renameText = node.name; self.renaming = node } label: { Label("Rename", systemImage: "pencil") }
-            Button { self.transferring = Transfer(nodes: [node], copy: false) } label: { Label("Move", systemImage: "folder") }
-        }
-        Button { self.transferring = Transfer(nodes: [node], copy: true) } label: { Label("Copy", systemImage: "doc.on.doc") }
-        if node.shareId != nil && node.shareType == "user" {
-            Button(role: .destructive) { self.leaving = node } label: { Label("Leave share", systemImage: "rectangle.portrait.and.arrow.right") }
-        }
-        if modify {
-            Divider()
-            Button(role: .destructive) { self.trash([node]) } label: { Label("Delete", systemImage: "trash") }
+        if leave || modify {
+            Section {
+                if leave {
+                    Button(role: .destructive) { self.leaving = node } label: { Label("Leave Share", systemImage: "rectangle.portrait.and.arrow.right") }
+                }
+                if modify {
+                    Button(role: .destructive) { self.trash([node]) } label: { Label("Delete", systemImage: "trash") }
+                }
+            }
         }
     }
 }
@@ -313,7 +328,7 @@ private struct FileActionsModifier: ViewModifier {
             .confirmationDialog(Text("Remove \"\(actions.leaving?.name ?? "")\" from your shared items?"),
                                 isPresented: Binding(get: { actions.leaving != nil }, set: { if !$0 { actions.leaving = nil } }),
                                 titleVisibility: .visible) {
-                Button("Leave share", role: .destructive) {
+                Button("Leave Share", role: .destructive) {
                     if let id = actions.leaving?.shareId { actions.run { try await API.shared.deleteShare(id); actions.removed += 1 } }
                 }
             }
@@ -488,6 +503,8 @@ struct FileRow: View {
     let actions: FileActions
     var subtitle: String?
     var person: RowPerson? = nil
+    /// More → Available Offline: the swipe removes the offline copy instead of deleting the file.
+    var offlineList = false
 
     var body: some View {
         let content = HStack(spacing: 2) {
@@ -511,7 +528,12 @@ struct FileRow: View {
         }
         .contextMenu { if !actions.selecting { actions.menu(for: node) } }
         .swipeActions(edge: .trailing) {
-            if !actions.selecting {
+            if actions.selecting {
+            } else if offlineList {
+                Button(role: .destructive) { actions.setOffline(node, false) } label: {
+                    Label("Remove Offline Copy", systemImage: "xmark.circle")
+                }
+            } else {
                 if actions.canModify(node) {
                     Button(role: .destructive) { actions.trash([node]) } label: { Label("Delete", systemImage: "trash") }
                 }

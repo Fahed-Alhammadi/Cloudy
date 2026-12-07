@@ -22,37 +22,45 @@ struct LoginView: View {
         NavigationStack {
             Form {
                 Section {
-                    BrandHeader(title: "Cloudy", text: "Sign in to your own Cloudy server: the self-hosted cloud for your files.",
-                                compact: heightClass == .compact)
+                    BrandHeader(title: "Cloudy", text: "Sign in to your own Cloudy server.", compact: heightClass == .compact)
                 }
                 .cloudyRows()
+                // Board 01: a label in front of each field, the hint under them.
                 Section {
-                    TextField("Server address", text: $server, prompt: Text(verbatim: "https://cloud.example.com"))
-                        .keyboardType(.URL).textContentType(.URL)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($focus, equals: .server).submitLabel(.next)
-                        .onSubmit { focus = .user }
-                    TextField("Username", text: $user)
-                        .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($focus, equals: .user).submitLabel(.next)
-                        .onSubmit { focus = .password }
-                    PasswordField("Password", text: $password, isFocused: Binding(
-                        get: { focus == .password },
-                        set: { if $0 { focus = .password } else if focus == .password { focus = nil } }))
-                        .submitLabel(.go)
-                        .onSubmit(signIn)
+                    field("Server") {
+                        TextField("Server", text: $server, prompt: Text(verbatim: "cloud.example.com"))
+                            .keyboardType(.URL).textContentType(.URL)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .focused($focus, equals: .server).submitLabel(.next)
+                            .onSubmit { focus = .user }
+                    }
+                    field("Username") {
+                        TextField("Username", text: $user, prompt: Text("Required"))
+                            .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .focused($focus, equals: .user).submitLabel(.next)
+                            .onSubmit { focus = .password }
+                    }
+                    field("Password") {
+                        PasswordField("Required", text: $password, isFocused: Binding(
+                            get: { focus == .password },
+                            set: { if $0 { focus = .password } else if focus == .password { focus = nil } }))
+                            .submitLabel(.go)
+                            .onSubmit(signIn)
+                    }
                     if needsCode {
-                        TextField("Two-factor code", text: $code)
-                            .keyboardType(.numberPad).textContentType(.oneTimeCode)
-                            .focused($focus, equals: .code)
+                        field("Code") {
+                            TextField("Two-factor code", text: $code, prompt: Text("6 digits"))
+                                .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                                .focused($focus, equals: .code)
+                        }
                     }
                 } footer: {
-                    Text("Use the address of your server, e.g. https://cloud.example.com. Plain http:// only works on your local network.")
+                    Text("The address of your server, for example cloud.example.com. Ask your administrator if you don't know it.")
                 }
                 .cloudyRows()
                 if let error {
                     Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(CloudyColor.dangerText)
                         if networkDenied {
                             Button("Open Settings") {
                                 if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) }
@@ -64,7 +72,7 @@ struct LoginView: View {
                 Section {
                     Button(action: signIn) {
                         // The label keeps its place under the spinner, so the button doesn't change size while busy.
-                        Text("Sign in").fontWeight(.semibold).opacity(busy ? 0 : 1)
+                        Text("Connect").fontWeight(.semibold).opacity(busy ? 0 : 1)
                             .frame(maxWidth: .infinity)
                             .overlay { if busy { ProgressView().tint(.white) } }
                     }
@@ -76,20 +84,21 @@ struct LoginView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 } footer: {
-                    Link("Don't have a server yet?", destination: installURL)
+                    VStack(spacing: 18) {
+                        Link("Don't have a server yet?", destination: installURL).font(.body)
+                        HStack(spacing: 6) {
+                            Button("Forgot Password?") {
+                                if let u = URL(string: normalized(server) + "/#/forgot") { openURL(u) }
+                            }
+                            .disabled(server.isEmpty)
+                            Text(verbatim: "·").foregroundStyle(Theme.textSubtle).accessibilityHidden(true)
+                            Link("Privacy Policy", destination: privacyPolicyURL)
+                        }
                         .font(.footnote)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
-                }
-                .cloudyRows()
-                Section {
-                    Button("Forgot password?") {
-                        if let u = URL(string: normalized(server) + "/#/forgot") { openURL(u) }
+                        .buttonStyle(.borderless)
                     }
-                    .disabled(server.isEmpty)
-                    Link("Privacy policy", destination: privacyPolicyURL)
-                } footer: {
-                    Text("Cloudy doesn't collect any data. Everything stays between this app and the server you sign in to.")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 14)
                 }
                 .cloudyRows()
             }
@@ -108,6 +117,17 @@ struct LoginView: View {
                 password = String(v[v.index(after: i)...])
             }
             #endif
+        }
+    }
+
+    /// One row of the form: its name in front, the field after it.
+    private func field<Field: View>(_ label: LocalizedStringKey, @ViewBuilder _ field: () -> Field) -> some View {
+        HStack(spacing: 12) {
+            Text(label).foregroundStyle(Theme.text)
+                .frame(minWidth: 88, alignment: .leading)
+                .fixedSize()
+                .accessibilityHidden(true) // the field carries the same name
+            field()
         }
     }
 
@@ -165,8 +185,8 @@ struct BrandHeader: View {
 
     var body: some View {
         let logo = Image("Logo")
-            .resizable().frame(width: compact ? 56 : 76, height: compact ? 56 : 76)
-            .clipShape(RoundedRectangle(cornerRadius: compact ? 13 : 17, style: .continuous))
+            .resizable().frame(width: compact ? 56 : 88, height: compact ? 56 : 88)
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 13 : 20, style: .continuous))
             .shadow(color: .black.opacity(0.1), radius: 10, y: 5)
             .accessibilityHidden(true)
         let name = Text(title).font(compact ? .title2.bold() : .largeTitle.bold())
