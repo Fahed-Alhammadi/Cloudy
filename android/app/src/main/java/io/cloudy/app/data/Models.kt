@@ -19,6 +19,18 @@ data class User(
     val avatar: String? = null,
     /** Many small files in one request (`POST /api/uploads/batch`, server 2.3+, `/api/me` only); null = one by one. */
     val uploadBatch: UploadBatch? = null,
+    /** The administrator's rules for public links (server 2.6+, `/api/me` only); null = no rules (older servers). */
+    val sharing: SharingRules? = null,
+)
+
+/** Administration → Sharing: whether links work at all, may take uploads, and need a password or an end date. */
+@Serializable
+data class SharingRules(
+    val publicLinks: Boolean = true,
+    val uploadLinks: Boolean = true,
+    val requirePassword: Boolean = false,
+    /** Links must end within this many days; 0 = no limit. */
+    val maxExpiryDays: Int = 0,
 )
 
 /** Limits of one `POST /api/uploads/batch`: at most [files] files with [bytes] bytes together. */
@@ -127,6 +139,9 @@ data class Share(
     val url: String? = null,
     val hasPassword: Boolean = false,
     val expiresAt: String? = null,
+    /** Who a link is for, as its owner wrote it (only they see it). */
+    val label: String? = null,
+    /** `/api/shares/outgoing`: the shared item, with `location` = the name of its folder ("" = the top). */
     val node: FileNode? = null,
 )
 

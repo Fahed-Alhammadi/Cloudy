@@ -2,7 +2,6 @@ package io.cloudy.app.ui
 
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -67,6 +66,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
@@ -76,6 +76,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
@@ -234,7 +235,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
         })
 }
 
-fun toast(context: Context, msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+/** A short message: a snackbar while the app is on screen, else a system toast (see [Snacks]). */
+fun toast(context: Context, msg: String) = Snacks.show(context, msg)
 
 fun shareText(context: Context, text: String) {
     val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
@@ -416,14 +418,21 @@ fun rowDetails(context: Context, node: FileNode): String {
 @Composable
 fun TextPrompt(
     title: String, initial: String = "", label: String = stringResource(R.string.name), confirm: String = stringResource(R.string.ok),
-    onDismiss: () -> Unit, onConfirm: (String) -> Unit,
+    keepExtension: Boolean = true, onDismiss: () -> Unit, onConfirm: (String) -> Unit,
 ) {
-    var value by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initial) } // survives rotation
+    // The suggested name starts selected (without its extension), so typing replaces it; survives rotation.
+    var value by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver) {
+        val dot = if (keepExtension) initial.lastIndexOf('.') else -1
+        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(0, if (dot > 0) dot else initial.length)))
+    }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(value, { value = it }, label = { Text(label) }, singleLine = true) },
-        confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { onConfirm(value.trim()) }) { Text(confirm) } },
+        text = { OutlinedTextField(value, { value = it }, label = { Text(label) }, singleLine = true,
+            modifier = Modifier.focusRequester(focus)) },
+        confirmButton = { TextButton(enabled = value.text.isNotBlank(), onClick = { onConfirm(value.text.trim()) }) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

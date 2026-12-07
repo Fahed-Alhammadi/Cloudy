@@ -40,41 +40,7 @@ import io.cloudy.app.R
 import io.cloudy.app.data.FileNode
 
 // Multi-select, the same on Android, iOS and the web: long-press a file → "Select", tap more files, then act on
-// all of them from the bar at the bottom.
-
-/** The bar shown while files are selected. [onMove]/[onDelete] are null when none of them may be changed. */
-@Composable
-fun SelectionBar(
-    count: Int,
-    modifier: Modifier = Modifier,
-    onClose: () -> Unit,
-    onSelectAll: () -> Unit,
-    onSend: () -> Unit,
-    onFavorite: () -> Unit,
-    onMove: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
-) {
-    var menu by remember { mutableStateOf(false) }
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 3.dp, shadowElevation = 8.dp) {
-        Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp).sideInsets(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.cancel)) }
-            Text(stringResource(R.string.n_selected, count), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = onSend) { Icon(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.send_to)) }
-            onMove?.let { IconButton(onClick = it) { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, stringResource(R.string.move_or_copy)) } }
-            onDelete?.let { IconButton(onClick = it) { Icon(Icons.Outlined.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error) } }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(stringResource(R.string.select_all)) }, leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
-                        onClick = { menu = false; onSelectAll() })
-                    DropdownMenuItem({ Text(stringResource(R.string.add_favorite)) }, leadingIcon = { Icon(Icons.Outlined.Star, null) },
-                        onClick = { menu = false; onFavorite() })
-                }
-            }
-        }
-    }
-}
+// all of them from the bar at the top (it takes the screen's header's place while files are selected).
 
 /** What the selection bar offers, as [NodeList] works it out (null actions: not possible for this selection). */
 class SelectionActions(
