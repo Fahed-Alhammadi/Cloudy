@@ -24,6 +24,8 @@ enum Route: Hashable {
     case appearance
     /// More → App Lock.
     case appLock
+    /// More → Transfers (and Home's Transfers tile).
+    case transfers
 }
 
 /// The Files tab: the top folder, with the search field under its title; what the field finds covers the folder while
@@ -90,6 +92,7 @@ extension View {
             case .server: ServerConnectionView()
             case .appearance: AppearanceView()
             case .appLock: AppLockView()
+            case .transfers: TransfersView()
             }
         }
     }
@@ -153,7 +156,7 @@ struct FolderView: View {
             .opacity(settled ? 1 : 0)
             .scaleEffect(settled || reduceMotion ? 1 : 0.95)
             .background(Theme.plain.ignoresSafeArea()) // stays put while the files fade in
-            .largeTitleAtStart()
+            .largeTitleAtStart(following: grid)
             .onChange(of: grid) {
                 settled = false
                 DispatchQueue.main.async { withAnimation(.snappy(duration: 0.3)) { settled = true } }
@@ -199,6 +202,9 @@ struct FolderView: View {
                 case .grid: grid.toggle()
                 case .sort(let by): if let by = SortOrder(rawValue: by) { sort = by } else { descending.toggle() }
                 case .select(let n): if let first = shown.first { actions.select(first, more: shown.dropFirst().prefix(n - 1).map(\.id)) }
+                case .selectNames(let names):
+                    let picked = shown.filter { names.contains($0.name) }
+                    if let first = picked.first { actions.select(first, more: picked.dropFirst().map(\.id)) }
                 case .done: actions.endSelection()
                 default: break
                 }
@@ -295,7 +301,6 @@ struct FolderView: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(grid ? Text("List view") : Text("Grid view"))
         }
-        .disabled(actions.selecting)
     }
 
     /// Files moved to the trash leave at once (`actions.gone`), before the server answers.

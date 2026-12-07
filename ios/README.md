@@ -14,6 +14,10 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
   and the copies follow the server: after choosing, when the app is opened (at most every 15 minutes, not on mobile data
   or in Low Data Mode) and now and then in the background. More → Available Offline lists them with the space they use.
   Signing out removes the copies.
+- Transfers (More → Transfers, or the Transfers card on Home): the app's uploads and downloads (opening a file),
+  active, waiting, failed and the last 100 done (kept on the iPhone, cleared on sign-out), plus Camera Backup and
+  Available offline while they run. Uploads and downloads can be cancelled; failed ones retried (an upload while
+  the app still holds its copy). Uploads made from the share sheet run in the share extension and are not listed.
 - Photo backup (More → Camera Backup): uploads the photos and videos of the iPhone, as originals under their own
   names, to a folder on the server ("Camera Uploads", or one you choose). Switches: Include videos, Only on Wi-Fi.
   Turning it on asks iOS for the photo library (all photos are needed), then whether to upload what is already
@@ -80,7 +84,8 @@ Many uploads without the photo picker: `SIMCTL_CHILD_CLOUDY_UPLOAD_TEST=[single:
 generated files into the top folder, where the Files tab (the first screen) lists them while they upload (each starts with its own name), and logs
 `CLOUDY_UPLOAD_TEST done: … s` (read it with `xcrun simctl launch --console-pty …`); `single:` sends each file on its own,
 as with a server before 2.3 (small files otherwise go in batches, `POST /api/uploads/batch`);
-`SIMCTL_CHILD_CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second later. `SIMCTL_CHILD_CLOUDY_SHARE_TEST=<n>` opens
+`SIMCTL_CHILD_CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second later, `SIMCTL_CHILD_CLOUDY_UPLOAD_NAME=<prefix>`
+names the files `<prefix><n>.bin`. `SIMCTL_CHILD_CLOUDY_SHARE_TEST=<n>` opens
 the share sheet with n small text files (1 without a number).
 Login screen without typing: `SIMCTL_CHILD_CLOUDY_LOGIN_TEST=<user>:<password>` fills in the form;
 `SIMCTL_CHILD_CLOUDY_PASSWORD_VISIBLE=1` starts password fields shown (eye toggled on).
@@ -129,8 +134,10 @@ boot deleted device"), so it can no longer be started to sign out; only `sudo rm
 Looking at states and motion without tapping (all in `Cloudy/UI/Screenshots.swift`): `SIMCTL_CHILD_CLOUDY_SCRIPT=<seconds>:<step>;…`
 plays steps such as `tab:1`, `folder:<id>:<name>` (in Files), `route:favorites` / `route:recent` (Home's "See All" lists),
 `settings` (the More tab) and `route:account` (or `trash`, `offline`, `backup`, `about`, `devices`, `password`, `server`,
-`appearance`, `applock`: that screen on the More tab), `close` (More back to its first screen), `shared:by` (or `with`: the
-Shared tab's side), `search:<text>` (Home's search field), `pop`, `grid`, `sort:date`, `select:3`, `done`,
+`appearance`, `applock`, `transfers`: that screen on the More tab), `close` (More back to its first screen), `shared:by` (or `with`: the
+Shared tab's side), `search:<text>` (Home's search field), `pop`, `grid`, `sort:date`, `select:3`,
+`select:names:<name>|<name>` (those files of the folder ticked), `done`, `download:<name>` (downloads that file of the
+top folder as opening it does, so it shows in Transfers; the listing needs the server),
 `landscape`; `CLOUDY_LANDSCAPE=1` starts rotated (the simulator can't be rotated from the command line),
 `CLOUDY_LOCK=1` shows the app-lock screen, `CLOUDY_ICONS=1` one row per file type, `CLOUDY_LOGIN_ERROR=<text>` the sign-in
 screen with an error, and `CLOUDY_SERVER` without a token fills in the sign-in screen's address.

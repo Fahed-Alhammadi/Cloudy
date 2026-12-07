@@ -11,7 +11,7 @@ import UIKit
 /// through the app for the App Store preview video; screens follow it via `.tour` notifications.
 /// `CLOUDY_SCRIPT` = `<seconds>:<step>;…` plays any steps, to look at states and motion without tapping:
 /// `tab:<n>`, `folder:<id>:<name>` and `text:<id>:<name>` (on the Files tab), `route:favorites|recent` (Home's "See
-/// All" lists), `settings` (the More tab), `route:account|trash|offline|backup|about|devices|password|server|appearance|applock`
+/// All" lists), `settings` (the More tab), `route:account|trash|offline|backup|about|devices|password|server|appearance|applock|transfers`
 /// (that screen on the More tab), `close` (More back to its first screen), `shared:with|by` (the Shared tab's side),
 /// `search:<text>` (Home's search field), `pop` (every stack back to its first screen),
 /// `pin:<name>` and `unpin:<name>` (makes the top folder's file or folder of that name available offline, or removes
@@ -21,7 +21,9 @@ import UIKit
 /// answer; access must have been given, e.g. `xcrun simctl privacy <device> grant photos io.cloudy.app`), `backup:now`,
 /// `backup:off`, `backup:videos:on|off`, `backup:wifi:on|off`, `backup:folder:<name>` (a folder of the top folder);
 /// each run logs "CLOUDY backup: <result>" at its end,
-/// `grid` (list ↔ grid), `sort:name|date|size|flip`, `select:<n>` (multi-select with the first n files ticked), `done`,
+/// `download:<name>` (downloads the top folder's file of that name as opening it does, so it shows in Transfers),
+/// `grid` (list ↔ grid), `sort:name|date|size|flip`, `select:<n>` (multi-select with the first n files ticked),
+/// `select:names:<name>|<name>` (these files of the folder ticked), `done`,
 /// `landscape`, `portrait`.
 /// Example: `2:tab:1;1:tab:2;1:route:account;2:close;1:landscape`.
 /// `CLOUDY_LANDSCAPE=1` starts rotated, `CLOUDY_LOCK=1` shows the app-lock screen (and keeps it), `CLOUDY_ICONS=1` shows
@@ -54,6 +56,7 @@ enum Screenshots {
     /// into the first folder shown, which is the top folder on the Files tab (the photo picker and file importer can't be scripted); `single:` sends each on its
     /// own, as with a server before 2.3. Each file starts with its own name. Logs "CLOUDY_UPLOAD_TEST done: … s" once
     /// none is left running. `CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second after the start.
+    /// `CLOUDY_UPLOAD_NAME=<prefix>` names the files `<prefix><n>.bin` instead of `test-<time>-<n>.bin`.
     @MainActor static func uploadTest(into folder: Int64, _ uploads: Uploads) {
         guard folder != 0, let spec = env["CLOUDY_UPLOAD_TEST"], !uploadTestStarted else { return }
         uploadTestStarted = true
@@ -67,7 +70,7 @@ enum Screenshots {
         if single { API.shared.batchUnavailable = true }
         let stamp = Int(Date().timeIntervalSince1970)
         let files = sizes.enumerated().map { i, size in
-            let name = "test-\(stamp)-\(i + 1).bin"
+            let name = env["CLOUDY_UPLOAD_NAME"].map { "\($0)\(i + 1).bin" } ?? "test-\(stamp)-\(i + 1).bin"
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("upload-" + name)
             var bytes = Data(count: size)
             if size > 0 { bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, size) } }
@@ -153,6 +156,7 @@ enum Screenshots {
         case grid
         case sort(String)
         case select(Int)
+        case selectNames([String])
         case done
         /// For the Photo backup page: "switch" or "ask".
         case backup(String)
@@ -178,7 +182,8 @@ enum Screenshots {
                 // Account, and what is reached through it, are screens of the More tab; Recent and Favorites of Home.
                 let inMore: [String: [Route]] = ["account": [.account], "trash": [.trash], "offline": [.offline], "backup": [.backup], "about": [.about],
                                                  "devices": [.account, .devices], "password": [.account, .password], "server": [.server],
-                                                 "appearance": [.appearance], "applock": [.appLock]]
+                                                 "appearance": [.appearance], "applock": [.appLock],
+                                                 "transfers": [.transfers]]
                 let onHome: [String: [Route]] = ["favorites": [.favorites], "recent": [.recent]]
                 step = onHome[arg].map { .home($0) } ?? inMore[arg].map { .more($0) }
             case "settings", "close": step = .more([])
@@ -187,10 +192,11 @@ enum Screenshots {
             case "pop": step = .pop
             case "grid": step = .grid
             case "sort": step = .sort(arg)
-            case "select": step = .select(Int(arg) ?? 1)
+            case "select": step = arg == "names" ? .selectNames(name.split(separator: "|").map(String.init)) : .select(Int(arg) ?? 1)
             case "done": step = .done
             case "landscape", "portrait": await rotate(landscape: p[1] == "landscape")
             case "pin", "unpin": await offline(pin: p[1] == "pin", name: name.isEmpty ? arg : arg + ":" + name)
+            case "download": await download(name.isEmpty ? arg : arg + ":" + name)
             case "backup": if arg == "switch" || arg == "ask" { step = .backup(arg) } else { await backup(arg, name) }
             default: break
             }
@@ -217,6 +223,25 @@ enum Screenshots {
         Task {
             do { try await download.value; NSLog("CLOUDY pin: \"%@\" is available offline", name) }
             catch { NSLog("CLOUDY pin: \"%@\" failed: %@", name, errorText(error)) }
+        }
+    }
+
+    /// `download:<name>`: downloads the top folder's file of that name the way opening it does (it shows in Transfers),
+    /// without opening it.
+    private static func download(_ name: String) async {
+        var root: Int64 = 0, tries = 0
+        while root == 0, tries < 50 {
+            root = await MainActor.run { Session.shared.rootId }
+            if root == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            tries += 1
+        }
+        guard let node = (try? await API.shared.node(root))?.children?.first(where: { $0.name == name }) else {
+            NSLog("CLOUDY download: \"%@\" is not in the top folder", name)
+            return
+        }
+        Task {
+            do { _ = try await FileCache.fetch(node); NSLog("CLOUDY download: \"%@\" done", name) }
+            catch { NSLog("CLOUDY download: \"%@\" failed: %@", name, errorText(error)) }
         }
     }
 

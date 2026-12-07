@@ -30,6 +30,10 @@ final class Offline: @unchecked Sendable {
     private(set) var pinned = Set<Int64>()
     /// Counted up (on the main thread) whenever what is kept on disk changed: the Settings row adds it up again.
     private(set) var changes = 0
+    /// The file a sync is downloading right now, for More → Transfers (main thread; nil between files).
+    private(set) var downloading: FileNode?
+    /// Its request, for how far it got (read by Transfers while it shows; not watched).
+    @ObservationIgnored private(set) var downloadingTask: URLSessionTask?
 
     /// Whose files these are: node ids mean nothing on another server or for another user.
     struct Account: Codable, Equatable {
@@ -466,7 +470,15 @@ final class Offline: @unchecked Sendable {
         try? fm.removeItem(at: tmp)
         makeRoot()
         let file = tmp.appendingPathComponent(safeFileName(n.name), isDirectory: false)
-        try await api.download(n.id, to: file)
+        DispatchQueue.main.async { self.downloading = n; self.downloadingTask = nil }
+        defer {
+            DispatchQueue.main.async {
+                if self.downloading?.id == n.id { self.downloading = nil; self.downloadingTask = nil }
+            }
+        }
+        try await api.download(n.id, to: file) { task in
+            DispatchQueue.main.async { if self.downloading?.id == n.id { self.downloadingTask = task } }
+        }
         // Whatever answers 200 at the address (a Wi-Fi's sign-in page) is not the file unless it has its length: the
         // good copy stays.
         if let want = n.size, let got = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, Int64(got) != want {

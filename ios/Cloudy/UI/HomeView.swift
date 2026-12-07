@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Home tab (board 02): the brand row with the account picture, the search field, shortcuts to Camera Backup and
-/// the server's state, then the latest files (Recent) and the favorites, each with "See All". What the search field
+/// The Home tab (board 02): the brand row with the account picture, the search field, shortcuts to Camera Backup,
+/// Transfers and the server's state, then the latest files (Recent) and the favorites, each with "See All". What the search field
 /// finds covers the screen while something is typed, as on the Files tab.
 struct HomeTab: View {
     @Binding var path: [Route]
@@ -90,6 +90,7 @@ private struct HomeView: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
             ShortcutTile(title: "Camera Backup", icon: "camera", status: BackupSummary.current()) { path.append(.backup) }
+            ShortcutTile(title: "Transfers", icon: "arrow.up.arrow.down", status: TransferSummary.current()) { path.append(.transfers) }
             ShortcutTile(title: "Server", icon: "server.rack", status: ServerSummary.current()) { path.append(.server) }
         }
         .disabled(actions.selecting)
@@ -175,6 +176,7 @@ private struct ShortcutTile: View {
     let icon: String
     let status: StatusLine
     let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: open) {
@@ -185,7 +187,9 @@ private struct ShortcutTile: View {
                     .frame(height: 28)
                     .padding(.bottom, 8)
                     .accessibilityHidden(true)
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                // Three tiles side by side: one line, shrinking a little before it would wrap ("Camera Backup").
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.8)
                 status.view
             }
             .frame(maxWidth: .infinity, alignment: .leading)
