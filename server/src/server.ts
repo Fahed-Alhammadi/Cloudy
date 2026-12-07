@@ -6,28 +6,45 @@ import { config } from './config.ts';
 import { migrate, q, isBusy, BUSY_MESSAGE } from './db.ts';
 import { Router, HttpError, json, requestUrl, acceptedEncoding, compress } from './http.ts';
 import type { Ctx } from './http.ts';
-import { sessionUser, bearerUser, expireDevices } from './auth.ts';
+import { sessionUser, bearerUser } from './auth.ts';
 import type { User } from './auth.ts';
 import { ensureAdmin } from './users.ts';
-import { ensureDirs, expireTrash, cleanStorage, gcHashes, backfillHashes, repairNamesAndTypes, sweepBlobsDaily, isDiskFull, NO_SPACE } from './files.ts';
+import { ensureDirs, repairNamesAndTypes, isDiskFull, NO_SPACE } from './files.ts';
 import { sendFile } from './download.ts';
 import { registerAccount } from './api/account.ts';
 import { registerAvatars } from './api/avatars.ts';
-import { registerInvitations, expireInvitations } from './api/invitations.ts';
+import { registerInvitations } from './api/invitations.ts';
 import { registerPasskeys } from './api/passkeys.ts';
-import { registerFiles, registerUploadChunks, expireUploads, finishStrandedUploads, FILE_PATH_RE } from './api/files.ts';
+import { registerFiles, registerUploadChunks, FILE_PATH_RE } from './api/files.ts';
 import { registerShares } from './api/shares.ts';
 import { openStream, startLiveUpdates, closeStreams } from './events.ts';
-import { registerOffice, pruneOfficeCache } from './office.ts';
-import { pruneThumbnails } from './thumbs.ts';
-import { registerMail, expirePasswordResets } from './mail.ts';
+import { registerOffice } from './office.ts';
+import { registerMail } from './mail.ts';
 import { registerLimits, loadLimits } from './limits.ts';
+import { captureConsole } from './activity.ts';
+import { loadPolicies, needsTwoStep } from './policy.ts';
+import { registerAdmin } from './admin.ts';
+import { runHourly } from './jobs.ts';
+import { startMetrics } from './metrics.ts';
+
+captureConsole(); // Administration → Logs: the server's last lines, scrubbed of secrets
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
 
+/**
+ * While Administration → Security asks an account for two-step verification it has not turned on, its browser
+ * sign-ins reach only what the setup needs (the apps cannot set it up yet: their new sign-ins are refused, devices
+ * signed in before keep working).
+ */
+const TWO_STEP_SETUP = /^\/api\/(me|me\/2fa\/[\w-]+|events)$/;
+
 const authed = (h: Authed) => async (ctx: Ctx) => {
-  const user = (await bearerUser(ctx.req)) ?? (await sessionUser(ctx.req));
+  const bearer = await bearerUser(ctx.req);
+  const user = bearer ?? (await sessionUser(ctx.req));
   if (!user) throw new HttpError(401, 'Not logged in');
+  if (!bearer && needsTwoStep(user) && !(TWO_STEP_SETUP.test(ctx.url.pathname) && (ctx.url.pathname !== '/api/me' || ctx.req.method === 'GET'))) {
+    throw new HttpError(403, 'Turn on two-step verification to continue', { twoStepRequired: true });
+  }
   await h(ctx, user);
 };
 
@@ -47,6 +64,7 @@ registerShares(router, authed);
 registerOffice(router, authed);
 registerMail(router, authed, admin);
 registerLimits(router, admin);
+registerAdmin(router, admin);
 // Live updates (Server-Sent Events): {folders, shares} whenever something the user can see changes.
 router.get('/api/events', authed(async ({ req, res }, user) => {
   if (req.method === 'HEAD') { // the stream itself never ends; HEAD only asks whether it is there
@@ -76,7 +94,7 @@ const CSP = [
 // The web app's pages have plain addresses (/files/12, /settings…; "#/…" before 1.18): each one is the app, which
 // reads the path itself. /app is an older address of the app. Public links: /s/<token> and its folders /s/<token>/<id>.
 // /invite#<token> is where an invited person creates their account.
-const APP_PAGES = /^\/(?:(?:files|recent|favorites|shared-in|shared-out|search|trash|settings|admin|forgot|reset|invite)(?:\/[^/]*)?|app(?:\/.*)?)?$/;
+const APP_PAGES = /^\/(?:(?:home|photos|files|recent|favorites|shared-in|shared-out|shared-links|search|trash|settings|admin|forgot|reset|invite)(?:\/[^/]*)?|app(?:\/.*)?)?$/;
 const PUBLIC_PAGES = /^\/s\/[\w-]+(?:\/\d+)?$/;
 
 const compressedStatic = new Map<string, Buffer>();
@@ -184,32 +202,6 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 }
 
-/** Hourly housekeeping. Each step on its own: one that fails (a full disk, a database hiccup) no longer skips the rest. */
-async function jobs(): Promise<void> {
-  const steps: [string, () => Promise<unknown>][] = [
-    ['sessions', () => q(`DELETE FROM sessions WHERE expires_at < now()`)],
-    ['devices', async () => { const n = await expireDevices(); if (n) console.log(`signed out ${n} device(s) not used for a long time`); }],
-    ['unfinished uploads', finishStrandedUploads], // before the next step: a complete upload is stored, not expired
-    ['uploads', expireUploads],
-    ['storage', cleanStorage],
-    ['office previews', pruneOfficeCache],
-    ['thumbnails', pruneThumbnails],
-    ['password resets', expirePasswordResets],
-    ['invitations', expireInvitations],
-    ['trash', async () => { const n = await expireTrash(); if (n) console.log(`purged ${n} expired trash item(s)`); }],
-    ['hashes', gcHashes],
-    ['leftover blobs', sweepBlobsDaily], // last: once a day it reads the whole blob store
-  ];
-  for (const [name, step] of steps) {
-    try {
-      await step();
-    } catch (e) {
-      console.error(`background job "${name}" failed`, e);
-    }
-  }
-  backfillHashes(); // runs on in the background, one blob at a time
-}
-
 try {
   await ensureDirs();
 } catch (e: any) {
@@ -220,6 +212,7 @@ await migrate();
 // A failure here is logged and the server starts anyway; the repair runs again at the next start.
 await repairNamesAndTypes().catch((e) => console.error('repairing names and file types failed (tried again at the next start):', e));
 await loadLimits();
+await loadPolicies();
 await ensureAdmin();
 await startLiveUpdates();
 // A request that fails outside its own error handling is answered and logged; it never takes the process with it.
@@ -237,8 +230,9 @@ server.requestTimeout = 0; // large uploads/downloads (stalled bodies are cut by
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 70_000; // must stay above keepAliveTimeout
 server.listen(config.port, () => console.log(`Cloudy ${config.version} listening on :${config.port}`));
-setInterval(jobs, 60 * 60 * 1000).unref();
-void jobs();
+setInterval(() => void runHourly(), 60 * 60 * 1000).unref();
+void runHourly();
+startMetrics();
 
 // Shutdown: stop accepting, end the live-update streams (they would hold the server open for ever), give uploads
 // and downloads a few seconds, then go. Docker waits 10 s before SIGKILL, so this stays well under that.

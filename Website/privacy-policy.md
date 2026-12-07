@@ -6,7 +6,7 @@ description: How the Cloudy apps for Android, iPhone and desktop handle your inf
 
 # Privacy Policy
 
-Last updated: November 24, 2026
+Last updated: December 7, 2026
 
 This privacy policy explains how the **Cloudy** apps for Android (package `io.cloudy.app`), iPhone (bundle ID `io.cloudy.app`) and
 desktop computers (macOS, Windows and Linux, `io.cloudy.desktop`) handle your information.
@@ -101,13 +101,18 @@ The desktop app checks for a new version once a day (and when you click *Check f
 release on GitHub, and downloads new versions from GitHub. You can switch the daily check off in the app's Settings. These requests carry no account or file information; like any website,
 GitHub sees your IP address and the app's name and version ([GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)).
 
+The Cloudy server looks for a new version once a day by downloading the project's public change log
+from GitHub, so its administrator can see in Administration → Updates whether one is available. The request carries no
+account, file or server information; GitHub sees the server's IP address. The administrator can switch it off in
+Administration → Settings. The server never updates itself.
+
 ## Sharing of information
 
 We do not sell, rent or share your information with anyone, and we do not have access to it. The apps send data only to:
 
 - the Cloudy server you sign in to (see above);
 - Google Play services, only when you use the document scanner (see above);
-- GitHub, only for the desktop app's update check and downloads (see [App updates](#app-updates)).
+- GitHub, only for the desktop app's and the server's update checks and the desktop app's downloads (see [App updates](#app-updates)).
 
 When you share a file or a link, the information goes only to the people or apps you choose.
 

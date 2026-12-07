@@ -115,9 +115,15 @@ await page.goto(`${BASE}/`);
 await page.fill('input[name=username]', USER);
 await page.fill('input[name=password]', PW);
 await page.click('button[type=submit]');
+await page.waitForSelector('.home-view');
+check('signed in on Home', (await page.title()) === 'Home – Cloudy', await page.title());
+check('Home shows the top folders under Quick access', (await page.locator('.quick-card', { hasText: 'Invoices' }).count()) === 1);
+check('Home lists recent files under a day heading', (await page.locator('.home-view .file-row').count()) >= 1 && (await page.locator('.home-view tr.group-row').count()) >= 1);
+await page.locator('.sidebar a[data-view="files"]').click();
+await page.waitForSelector('.home-view', { state: 'detached' });
 await page.waitForSelector('.file-row');
 check('signed in, files listed', (await page.locator('.file-row').count()) >= 5);
-check('tab title names the view', (await page.title()) === 'Files – Cloudy', await page.title());
+check('tab title names the view', (await page.title()) === 'My files – Cloudy', await page.title());
 
 console.log('== drop files from the computer');
 {
@@ -313,7 +319,7 @@ console.log('== trash');
 
 console.log('== keyboard, Back, shared folders');
 {
-  await page.goto(`${BASE}/`); await page.waitForSelector('.file-row');
+  await page.goto(`${BASE}/files`); await page.waitForSelector('.file-row');
   // One Tab stop for the whole list: the current row, its checkbox and its ⋯ button (it was three per row).
   const stops = await page.evaluate(() => [...document.querySelectorAll('.file-table tbody *')].filter((el) => el.tabIndex >= 0 && !el.disabled).length);
   check('the list is one Tab stop (a row, its checkbox and ⋯)', stops === 3, stops);
@@ -402,7 +408,7 @@ console.log('== findings of the 1.19 review');
 
   // A picture the browser cannot decode is not reported as deleted.
   await put(me.rootId, 'broken.png', 'this is not a picture');
-  await page.goto(`${BASE}/`); await page.waitForSelector('.file-row');
+  await page.goto(`${BASE}/files`); await page.waitForSelector('.file-row');
   await page.locator('.file-row', { hasText: 'broken.png' }).locator('.name').click();
   const msg = await page.waitForSelector('dialog.viewer .no-preview', { timeout: 8000 }).then((e) => e.innerText(), () => '');
   check('a picture that cannot be shown says so (not "no longer available")', /cannot be shown/.test(msg) && !/no longer available/.test(msg), msg);
@@ -419,6 +425,20 @@ console.log('== findings of the 1.19 review');
   await page.mouse.move(out.x, out.y, { steps: 5 }); await page.mouse.up();
   await sleep(300);
   check('dragging a text selection out of the editor keeps it open', (await page.locator('dialog.viewer[open]').count()) === 1);
+  // The viewer's bar: Share and Download, and ⋯ with the rest; Rename there closes the viewer and asks for the name.
+  const bar = page.locator('dialog.viewer header');
+  check('the viewer offers Share, Download and more', (await bar.getByRole('button', { name: 'Share' }).count()) === 1
+    && (await bar.getByRole('link', { name: 'Download' }).count()) === 1 && (await bar.getByRole('button', { name: 'More actions' }).count()) === 1);
+  await bar.getByRole('button', { name: 'More actions' }).click();
+  const menuItems = await page.locator('dialog.viewer .menu [role=menuitem]').allInnerTexts();
+  check('...whose menu sits above the viewer and leaves out what the bar has', menuItems.some((x) => /Rename/.test(x)) && !menuItems.some((x) => /^(View|Download|Share)$/.test(x.trim())), menuItems);
+  await page.locator('dialog.viewer .menu [role=menuitem]', { hasText: 'Rename' }).click();
+  const renameAsked = await page.waitForSelector('dialog.modal[open] input', { timeout: 5000 }).then(() => true, () => false);
+  check('Rename from the viewer closes it and asks for the new name', renameAsked && (await page.locator('dialog.viewer[open]').count()) === 0);
+  if (renameAsked) await page.keyboard.press('Escape');
+  await sleep(300);
+  await page.locator('.file-row', { hasText: 'notes.md' }).first().locator('.name').click();
+  await page.waitForSelector('dialog.viewer textarea');
   await page.keyboard.press('Escape'); await sleep(300);
   if (await page.locator('dialog.modal[open]').count()) await page.locator('dialog.modal[open]').getByRole('button', { name: 'Discard' }).click();
 
@@ -493,7 +513,7 @@ console.log('== account menu, administration');
   await page.getByRole('menuitem').first().click();
   await page.waitForSelector('.settings-view');
   check('the name in the menu opens Settings', new URL(page.url()).pathname === '/settings');
-  check('the rail has no Administration entry', (await page.locator('.sidebar a[href="/admin"]').count()) === 0);
+  check('a regular user\'s sidebar has no Administration entry', (await page.locator('.sidebar a[href="/admin"]').count()) === 0);
   await page.goto(`${BASE}/admin`); await page.waitForSelector('.forbidden');
   check('a regular user typing /admin is told it is for administrators', await page.locator('.forbidden').isVisible() && (await page.locator('.admin-view').count()) === 0);
 }
@@ -516,6 +536,24 @@ console.log('== profile picture');
   check('removing it brings the initials back', (await api('GET', '/api/me')).body.avatar === null && (await page.locator('.avatar-btn img').count()) === 0);
 }
 
+console.log('== settings: account');
+{
+  await page.goto(`${BASE}/settings`); await page.waitForSelector('.profile-card');
+  const uname = page.locator('.profile-card .locked-input input');
+  check('Account shows the username, read-only', (await uname.inputValue()) === USER && await uname.evaluate((e) => e.readOnly));
+  const save = page.getByRole('button', { name: 'Save changes' });
+  check('...Save changes is off until something changes', await save.isDisabled());
+  const nameField = page.locator('.profile-card label.field', { hasText: 'Name' }).first().locator('input');
+  const before = await nameField.inputValue();
+  await nameField.fill(before + ' X');
+  check('...and on after an edit', await save.isEnabled());
+  await save.click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.toasts .toast')].some((x) => /Profile saved/.test(x.textContent)), null, { timeout: 5000 }).catch(() => {});
+  check('...saving stores the name', (await api('GET', '/api/me')).body.displayName === before + ' X');
+  await api('PATCH', '/api/me', { displayName: before });
+  check('Delete account is a plain row with its own button', await page.locator('.delete-row').getByRole('button', { name: 'Delete account…' }).isVisible());
+}
+
 console.log('== invitations');
 {
   const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -525,11 +563,16 @@ console.log('== invitations');
   await ap.goto(`${BASE}/files`); await ap.waitForSelector('.files-view');
   await ap.locator('.avatar-btn').click();
   const items = await ap.getByRole('menuitem').allTextContents();
-  check('an administrator\'s menu adds Administration', items.length === 3 && /Administration/.test(items[1]), items);
-  await ap.getByRole('menuitem', { name: 'Administration' }).click();
-  await ap.waitForSelector('.admin-view');
+  check('an administrator\'s menu: name and Log out (Administration is in the sidebar)', items.length === 2 && !items.some((x) => /Administration/.test(x)), items);
+  await ap.keyboard.press('Escape');
+  await ap.locator('.files-nav a.side-admin').click();
+  await ap.waitForSelector('.admin-overview');
+  check('Administration opens on Overview, with its own sidebar instead of the files one',
+    await ap.locator('.admin-nav').isVisible() && !(await ap.locator('.files-nav').isVisible()) && /Overview/.test(await ap.locator('.topbar-title').innerText()));
+  await ap.locator('.admin-nav a[href="/admin/users"]').click();
+  await ap.waitForSelector('.admin-users');
   const address = `new-${USER}@example.com`;
-  await ap.getByRole('button', { name: 'Invite someone' }).click();
+  await ap.getByRole('button', { name: 'Invite', exact: true }).click();
   await ap.locator('dialog[open] input[type=email]').fill(address);
   // No email set up on the test server (the e2e run sets it later): the dialog makes a link to send by hand.
   await ap.locator('dialog[open] footer button[type=submit]').click();
@@ -552,9 +595,7 @@ console.log('== invitations');
   await gp.getByRole('button', { name: 'Create account' }).click();
   await gp.waitForSelector('.files-view', { timeout: 8000 }).catch(() => {});
   check('accepting creates the account and signs the person in', (await gp.locator('.files-view').count()) === 1);
-  await gp.locator('.avatar-btn').click();
-  const theirs = await gp.getByRole('menuitem').allTextContents();
-  check('the invited person is not an administrator', theirs.length === 2 && !theirs.some((x) => /Administration/.test(x)), theirs);
+  check('the invited person is not an administrator (no Administration in the sidebar)', (await gp.locator('.sidebar a[href="/admin"]').count()) === 0);
   const users = (await admin('GET', '/api/admin/users')).body;
   const made = users.find((u) => u.id === invited);
   check('their account has the invited address and no admin rights', made?.email === address && made?.isAdmin === false, made);
@@ -568,7 +609,8 @@ console.log('== invitations');
 
   console.log('== administration: confirm with your password');
   // A new password for someone (here the person just invited) is confirmed with the administrator's own password.
-  await ap.getByRole('button', { name: `Edit ${invited}`, exact: true }).click();
+  await ap.getByRole('button', { name: `Actions for ${invited}`, exact: true }).click();
+  await ap.getByRole('menuitem', { name: 'Edit…' }).click();
   await ap.locator('dialog[open] input[autocomplete=new-password]').fill('changed-pass-456');
   await ap.locator('dialog[open] footer button[type=submit]').click();
   const confirm = ap.locator('dialog[open]').filter({ has: ap.locator('input[autocomplete=current-password]') });
@@ -629,8 +671,9 @@ console.log('== invitations');
   console.log('== administration: deleting a user is confirmed with your password');
   {
     const listed = async () => (await admin('GET', '/api/admin/users')).body.some((u) => u.id === invited);
-    await ap.goto(`${BASE}/admin`); await ap.waitForSelector('.admin-view table');
-    await ap.getByRole('button', { name: `Delete ${invited}`, exact: true }).click();
+    await ap.goto(`${BASE}/admin/users`); await ap.waitForSelector('.admin-view table');
+    await ap.getByRole('button', { name: `Actions for ${invited}`, exact: true }).click();
+    await ap.getByRole('menuitem', { name: 'Delete…' }).click();
     const confirm = ap.locator('dialog[open]').filter({ has: ap.locator('input[autocomplete=current-password]') });
     const asked = await confirm.waitFor({ timeout: 5000 }).then(() => true, () => false);
     check('Delete asks for the administrator\'s own password, and says what goes', asked && /ALL their files/.test(await confirm.textContent().catch(() => '')));
@@ -645,9 +688,83 @@ console.log('== invitations');
       await ap.waitForFunction(() => !document.querySelector('dialog[open]'), null, { timeout: 8000 }).catch(() => {});
       await ap.waitForFunction((name) => ![...document.querySelectorAll('.admin-view tbody tr')].some((r) => r.textContent.includes(name)), invited, { timeout: 5000 }).catch(() => {});
       check('with it, the user is deleted and leaves the list', !(await listed())
-        && !(await ap.getByRole('button', { name: `Delete ${invited}`, exact: true }).count()));
+        && !(await ap.getByRole('button', { name: `Actions for ${invited}`, exact: true }).count()));
     }
   }
+  console.log('== administration: every page');
+  {
+    const pages = ['', 'users', 'groups', 'storage', 'sharing', 'devices', 'security', 'email', 'jobs', 'backup', 'logs', 'updates', 'settings'];
+    const failed = [];
+    const before = errors.length;
+    for (const k of pages) {
+      await ap.goto(`${BASE}/admin/${k}`);
+      const ok = await ap.waitForSelector(`.admin-${k || 'overview'}`, { timeout: 8000 }).then(() => true, () => false);
+      const marked = await ap.locator(`.admin-nav a.active[data-view="admin/${k}"]`).count();
+      if (!ok || !marked) failed.push(k || 'overview');
+    }
+    check('every Administration page opens, marked in its sidebar, without script errors', !failed.length && errors.length === before, { failed, errors: errors.slice(before) });
+    await ap.goto(`${BASE}/admin/limits`); await ap.waitForSelector('.admin-settings');
+    check('the old /admin/limits address opens Settings', new URL(ap.url()).pathname === '/admin/settings', ap.url());
+    await ap.locator('.admin-nav a[data-view=back]').click(); await ap.waitForSelector('.files-view');
+    check('"Back to files" shows the files sidebar again', await ap.locator('.files-nav').isVisible() && !(await ap.locator('.admin-nav').isVisible()));
+  }
+
+  console.log('== administration: link rules');
+  {
+    const rules = (await admin('GET', '/api/admin/sharing')).body.policy;
+    const root = (await admin('GET', '/api/me')).body.rootId;
+    const name = `rules ${USER}.txt`;
+    const file = (await admin('POST', `/api/nodes/${root}/files`, { name, content: 'x' })).body;
+    const link = (await admin('POST', `/api/nodes/${file.id}/shares`, { type: 'link' })).body;
+    const openShare = async () => {
+      await ap.goto(`${BASE}/files`); await ap.waitForSelector('.files-view');
+      await ap.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+      await ap.getByRole('menuitem', { name: 'Share' }).click();
+      await ap.waitForSelector('dialog[open] .share-dialog .share-tabs');
+      await ap.locator('#share-tab-link').click();
+    };
+    try {
+      // Off: "Create link" goes, the existing link stops (404) and works again when links are back on.
+      await ap.goto(`${BASE}/admin/sharing`); await ap.waitForSelector('.admin-sharing');
+      await ap.getByRole('switch', { name: 'Allow public links' }).click();
+      await ap.locator('dialog[open]').getByRole('button', { name: 'Turn off' }).click();
+      await ap.waitForFunction(() => !document.querySelector('dialog[open]'), null, { timeout: 5000 }).catch(() => {});
+      await ap.waitForTimeout(300);
+      const off = (await admin('GET', '/api/admin/sharing')).body.policy.publicLinks === false;
+      const stopped = (await fetch(`${BASE}/api/public/${link.token}`)).status;
+      check('turning public links off (after asking) stops existing links', off && stopped === 404, { off, stopped });
+      await openShare();
+      check('the Share dialog then offers no link switch', (await ap.locator('dialog[open]').getByRole('switch', { name: 'Public link', exact: true }).count()) === 0
+        && /turned off/.test(await ap.locator('dialog[open] .share-dialog').innerText()));
+      await ap.keyboard.press('Escape');
+      const made = (await admin('POST', `/api/nodes/${file.id}/shares`, { type: 'link' })).status;
+      check('the server refuses new links too', made === 403, made);
+      await admin('PUT', '/api/admin/sharing', { ...rules, publicLinks: true });
+      check('links work again when turned back on', (await fetch(`${BASE}/api/public/${link.token}`)).status === 200);
+      // A password and an expiry date required: the dialog asks for both before making the link.
+      await admin('PUT', '/api/admin/sharing', { ...rules, publicLinks: true, requirePassword: true, maxExpiryDays: 30 });
+      check('without a password the server refuses a new link', (await admin('POST', `/api/nodes/${file.id}/shares`, { type: 'link' })).status === 400);
+      await openShare();
+      await ap.locator('dialog[open]').getByRole('button', { name: 'Add another link' }).click(); // the old link is still there
+      const ask = ap.locator('dialog[open]').filter({ hasText: 'This server’s rules for links' });
+      const asked = await ask.waitFor({ timeout: 5000 }).then(() => true, () => false);
+      check('a new link asks for the password and the expiry date', asked && (await ask.locator('input[type=password]').count()) === 1 && (await ask.locator('input[type=date]').count()) === 1);
+      if (asked) {
+        await ask.locator('input[type=password]').fill('link-pass');
+        await ask.locator('footer button[type=submit]').click();
+        await ap.waitForFunction(() => document.querySelectorAll('dialog[open] .link-block').length >= 2, null, { timeout: 5000 }).catch(() => {});
+        const shares = (await admin('GET', `/api/nodes/${file.id}/shares`)).body.filter((x) => x.type === 'link');
+        const fresh = shares.find((x) => x.id !== link.id);
+        const days = fresh?.expiresAt ? (new Date(fresh.expiresAt) - Date.now()) / 86400000 : 0;
+        check('the link is made with a password and expires within 30 days', !!fresh?.hasPassword && days > 29 && days <= 31, fresh);
+      }
+      await ap.keyboard.press('Escape');
+    } finally {
+      await admin('PUT', '/api/admin/sharing', rules); // as it was
+      await admin('DELETE', `/api/nodes/${file.id}`);
+    }
+  }
+
   await Promise.all([guest.close(), again.close(), adminCtx.close()]);
   await admin('DELETE', `/api/admin/users/${invited}`, { adminPassword: ADMIN_PW }); // if the dialog did not
 }
@@ -819,7 +936,257 @@ const arrived = async (dest, name) => {
   const landed = folder ? (await children(folder.id)).length : 0;
   check('cancel all stops a big drop (nothing sent, nothing failed)', landed === 0 && /0 of 400 files uploaded/.test(text) && !/failed/.test(text), { landed, text });
   await page.unroute('**/api/uploads/batch');
-  await page.goto(`${BASE}/`); await page.waitForSelector('.file-row');
+  await page.goto(`${BASE}/files`); await page.waitForSelector('.file-row');
+}
+
+console.log('== pause and resume uploads');
+{
+  // A 20 MB file goes up in chunks; every chunk is held back 1.5 s here, so there is time to pause it.
+  const big = path.join(dir, 'Big pause.bin');
+  writeFileSync(big, Buffer.alloc(20 * 1024 * 1024, 7));
+  const dest = await mk(me.rootId, 'PauseDest');
+  await page.route(/\/api\/uploads\/[^/]+$/, async (r) => {
+    if (r.request().method() === 'PUT') await sleep(1500);
+    await r.continue().catch(() => {});
+  });
+  await page.goto(`${BASE}/files/${dest.id}`); await page.waitForSelector('.files-view');
+  const side = await page.locator('.sidebar').boundingBox();
+  await dropFiles([big], side.x + side.width / 2, side.y + side.height - 150);
+  await page.waitForSelector('.upload-panel .up-pause-all:not([hidden])');
+  check('a big file can be paused on its own', (await page.locator('.upload-panel li .up-pause').count()) === 1);
+  await page.locator('.upload-panel .up-pause-all').click();
+  check('Pause all marks the upload paused', /Paused/.test(await page.locator('.upload-panel .up-count').innerText())
+    && (await page.locator('.upload-panel li.paused').count()) === 1);
+  check('...and the ring says so', await page.waitForSelector('.transfers-btn.paused', { timeout: 2000 }).then(() => true, () => false));
+  await sleep(2500);
+  check('a paused upload does not finish', !(await children(dest.id)).some((c) => c.name === 'Big pause.bin'));
+  await page.locator('.upload-panel .up-pause-all').click();
+  await page.unroute(/\/api\/uploads\/[^/]+$/);
+  await page.waitForFunction(() => document.querySelector('.upload-panel .up-count')?.textContent === 'Done', null, { timeout: 60000 });
+  const stored = (await children(dest.id)).find((c) => c.name === 'Big pause.bin');
+  check('after Resume all the whole file arrives', stored?.size === 20 * 1024 * 1024, stored);
+}
+
+console.log('== a failed upload can be tried again');
+{
+  // The server refuses the first try (as when it is full); Retry sends the same file to the same folder.
+  const file = path.join(dir, 'Retry me.bin');
+  writeFileSync(file, Buffer.alloc(12 * 1024 * 1024, 3));
+  const dest = await mk(me.rootId, 'RetryDest');
+  let refused = 0;
+  await page.route(/\/api\/uploads$/, async (r) => {
+    if (r.request().method() === 'POST' && !refused && /Retry me/.test(r.request().postData() || '')) {
+      refused++;
+      return r.fulfill({ status: 507, contentType: 'application/json', body: JSON.stringify({ error: 'Not enough space on the server' }) });
+    }
+    await r.continue().catch(() => {});
+  });
+  await page.goto(`${BASE}/files/${dest.id}`); await page.waitForSelector('.files-view');
+  const side = await page.locator('.sidebar').boundingBox();
+  await dropFiles([file], side.x + side.width / 2, side.y + side.height - 150);
+  const row = page.locator('.upload-panel li.up-row.failed', { hasText: 'Retry me.bin' });
+  await row.waitFor({ timeout: 15000 });
+  check('a refused upload says why and offers Retry', /Not enough space on the server/.test(await row.innerText())
+    && await row.getByRole('button', { name: 'Retry' }).isVisible());
+  await row.getByRole('button', { name: 'Retry' }).click();
+  await page.waitForSelector('.upload-panel li.up-row.done:has-text("Retry me.bin")', { timeout: 30000 });
+  await page.unroute(/\/api\/uploads$/);
+  const stored = (await children(dest.id)).filter((c) => c.name.startsWith('Retry me'));
+  check('...Retry stores it once, in the same folder', stored.length === 1 && stored[0].size === 12 * 1024 * 1024, stored);
+}
+
+console.log('== photos and the New button');
+{
+  // A picture with the date it was taken in its EXIF block (2024-05-06), the rest of the bytes do not matter here.
+  const tiff = Buffer.concat([Buffer.from('MM\0\x2a\0\0\0\x08\0\x01\x87\x69\0\x04\0\0\0\x01\0\0\0\x1a\0\0\0\0', 'latin1'),
+    Buffer.from('\0\x01\x90\x03\0\x02\0\0\0\x14\0\0\0\x2c\0\0\0\0', 'latin1'), Buffer.from('2024:05:06 12:00:00\0', 'latin1')]);
+  const app1 = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, (app1.length + 2) >> 8, (app1.length + 2) & 0xff]), app1, Buffer.from([0xff, 0xd9])]);
+  await upload(me.rootId, 'May trip.jpg', jpg);
+  await page.goto(`${BASE}/photos`); await page.waitForSelector('.photos-view');
+  check('Photos lists pictures by day', (await page.locator('.photo').count()) >= 1 && (await page.locator('.photo-day-head').count()) >= 1);
+  const may = page.locator('.photo-day', { hasText: '2024' });
+  check('a picture is filed under the day it was taken (EXIF)', (await may.count()) === 1 && /May 6, 2024/.test(await may.locator('h2').innerText()), await may.locator('h2').allInnerTexts());
+  check('the timeline has that year', (await page.locator('.photo-rail button.year', { hasText: '2024' }).count()) === 1);
+  await may.locator('.photo-day-head input').check();
+  check('a day\'s checkbox selects its pictures', /1 selected/.test(await page.locator('.photos-view .selection-bar').innerText()));
+  await page.locator('.photos-view .selection-bar button[aria-label="Clear selection"]').click();
+  await may.locator('.photo-open').click();
+  check('a picture opens in the viewer', await page.waitForSelector('dialog.viewer[open]', { timeout: 5000 }).then(() => true, () => false));
+  await page.keyboard.press('Escape'); await sleep(300);
+  await page.locator('.seg.text button', { hasText: 'Videos' }).click();
+  await page.waitForFunction(() => document.querySelector('.seg.text button[aria-pressed="true"]')?.textContent === 'Videos');
+  check('Videos shows no pictures', (await page.locator('.photo-day', { hasText: '2024' }).count()) === 0);
+  await page.locator('.seg.text button', { hasText: 'All' }).click(); await sleep(500);
+
+  // The sidebar's New: on a page that is not a folder it adds to My files.
+  await page.locator('.side-new').click();
+  const labels = await page.locator('.menu [role=menuitem]').allInnerTexts();
+  check('New offers upload and create', ['Upload files', 'Upload folder', 'New folder', 'New text file'].every((l) => labels.some((x) => x.includes(l))), labels);
+  await page.locator('.menu [role=menuitem]', { hasText: 'New folder' }).click();
+  await page.locator('dialog[open] input').fill('From New');
+  await page.locator('dialog[open] button', { hasText: 'Create' }).click(); await sleep(500);
+  check('...a folder made there lands in My files', (await children(me.rootId)).some((c) => c.name === 'From New' && c.isDir));
+}
+
+console.log('== shared links');
+{
+  // Shared › Links lists public links with what they allow, a password and the end date; By you keeps people only.
+  const kids = await children(me.rootId);
+  const file = kids.find((c) => !c.isDir);
+  const folder = kids.find((c) => c.isDir);
+  const l1 = (await api('POST', `/api/nodes/${file.id}/shares`, { type: 'link', password: 'abcd', expiresAt: '2099-01-02' })).body;
+  const l2 = (await api('POST', `/api/nodes/${folder.id}/shares`, { type: 'link', canEdit: true })).body;
+  await page.goto(`${BASE}/shared-links`); await page.waitForSelector('.links-view');
+  const rows = page.locator('.links-table tbody tr');
+  check('Links lists every link', (await rows.count()) === 2, await rows.allInnerTexts());
+  const fileRow = rows.filter({ hasText: file.name });
+  check('...with its password and end date', /Password/.test(await fileRow.innerText()) && /2099/.test(await fileRow.innerText()), await fileRow.innerText());
+  check('...and an upload link says so', /View and upload/.test(await rows.filter({ hasText: folder.name }).innerText()));
+  check('the Shared tab stays marked', (await page.locator('.sidebar a[aria-current=page]', { hasText: 'Shared' }).count()) === 1);
+  await page.locator('.links-view .filter input').fill(folder.name);
+  check('the filter narrows the list', (await rows.filter({ visible: true }).count()) === 1);
+  await page.locator('.links-view .filter input').fill('');
+  await fileRow.locator('.col-actions button').click();
+  await page.locator('.menu [role=menuitem]', { hasText: 'Delete link' }).click();
+  await page.locator('dialog[open] button', { hasText: 'Delete link' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.links-table tbody tr').length === 1);
+  check('Delete link removes it', !(await api('GET', '/api/shares/outgoing')).body.some((s) => s.id === l1.id));
+  await page.goto(`${BASE}/shared-out`); await page.waitForSelector('.files-view');
+  check('By you leaves links out', (await page.locator('.files-view .targets').allInnerTexts()).every((x) => !/link/i.test(x)));
+  await api('DELETE', `/api/shares/${l2.id}`);
+}
+
+console.log('== share dialog');
+{
+  // One dialog, two tabs: People (add, change, remove) and Link (on/off, password, expiry); the footer sums up the link.
+  const folder = (await api('POST', `/api/nodes/${me.rootId}/folders`, { name: `Share dialog ${USER}` })).body;
+  const shares = async () => (await api('GET', `/api/nodes/${folder.id}/shares`)).body;
+  const d = page.locator('dialog[open]');
+  await page.goto(`${BASE}/files`); await page.waitForSelector('.files-view');
+  await page.getByRole('button', { name: `Actions for ${folder.name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Share' }).click();
+  await page.waitForSelector('dialog[open] .share-tabs');
+  check('Share opens on People, with you as the owner', (await page.locator('#share-tab-people').getAttribute('aria-selected')) === 'true'
+    && /\(you\)/.test(await d.locator('.share-people li').first().innerText()) && /No public link/.test(await d.locator('.share-foot').innerText()));
+  await d.getByLabel('Add people or groups').fill(ADMIN);
+  await d.getByLabel('Permission for people you add').selectOption('edit');
+  await d.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('dialog[open] .share-people li').length === 2, null, { timeout: 5000 }).catch(() => {});
+  let user = (await shares()).find((x) => x.type === 'user');
+  check('adding a person shares it with them, as chosen', user?.shareWith === ADMIN && user.canEdit === true, user);
+  await d.locator('.share-people li').nth(1).locator('select').selectOption('view');
+  await sleep(400);
+  check('their access can be changed', (await shares()).find((x) => x.type === 'user')?.canEdit === false);
+  await d.locator('.share-people li').nth(1).locator('select').selectOption('remove');
+  await page.waitForFunction(() => document.querySelectorAll('dialog[open] .share-people li').length === 1, null, { timeout: 5000 }).catch(() => {});
+  check('...and removed', !(await shares()).some((x) => x.type === 'user'));
+  await d.locator('.share-summary').click();
+  check('the footer summary opens the Link tab', (await page.locator('#share-tab-link').getAttribute('aria-selected')) === 'true');
+  await d.getByRole('switch', { name: 'Public link', exact: true }).click();
+  await page.waitForSelector('dialog[open] .link-url code');
+  let link = (await shares()).find((x) => x.type === 'link');
+  check('the switch makes a link and shows its address', !!link && (await d.locator('.link-url code').innerText()).endsWith(link.url));
+  await d.getByRole('switch', { name: 'Password', exact: true }).click();
+  await d.getByLabel('Link password').fill('pass1234');
+  await d.locator('.link-field').getByRole('button', { name: 'Save' }).click();
+  await d.getByLabel('Password set').waitFor({ timeout: 5000 }).catch(() => {});
+  await d.getByRole('switch', { name: 'Expires', exact: true }).click();
+  await sleep(500);
+  link = (await shares()).find((x) => x.type === 'link');
+  const days = link?.expiresAt ? (new Date(link.expiresAt) - Date.now()) / 86400000 : 0;
+  check('a password and an expiry (a week) are saved', !!link?.hasPassword && days > 6 && days < 8.1, link);
+  await page.locator('#share-tab-people').click();
+  const sum = await d.locator('.share-summary').innerText();
+  check('the summary says so', /Link on/.test(sum) && /password/.test(sum) && /expires/.test(sum), sum);
+  await page.locator('#share-tab-link').click();
+  await d.getByRole('button', { name: 'Delete link' }).click();
+  await page.locator('dialog[open]', { hasText: 'can no longer open it' }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open] .link-url'), null, { timeout: 5000 }).catch(() => {});
+  check('Delete link turns it off', !(await shares()).some((x) => x.type === 'link'));
+  await d.getByRole('button', { name: 'Done' }).click();
+  check('Done closes the dialog', (await page.locator('dialog[open]').count()) === 0);
+  await api('DELETE', `/api/nodes/${folder.id}`);
+}
+
+console.log('== public link pages');
+{
+  // The page a visitor sees: name, what it is, who shared it, the preview, Download; a password page; an expired page.
+  const file = (await api('POST', `/api/nodes/${me.rootId}/files`, { name: `public ${USER}.txt`, content: 'hello from the link' })).body;
+  const open = (await api('POST', `/api/nodes/${file.id}/shares`, { type: 'link' })).body;
+  const locked = (await api('POST', `/api/nodes/${file.id}/shares`, { type: 'link', password: 'pass1234' })).body;
+  const old = (await api('POST', `/api/nodes/${file.id}/shares`, { type: 'link' })).body;
+  await api('PATCH', `/api/shares/${old.id}`, { expiresAt: '2000-01-02T12:00:00Z' });
+  const visitor = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const vp = await visitor.newPage();
+  vp.on('pageerror', (e) => errors.push(e.message));
+  await vp.goto(BASE + open.url); await vp.waitForSelector('.public-head');
+  const head = await vp.locator('.public-head').innerText();
+  check('a file link shows its name, type and who shared it', head.includes(file.name) && /Text file/.test(head) && /shared by/.test(head), head);
+  await vp.waitForFunction(() => /hello from the link/.test(document.querySelector('.public-text')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  check('...the text itself, and Download', /hello from the link/.test(await vp.locator('.public-text').innerText()) && (await vp.getByRole('link', { name: 'Download' }).count()) === 1);
+  await vp.goto(BASE + locked.url); await vp.waitForSelector('#link-password');
+  check('a password link asks first, without the name', /needs a password/.test(await vp.locator('.public-state').innerText()) && !(await vp.locator('main').innerText()).includes(file.name));
+  await vp.locator('#link-password').fill('wrong-one'); await vp.getByRole('button', { name: 'Open' }).click();
+  await vp.locator('.field-error:not([hidden])').waitFor({ timeout: 5000 }).catch(() => {});
+  check('a wrong password says so under the field', /Wrong password/.test(await vp.locator('.field-error').innerText()));
+  await vp.locator('#link-password').fill('pass1234'); await vp.getByRole('button', { name: 'Open' }).click();
+  check('the right one opens the file', await vp.waitForSelector('.public-head', { timeout: 5000 }).then(() => true, () => false));
+  await vp.goto(BASE + old.url); await vp.waitForSelector('.public-state');
+  const gone = await vp.locator('.public-state').innerText();
+  check('an expired link says when it stopped', /has expired/.test(gone) && /2000/.test(gone), gone);
+  await vp.goto(`${BASE}/s/not-a-real-link`); await vp.waitForSelector('.public-state');
+  check('a wrong address says the link does not work', /doesn’t work any more/.test(await vp.locator('.public-state').innerText()));
+  await visitor.close();
+  await api('DELETE', `/api/nodes/${file.id}`);
+}
+
+console.log('== search filters, deleted files');
+{
+  // Search narrows its name matches by type in the page and marks the matched text; Location says where each is.
+  const f = await mk(me.rootId, 'Zebra folder');
+  await put(f.id, 'zebra notes.txt', 'z');
+  await page.goto(`${BASE}/search?q=zebra`); await page.waitForSelector('.search-view .file-row');
+  check('search finds the folder and the file', (await page.locator('.search-view .file-row').count()) === 2);
+  check('...marks the matched text', (await page.locator('.search-view .file-row mark').first().innerText()).toLowerCase() === 'zebra');
+  check('...and says where a file is', /My files \/ Zebra folder/.test(await page.locator('.search-view .file-row', { hasText: 'zebra notes' }).innerText()));
+  await page.locator('.chip-btn', { hasText: 'Folders' }).click();
+  check('the Folders chip leaves only folders', (await page.locator('.search-view .file-row').count()) === 1 && /1 result/.test(await page.locator('.search-view .count').innerText()));
+  await page.locator('.chip-btn', { hasText: 'Images' }).click();
+  check('...a type with no match says nothing matches, keeps the chips and offers Clear filters',
+    /No results for “zebra”/.test(await page.locator('.search-empty').innerText()) && await page.locator('.search-filters').isVisible()
+    && await page.getByRole('button', { name: 'Clear filters' }).isVisible());
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  check('...Clear filters brings both matches back', (await page.locator('.search-view .file-row').count()) === 2
+    && (await page.locator('.chip-btn[aria-pressed="true"]').innerText()).trim() === 'All types');
+  await page.goto(`${BASE}/search?q=zzqqnothing`); await page.waitForSelector('.search-empty');
+  check('a search that finds nothing keeps the filters but has no Clear filters button',
+    await page.locator('.search-filters').isVisible() && (await page.getByRole('button', { name: 'Clear filters' }).count()) === 0);
+  await page.goto(`${BASE}/search?q=zebra`); await page.waitForSelector('.search-view .file-row');
+  await page.locator('.search-view select').nth(1).selectOption('shared');
+  check('Location "Shared with you" leaves out own files', (await page.locator('.search-view .file-row').count()) === 0);
+  await page.locator('.search-view select').nth(1).selectOption('all');
+
+  // Deleted files: what is left of each item's time, the folder it came from.
+  await api('DELETE', `/api/nodes/${f.id}`);
+  await page.goto(`${BASE}/trash`); await page.waitForSelector('.trash-table');
+  const row = page.locator('.trash-table .file-row', { hasText: 'Zebra folder' });
+  check('Deleted files says how many days are left', new RegExp(`${me.trashDays ?? 30} days`).test(await row.locator('.col-left').innerText()), await row.innerText());
+  check('...and where it was', /From My files/.test(await row.innerText()));
+  await row.getByRole('button', { name: 'Restore' }).click(); await sleep(500);
+}
+
+console.log('== settings: security');
+{
+  // Signed-in devices moved into Security: the old address opens it; Change password is a dialog.
+  await page.goto(`${BASE}/settings/devices`); await page.waitForSelector('.sec-card');
+  check('the old devices address opens Security', new URL(page.url()).pathname === '/settings/security' && /Signed-in devices/.test(await page.locator('.settings-view').innerText()));
+  await page.getByRole('button', { name: 'Change password' }).click();
+  const dlg = page.locator('dialog[open]');
+  await dlg.locator('input').nth(0).fill(PW); await dlg.locator('input').nth(1).fill('new-pass-1234'); await dlg.locator('input').nth(2).fill('new-pass-12345');
+  await dlg.getByRole('button', { name: 'Change password' }).click();
+  check('two different new passwords are refused in the dialog', /do not match/.test(await dlg.innerText()));
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
 }
 
 console.log('== log out');

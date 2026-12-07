@@ -6,6 +6,8 @@ import { loginWithPasskey, createSession, passkeyUserHandle, requirePassword } f
 import type { User } from '../auth.ts';
 import { userJson } from '../users.ts';
 import { ALGORITHMS, newChallenge, relyingParty, verifyRegistration } from '../webauthn.ts';
+import { logEvent } from '../activity.ts';
+import { browserName } from './account.ts';
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
 
@@ -36,6 +38,7 @@ export function registerPasskeys(r: Router, authed: (h: Authed) => (ctx: Ctx) =>
   r.post('/api/passkeys/login', async ({ req, res }) => {
     const user = await loginWithPasskey(req, await readJson(req));
     await createSession(req, res, user.id);
+    logEvent({ kind: 'signin', actor: user.id, detail: `Web · passkey · ${browserName(req.headers['user-agent'])}`, req });
     json(res, await userJson(user));
   });
 
@@ -67,6 +70,7 @@ export function registerPasskeys(r: Router, authed: (h: Authed) => (ctx: Ctx) =>
        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (credential_id) DO NOTHING RETURNING id`,
       [user.id, cred.credentialId, cred.publicKey, cred.alg, cred.signCount, transports, name]);
     if (!row) throw new HttpError(409, 'This passkey is already registered');
+    logEvent({ kind: 'passkey.added', actor: user.id, detail: name, req });
     json(res, { id: row.id, name }, 201);
   }));
 

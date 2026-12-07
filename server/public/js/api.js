@@ -25,6 +25,8 @@ export async function api(method, path, body) {
     if (res.status === 401 && !path.startsWith('/api/public') && !path.startsWith('/api/passkeys/') && path !== '/api/login') {
       window.dispatchEvent(new CustomEvent('cloudy:unauthorized'));
     }
+    // The administrator started requiring two-step verification while this page was open.
+    if (res.status === 403 && data?.twoStepRequired) window.dispatchEvent(new CustomEvent('cloudy:two-step'));
     throw new ApiError(res.status, (data && data.error) || res.statusText, data);
   }
   return data;

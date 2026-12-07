@@ -13,36 +13,78 @@ const base = `/api/public/${encodeURIComponent(token)}`;
 const app = document.getElementById('app');
 const url = (node, inline) => `${base}/nodes/${node.id}/download${inline ? '?inline' : ''}`;
 
-function frame(title, subtitle, ...content) {
+const host = location.host;
+const day = (d) => new Date(d).toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
+
+// The page: Cloudy's name on the left, where it comes from on the right; the content; a line at the bottom.
+function frame(right, ...content) {
   app.replaceChildren(
     h('header', { class: 'topbar' }, h('span', { class: 'brand' }, h('img', { class: 'mark', src: '/favicon.svg', alt: '', width: 26, height: 26 }), 'Cloudy'),
-      h('div', { class: 'public-title' }, h('strong', {}, title), subtitle && h('small', { class: 'muted' }, subtitle))),
+      h('div', { class: 'grow' }), h('span', { class: 'public-from', dir: 'ltr' }, right)),
     h('main', { class: 'content public' }, ...content),
   );
+}
+
+const footer = (info) => h('p', { class: 'public-foot' },
+  [info?.expiresAt && t('This link works until {date}', { date: day(info.expiresAt) }), t('Powered by Cloudy, a self-hosted cloud')].filter(Boolean).join(' · '));
+
+/** A page with one message in the middle: a password to ask for, or why the link does not open. */
+function statePage(ic, title, text, ...more) {
+  frame(host, h('div', { class: 'public-state' }, h('span', { class: 'state-icon', 'aria-hidden': 'true' }, icon(ic)),
+    h('h1', {}, title), text && h('p', {}, text), ...more));
 }
 
 function passwordForm() {
   dropHere = null; // files dropped on the password form went to the folder shown before (and failed)
   document.title = `${t('Protected link')} – Cloudy`;
-  const pw = h('input', { type: 'password', required: true, autofocus: true, autocomplete: 'current-password', 'aria-label': t('Password') });
-  const err = h('p', { class: 'error', role: 'alert' });
-  app.replaceChildren(h('main', { class: 'login' }, h('form', { class: 'login-card', onsubmit: async (e) => {
-    e.preventDefault();
-    const btn = e.currentTarget.querySelector('button[type=submit]');
-    btn.disabled = true;
-    try {
-      await post(`${base}/auth`, { password: pw.value });
-      start();
-    } catch (ex) {
-      err.textContent = t(ex.message);
-      btn.disabled = false;
-      pw.select();
-    }
-  } },
-    h('div', { class: 'brand big' }, icon('lock'), t('Protected link')),
-    h('label', { class: 'field' }, h('span', {}, t('This share is password protected')), pw), err,
-    h('button', { class: 'btn primary block', type: 'submit' }, t('Open')))));
+  const pw = h('input', { type: 'password', required: true, autofocus: true, autocomplete: 'current-password', id: 'link-password' });
+  const err = h('p', { class: 'field-error', role: 'alert', hidden: true });
+  const field = h('label', { class: 'field', for: 'link-password' }, h('span', {}, t('Password')), pw);
+  statePage('lock', t('This link needs a password'), t('Enter the password you were given with the link.'),
+    h('form', { class: 'public-form', onsubmit: async (e) => {
+      e.preventDefault();
+      const btn = e.currentTarget.querySelector('button[type=submit]');
+      btn.disabled = true;
+      try {
+        await post(`${base}/auth`, { password: pw.value });
+        start();
+      } catch (ex) {
+        err.replaceChildren(icon('warning'), h('span', {}, ex.status === 403 ? t('Wrong password. Try again.') : t(ex.message)));
+        err.hidden = false;
+        field.classList.add('invalid');
+        pw.setAttribute('aria-invalid', 'true');
+        btn.disabled = false;
+        pw.select();
+      }
+    } }, field, err, h('button', { class: 'btn primary block', type: 'submit' }, t('Open'))));
+  pw.addEventListener('input', () => { err.hidden = true; field.classList.remove('invalid'); pw.removeAttribute('aria-invalid'); });
   pw.focus();
+}
+
+function unavailable(e) {
+  dropHere = null;
+  document.title = `${t('Link unavailable')} – Cloudy`;
+  if (e?.body?.expired) {
+    return statePage('timer', t('This link has expired'),
+      t('It stopped working on {date}. Ask the person who shared it for a new link.', { date: day(e.body.expiredAt) }));
+  }
+  if (e?.status === 404 || !token) {
+    return statePage('link', t('This link doesn’t work any more'), t('It may have been deleted, or the address is not complete. Ask the person who shared it for a new link.'));
+  }
+  statePage('warning', t('Link unavailable'), t(e?.message || String(e)),
+    h('button', { class: 'btn', onclick: () => start() }, t('Try again')));
+}
+
+// What a file is, in a few words: "JPEG image", "PDF document", "Text file".
+function typeLabel(node) {
+  const ext = /\.([^.]+)$/.exec(node.name)?.[1]?.toUpperCase();
+  const m = node.mime || '';
+  if (m === 'application/pdf') return t('PDF document');
+  if (m.startsWith('image/')) return ext ? t('{ext} image', { ext }) : t('Image');
+  if (m.startsWith('video/')) return t('Video');
+  if (m.startsWith('audio/')) return t('Audio');
+  if (m.startsWith('text/')) return t('Text file');
+  return ext ? t('{ext} file', { ext }) : t('File');
 }
 
 // Folders get their own address (/s/<token>/<id>), so the browser's Back button goes up again instead of leaving.
@@ -88,17 +130,34 @@ async function showNode(info, id) {
     throw e;
   }
   if (seq !== showSeq) return;
-  const subtitle = t('Shared by {name}', { name: info.ownerName }) + (info.expiresAt ? ' · ' + t('expires {date}', { date: new Date(info.expiresAt).toLocaleDateString(locale()) }) : '');
+  const by = info.ownerName ? t('shared by {name}', { name: info.ownerName }) : null;
+  const head = (node, meta, ...buttons) => h('div', { class: 'public-head' },
+    h('span', { class: 'public-icon', 'aria-hidden': 'true' }, fileIcon(node)),
+    h('div', { class: 'grow' }, h('h1', { dir: 'auto' }, node.name), h('p', {}, meta.filter(Boolean).join(' · '))),
+    ...buttons);
   const thumb = info.thumbnails ? (c) => `${base}/nodes/${c.id}/thumb?v=${encodeURIComponent(c.etag || c.mtime)}` : null;
   if (!data.node.isDir) {
-    const kind = kindOf(data.node);
-    // A shared picture is shown at once (it used to be an icon until "Preview" was clicked).
-    const picture = kind === 'image' && h('img', { class: 'public-picture', src: url(data.node, true), alt: data.node.name });
-    frame(data.node.name, subtitle, h('div', { class: 'public-file' },
-      picture || fileIcon(data.node), h('h2', { dir: 'auto' }, data.node.name), h('p', { class: 'muted' }, formatSize(data.node.size)),
-      h('div', { class: 'row center' },
-        kind && h('button', { class: 'btn', onclick: () => openViewer([data.node], 0, { url, canEdit: false }) }, icon('eye'), picture ? t('Full screen') : t('Preview')),
-        h('a', { class: 'btn primary', href: url(data.node, false), download: data.node.name }, icon('download'), t('Download')))));
+    const node = data.node;
+    const kind = kindOf(node);
+    const inline = url(node, true);
+    const full = () => openViewer([node], 0, { url, canEdit: false });
+    // The preview: the picture, the PDF, the player or the text itself; otherwise the file's icon and Download.
+    let preview;
+    if (kind === 'image') preview = h('button', { type: 'button', class: 'public-picture', 'aria-label': t('Full screen'), onclick: full }, h('img', { src: inline, alt: node.name }));
+    else if (kind === 'pdf') preview = h('iframe', { class: 'public-pdf', src: inline, title: node.name });
+    else if (kind === 'video') preview = h('video', { src: inline, controls: true, playsinline: true, preload: 'metadata' });
+    else if (kind === 'audio') preview = h('div', { class: 'audio-card' }, icon('audio'), h('audio', { src: inline, controls: true, preload: 'metadata' }));
+    else if (kind === 'text' && node.size <= 2 * 1024 * 1024) {
+      preview = h('pre', { class: 'public-text', dir: 'auto' }, t('Loading…'));
+      fetch(inline, { credentials: 'same-origin' }).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.statusText))))
+        .then((text) => { preview.textContent = text; }, () => { preview.textContent = t('This file cannot be shown in the browser.'); });
+    } else preview = h('div', { class: 'no-preview' }, fileIcon(node), h('p', {}, t('No preview available for this file type.')));
+    frame(t('Shared from {host}', { host }),
+      head(node, [typeLabel(node), formatSize(node.size), by],
+        kind === 'image' && h('button', { class: 'btn', onclick: full }, icon('eye'), h('span', { class: 'btn-label' }, t('Full screen'))),
+        h('a', { class: 'btn primary', href: url(node, false), download: node.name }, icon('download'), t('Download'))),
+      h('div', { class: `public-preview kind-${kind || 'none'}` }, preview),
+      footer(info));
     return;
   }
 
@@ -167,20 +226,22 @@ async function showNode(info, id) {
   const viewBtn = (v, label, ic) => h('button', { type: 'button', 'aria-pressed': String(look.view === v), 'aria-label': label, title: label,
     onclick: () => { if (look.view !== v) { setView(v); reload(); } } }, icon(ic));
 
+  const count = data.children.length;
   const view = h('section', { class: 'files-view', 'data-drop-label': t('Drop to upload') },
-    h('div', { class: 'toolbar' }, crumbs, h('div', { class: 'grow' }),
+    head(data.node, [count === 1 ? t('1 item') : t('{n} items', { n: count }), by, info.canEdit && t('you can add files')],
+      h('a', { class: 'btn primary', href: url(data.node, false), download: '' }, icon('download'), h('span', { class: 'btn-label' }, t('Download all')))),
+    h('div', { class: 'toolbar' }, data.breadcrumb.length > 1 ? crumbs : null, h('div', { class: 'grow' }),
       items.length > 0 && h('div', { class: 'seg', role: 'group', 'aria-label': t('View') }, viewBtn('list', t('List'), 'list'), viewBtn('grid', t('Grid'), 'grid')),
       info.canEdit && h('button', { class: 'btn', onclick: async () => {
         const name = await promptDialog(t('New folder'), t('Folder name'), t('New folder'), t('Create'));
         if (name) await post(`${base}/nodes/${id}/folders`, { name }).then(reload, showError);
       } }, icon('folderPlus'), h('span', { class: 'btn-label' }, t('New folder'))),
       info.canEdit && h('button', { class: 'btn', onclick: () => fileInput.click() }, icon('upload'), h('span', { class: 'btn-label' }, t('Upload'))),
-      fileInput,
-      h('a', { class: 'btn primary', href: url(data.node, false), download: '' }, icon('download'), h('span', { class: 'btn-label' }, t('Download all')))),
+      fileInput),
     list,
   );
   dropHere = info.canEdit ? { view, upload } : null;
-  frame(info.node.name, subtitle, view);
+  frame(t('Shared from {host}', { host }), view, footer(info));
 }
 
 // Files dragged anywhere onto the page go into the folder on screen when the link allows uploads; otherwise the drop is
@@ -215,8 +276,7 @@ async function start() {
     fromOldAddress();
     await showNode(info, shownFolder()).catch(showTop);
   } catch (e) {
-    document.title = `${t('Link unavailable')} – Cloudy`;
-    frame(t('Link unavailable'), null, h('div', { class: 'empty' }, icon('link'), h('p', {}, t(e.message))));
+    unavailable(e);
   }
 }
 

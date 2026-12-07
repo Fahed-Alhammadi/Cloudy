@@ -2,11 +2,11 @@
 import { get, post, patch, del, api } from './api.js';
 import {
   h, icon, fileIcon, avatar, formatSize, formatDate, fullDate, toast, showError, modal, confirmDialog,
-  promptDialog, showMenu, copyText, navigate, currentView,
+  promptDialog, showMenu, copyText, navigate, currentView, switchControl,
 } from './ui.js';
 import { openViewer, kindOf } from './viewer.js';
 import { isOfficeFile, officePreviewUrl } from './office.js';
-import { uploadAll, filesFromDrop, filesFromInput } from './upload.js';
+import { uploadAll, filesFromDrop, filesFromInput, watchTransfers, showTransfers } from './upload.js';
 import { draggingFiles, setDropTarget } from './drop.js';
 import { viewPrefs, SORTS, chooseSort, setView, setDescending, sortItems, tileArt } from './listprefs.js';
 import { t, locale } from './i18n.js';
@@ -49,7 +49,7 @@ document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.
 const toolbarSize = 'ResizeObserver' in window
   ? new ResizeObserver(([entry]) => document.documentElement.style.setProperty('--toolbar-h', `${Math.ceil(entry.target.offsetHeight)}px`))
   : null;
-function watchToolbar(el) {
+export function watchToolbar(el) {
   toolbarSize?.disconnect();
   toolbarSize?.observe(el);
 }
@@ -79,6 +79,13 @@ async function keepPlace(host, draw) {
   if (host.isConnected) restorePlace(host, place);
 }
 const NEXT_BATCH = 400;
+
+/** A name with the part that matched a search marked (the first match only). */
+function markName(name, query) {
+  const at = query ? name.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1;
+  if (at < 0) return name;
+  return [name.slice(0, at), h('mark', {}, name.slice(at, at + query.length)), name.slice(at + query.length)];
+}
 
 /**
  * Renders a file list, as a table or as a grid of tiles.
@@ -226,6 +233,7 @@ function fileTable(opts) {
         if (e.shiftKey && anchor) { selectRange(item); updateBar(); return; }
         if (e.metaKey || e.ctrlKey) { setSelected(item, !selected.has(item.id)); anchor = item; updateBar(); return; }
         if (selected.size > 0) { setSelected(item, !selected.has(item.id)); anchor = item; updateBar(); return; }
+        if (opts.detailsOpen?.() && !e.target.closest('.name, .tile-name')) return;
         opts.onOpen(item);
       },
       // Keys on the row's checkbox or ⋯ button belong to them. Enter opens (toggles while selecting), Space ticks,
@@ -292,19 +300,19 @@ function fileTable(opts) {
     };
     const badges = [item.favorite && icon('star', 'badge fav'), item.shared && icon('share', 'badge')];
     const el = grid && item.isDir
-      ? h('div', attrs, fileIcon(item), h('span', { class: 'tile-name', title: item.name, dir: 'auto' }, item.name), badges,
+      ? h('div', attrs, fileIcon(item), h('span', { class: 'tile-name', title: item.name, dir: 'auto' }, markName(item.name, opts.mark)), badges,
           h('div', { class: 'tile-pick' }, box), h('div', { class: 'tile-more' }, more))
       : grid
       ? h('div', attrs, tileArt(item, opts.thumbUrl ?? (opts.me?.thumbnails ? thumbUrl : null)),
-          h('div', { class: 'tile-name', title: item.name, dir: 'auto' }, item.name),
+          h('div', { class: 'tile-name', title: item.name, dir: 'auto' }, markName(item.name, opts.mark)),
           h('div', { class: 'tile-meta' }, h('span', {}, formatSize(item.size)), h('span', { title: fullDate(item.mtime) }, formatDate(item.mtime)), badges),
           h('div', { class: 'tile-pick' }, box), h('div', { class: 'tile-more' }, more))
       : h('tr', attrs,
           h('td', { class: 'col-check' }, box),
           h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(item),
-            h('div', { class: 'name-lines' }, h('span', { class: 'name', title: item.name, dir: 'auto' }, item.name),
-              // Phones hide the Modified (and Location / Shared by) columns: the same facts go under the name there.
-              h('span', { class: 'row-meta', dir: 'auto' }, [opts.extraColumn && (opts.extraColumn.text?.(item) ?? opts.extraColumn.render(item).textContent), formatDate(item.mtime)].filter(Boolean).join(' · '))),
+            h('div', { class: 'name-lines' }, h('span', { class: 'name', title: item.name, dir: 'auto' }, markName(item.name, opts.mark)),
+              // Phones hide the Size, Modified (and Location / Shared by) columns: the same facts go under the name there.
+              h('span', { class: 'row-meta', dir: 'auto' }, [opts.extraColumn && (opts.extraColumn.text?.(item) ?? opts.extraColumn.render(item).textContent), formatDate(item.mtime), formatSize(item.size)].filter(Boolean).join(' · '))),
             badges)),
           opts.extraColumn ? h('td', { class: 'col-extra' }, opts.extraColumn.render(item)) : null,
           h('td', { class: 'col-size' }, formatSize(item.size)),
@@ -334,9 +342,11 @@ function fileTable(opts) {
       });
     }
     if (selected.has(item.id)) { box.checked = true; el.classList.add('selected'); }
-    const entry = { el, box, more };
+    const entry = { el, box, more, item };
     rows.set(item.id, entry);
-    el.addEventListener('focusin', () => makeCurrent(entry));
+    el.addEventListener('focusin', () => { makeCurrent(entry); opts.onCurrent?.(item, () => menuFor(item)); });
+    // With the details panel open, a click shows the item there; its name (or a double-click) opens it.
+    if (opts.detailsOpen) el.addEventListener('dblclick', (e) => { if (opts.detailsOpen() && !e.target.closest('input, button, a') && !selected.size) opts.onOpen(item); });
     return el;
   };
 
@@ -367,11 +377,18 @@ function fileTable(opts) {
         tbody);
 
   let shown = 0;
+  let lastGroup = null;
   const sentinel = h('div', { class: 'more-rows', 'aria-hidden': 'true' });
   const renderMore = (count = NEXT_BATCH) => {
     const next = opts.items.slice(shown, shown + count);
     for (const item of next) {
       const el = makeRow(item);
+      // Optional headings between rows (Home: Today, Yesterday…); the rows keep their order.
+      const group = !grid && opts.groupOf ? opts.groupOf(item) : null;
+      if (group && group !== lastGroup) {
+        lastGroup = group;
+        tbody.append(h('tr', { class: 'group-row' }, h('th', { colspan: 6, scope: 'colgroup' }, group)));
+      }
       if (!grid) tbody.append(el);
       else (item.isDir ? dirs : docs).append(el);
     }
@@ -424,7 +441,7 @@ async function moveByDrop(data, dest, opts) {
     } catch (e) { showError(e); }
   }
   if (!moved.length) return;
-  toast(t('Moved {n} item(s) to {folder}', { n: moved.length, folder: dest.name || t('Files') }), 'info', moved.every((m) => m.from) ? {
+  toast(t('Moved {n} item(s) to {folder}', { n: moved.length, folder: dest.name || t('My files') }), 'info', moved.every((m) => m.from) ? {
     label: t('Undo'),
     onclick: async () => {
       for (const m of moved) await patch(`/api/nodes/${m.id}`, { parentId: m.from }).catch(showError);
@@ -444,7 +461,7 @@ function triggerDownload(url, name) {
  * Downloads the selection: one file as itself, one folder as its ZIP, several items as one ZIP (named after their
  * folder). Everything in a folder is simply that folder's ZIP.
  */
-async function downloadItems(items, opts) {
+export async function downloadItems(items, opts) {
   if (!items.length) return;
   if (items.length === 1) return triggerDownload(nodeUrl(items[0], false), items[0].name + (items[0].isDir ? '.zip' : ''));
   if (opts.folder && items.length === opts.items.length) return triggerDownload(nodeUrl(opts.folder, false), '');
@@ -536,10 +553,10 @@ async function moveCopy(items, opts) {
     current = id;
     const path = data.breadcrumb;
     const crumb = (c, i) => h('button', { type: 'button', class: 'crumb', dir: 'auto', 'aria-current': i === path.length - 1 ? 'location' : null, onclick: () => go(c.id) },
-      c.id === opts.me.rootId ? t('Files') : c.name);
+      c.id === opts.me.rootId ? t('My files') : c.name);
     crumbs.replaceChildren(...[
       // Inside a folder shared with you the path starts there: your own files stay one click away.
-      path[0]?.id !== opts.me.rootId && h('button', { type: 'button', class: 'crumb', onclick: () => go(opts.me.rootId) }, t('Files')),
+      path[0]?.id !== opts.me.rootId && h('button', { type: 'button', class: 'crumb', onclick: () => go(opts.me.rootId) }, t('My files')),
       path[0]?.id !== opts.me.rootId && h('span', { class: 'sep' }, icon('right')),
       ...path.flatMap((c, i) => [i ? h('span', { class: 'sep' }, icon('right')) : null, crumb(c, i)]),
     ].filter(Boolean));
@@ -600,11 +617,50 @@ async function versionsDialog(item, opts) {
 /** The person a share is with, by name; with the user name too when they differ (two people can share a name). */
 const personName = (s) => (s.shareWithName && s.shareWithName !== s.shareWith ? `${s.shareWithName} (${s.shareWith})` : s.shareWith);
 
-export async function shareDialog(item, reload) {
-  const body = h('div', { class: 'share-dialog' });
+/**
+ * Share: one dialog with two tabs. People: add people and groups, each with Can view / Can edit / Remove.
+ * Link: public links (on/off, view or view and upload for folders, password, expiry, a label; more than one link per
+ * item is kept as before). Every change is saved as it is made. `tab` opens the Link tab straight away.
+ */
+export async function shareDialog(item, reload, { tab = 'people' } = {}) {
+  // Who is sharing, the administrator's rules for links (read each time: they may have changed since the page was
+  // opened) and whether email is set up (the "Email people" box). The server enforces the rules; this only keeps the
+  // dialog from offering what it would refuse.
+  const [me, options] = await Promise.all([get('/api/me').catch(() => null), get('/api/auth/options').catch(() => ({}))]);
+  const rules = me?.sharing ?? {};
+  const mailOn = !!options.passwordReset;
+  let shares = [];
+  const people = () => shares.filter((s) => s.type !== 'link');
+  const links = () => shares.filter((s) => s.type === 'link');
+  const dayOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const endOf = (day) => new Date(`${day}T23:59:59`).toISOString();
+  const latestDay = rules.maxExpiryDays ? dayOf(Date.now() + rules.maxExpiryDays * 86400000) : null;
+
+  // ---- tabs
+  const panels = { people: h('div', { class: 'share-panel', role: 'tabpanel', 'aria-labelledby': 'share-tab-people' }),
+    link: h('div', { class: 'share-panel', role: 'tabpanel', 'aria-labelledby': 'share-tab-link' }) };
+  const foot = h('div', { class: 'share-foot' });
+  const tabButton = (key, label) => h('button', { type: 'button', role: 'tab', id: `share-tab-${key}`, onclick: () => show(key),
+    onkeydown: (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show(key === 'people' ? 'link' : 'people', true); } } }, label);
+  const tabs = h('div', { class: 'share-tabs', role: 'tablist', 'aria-label': t('Share') }, tabButton('people', t('People')), tabButton('link', t('Link')));
+  function show(key, focus = false) {
+    tab = key;
+    for (const b of tabs.querySelectorAll('[role=tab]')) {
+      const on = b.id === `share-tab-${key}`;
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    }
+    panels.people.hidden = key !== 'people';
+    panels.link.hidden = key !== 'link';
+    drawFoot();
+  }
+
+  // ---- people
   const datalist = h('datalist', { id: 'sharee-options' });
-  const input = h('input', { type: 'text', list: 'sharee-options', placeholder: t('Username or group:name'), autocomplete: 'off', 'aria-label': t('Share with') });
-  const canEditNew = h('input', { type: 'checkbox' });
+  const input = h('input', { type: 'text', list: 'sharee-options', placeholder: t('Add people or groups'), autocomplete: 'off', 'aria-label': t('Add people or groups') });
+  const newPerm = h('select', { 'aria-label': t('Permission for people you add') }, h('option', { value: 'view' }, t('Can view')), h('option', { value: 'edit' }, t('Can edit')));
+  const notify = h('input', { type: 'checkbox', checked: true });
   let timer;
   let suggestions = { users: [], groups: [] };
   input.addEventListener('input', () => {
@@ -613,14 +669,12 @@ export async function shareDialog(item, reload) {
       const found = await get(`/api/sharees?q=${encodeURIComponent(input.value.replace(/^group:/, ''))}`).catch(() => null);
       if (!found) return;
       suggestions = found;
-      const { users, groups } = found;
       datalist.replaceChildren(
-        ...users.map((u) => h('option', { value: u.id }, u.displayName)),
-        ...groups.map((g) => h('option', { value: `group:${g.id}` }, t('Group {name}', { name: g.id }))),
+        ...found.users.map((u) => h('option', { value: u.id }, u.displayName)),
+        ...found.groups.map((g) => h('option', { value: `group:${g.id}` }, t('Group {name}', { name: g.id }))),
       );
     }, 200);
   });
-
   let adding = false;
   const add = async () => {
     let v = input.value.trim();
@@ -629,99 +683,239 @@ export async function shareDialog(item, reload) {
     const lower = v.toLowerCase();
     const match = suggestions.users.find((u) => u.id.toLowerCase() === lower) ?? suggestions.users.find((u) => u.displayName?.toLowerCase() === lower);
     if (match && !v.startsWith('group:')) v = match.id;
+    // A group can be picked by its name alone when no person has that name.
+    if (!v.startsWith('group:') && !match && suggestions.groups.some((g) => g.id.toLowerCase() === lower)) v = `group:${suggestions.groups.find((g) => g.id.toLowerCase() === lower).id}`;
     const isGroup = v.startsWith('group:');
     adding = true;
     try {
-      await post(`/api/nodes/${item.id}/shares`, { type: isGroup ? 'group' : 'user', shareWith: isGroup ? v.slice(6) : v, canEdit: canEditNew.checked });
+      await post(`/api/nodes/${item.id}/shares`, { type: isGroup ? 'group' : 'user', shareWith: isGroup ? v.slice(6) : v, canEdit: newPerm.value === 'edit',
+        ...(mailOn && !notify.checked ? { notify: false } : {}) });
       input.value = '';
       await refresh();
       input.focus();
     } catch (e) { showError(e); } finally { adding = false; }
   };
-  // A checkbox whose change the server refused goes back to what is really stored.
-  const toggleShare = (s) => async (e) => {
-    const box = e.target;
-    box.disabled = true;
-    try { await patch(`/api/shares/${s.id}`, { canEdit: box.checked }); s.canEdit = box.checked; } catch (err) { box.checked = !box.checked; showError(err); } finally { box.disabled = false; }
-  };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
 
-  const shareRow = (s) => h('li', {},
+  const permSelect = (s) => {
+    const sel = h('select', { 'aria-label': t('Access for {name}', { name: s.type === 'group' ? s.shareWith : personName(s) }) },
+      h('option', { value: 'view', selected: !s.canEdit }, t('Can view')), h('option', { value: 'edit', selected: s.canEdit }, t('Can edit')),
+      h('option', { value: 'remove' }, t('Remove')));
+    sel.addEventListener('change', async () => {
+      sel.disabled = true;
+      try {
+        if (sel.value === 'remove') { await del(`/api/shares/${s.id}`); await refresh(); return; }
+        await patch(`/api/shares/${s.id}`, { canEdit: sel.value === 'edit' });
+        s.canEdit = sel.value === 'edit';
+      } catch (err) { sel.value = s.canEdit ? 'edit' : 'view'; showError(err); }
+      sel.disabled = false;
+    });
+    return h('span', { class: 'share-perm' }, sel, icon('chevronDown'));
+  };
+  const personRow = (s) => h('li', {},
     s.type === 'group' ? h('span', { class: 'avatar sm group-avatar', 'aria-hidden': 'true' }, icon('users'))
       : avatar({ id: s.shareWith, displayName: s.shareWithName || s.shareWith, avatar: s.shareWithAvatar }, 'sm'),
-    h('span', { class: 'grow', dir: 'auto' }, s.type === 'group' ? t('Group {name}', { name: s.shareWith }) : personName(s)),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.canEdit, onchange: toggleShare(s) }), t('Can edit')),
-    h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('Remove share with {name}', { name: s.type === 'group' ? s.shareWith : personName(s) }), onclick: async () => { await del(`/api/shares/${s.id}`).catch(showError); refresh().catch(showError); } }, icon('x')),
-  );
+    h('span', { class: 'who grow' }, h('strong', { dir: 'auto' }, s.type === 'group' ? s.shareWith : (s.shareWithName || s.shareWith)),
+      h('small', { dir: 'auto' }, s.type === 'group' ? t('Group') : s.shareWith)),
+    permSelect(s));
+  const drawPeople = () => panels.people.replaceChildren(
+    h('div', { class: 'share-add' },
+      h('label', { class: 'share-input' }, icon('userPlus'), input, datalist),
+      h('span', { class: 'share-perm' }, newPerm, icon('chevronDown')),
+      h('button', { type: 'button', class: 'btn primary', onclick: add }, t('Share'))),
+    h('h3', { class: 'share-sub' }, t('People with access')),
+    h('ul', { class: 'share-people' },
+      me && h('li', {}, avatar(me, 'sm'), h('span', { class: 'who grow' }, h('strong', { dir: 'auto' }, me.displayName || me.id, h('span', { class: 'muted' }, ` (${t('you')})`)), h('small', {}, me.id)),
+        h('span', { class: 'muted share-owner' }, t('Owner'))),
+      ...people().map(personRow)),
+    ...[!people().length && h('p', { class: 'muted share-none' }, t('Not shared with anyone yet.')),
+      mailOn && h('label', { class: 'check share-notify' }, notify, t('Email people when I add them'))].filter(Boolean));
 
-  const linkCard = (s) => {
+  // ---- links
+  const createLink = async (btn) => {
+    const settings = await newLinkSettings(rules);
+    if (!settings) return false;
+    if (btn) btn.disabled = true;
+    try { await post(`/api/nodes/${item.id}/shares`, { type: 'link', ...settings }); await refresh(); return true; }
+    catch (err) { showError(err); return false; } finally { if (btn) btn.disabled = false; }
+  };
+  const removeLinks = async (list) => {
+    const many = list.length > 1;
+    if (!(await confirmDialog(many ? t('Turn the links off?') : t('Delete link'), many ? t('People who have these links can no longer open them.') : t('People who have this link can no longer open it.'), many ? t('Turn off') : t('Delete'), true))) return false;
+    for (const s of list) await del(`/api/shares/${s.id}`).catch(showError);
+    await refresh();
+    return true;
+  };
+  const optionRow = (title, help, control) => h('div', { class: 'share-opt' }, h('div', { class: 'grow' }, h('strong', {}, title), h('small', {}, help)), control);
+
+  const linkBlock = (s, many) => {
     const url = location.origin + s.url;
-    const pw = h('input', { type: 'password', placeholder: s.hasPassword ? t('•••••• (set)') : t('No password'), autocomplete: 'new-password', 'aria-label': t('Link password') });
-    // The link stops working at the end of the chosen day in the user's own time zone (it used to be the server's).
-    const localDay = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-    // Typing a year sends a "change" for every digit (0002, 0020, 0202, 2027): only a date from today on is saved;
-    // leaving the field with an earlier one puts the saved date back.
-    const saved = s.expiresAt ? localDay(s.expiresAt) : '';
-    const expiry = h('input', { type: 'date', value: saved, min: localDay(Date.now()), 'aria-label': t('Expiry date'), onchange: async (e) => {
-      const v = e.target.value;
-      if (v && v < localDay(Date.now())) return;
-      await patch(`/api/shares/${s.id}`, { expiresAt: v ? new Date(`${v}T23:59:59`).toISOString() : null })
-        .then(() => { s.expiresAt = v ? new Date(`${v}T23:59:59`).toISOString() : null; toast(v ? t('Expiry updated') : t('The link no longer expires')); }).catch(showError);
-    }, onblur: (e) => {
-      if (e.target.value && e.target.value < localDay(Date.now())) {
-        toast(t('Choose a date from today on'), 'error');
-        e.target.value = s.expiresAt ? localDay(s.expiresAt) : '';
+    const block = h('section', { class: 'link-block', 'aria-label': s.label || t('Public link') });
+    // What anyone with the link can do: view; folders can also take uploads (unless the administrator turned that off).
+    const access = item.isDir
+      ? (() => {
+          const sel = h('select', { 'aria-label': t('Anyone with the link can') },
+            h('option', { value: 'view', selected: !s.canEdit }, t('View')),
+            h('option', { value: 'upload', selected: s.canEdit, disabled: rules.uploadLinks === false && !s.canEdit }, t('View and upload')));
+          sel.addEventListener('change', async () => {
+            sel.disabled = true;
+            try { await patch(`/api/shares/${s.id}`, { canEdit: sel.value === 'upload' }); s.canEdit = sel.value === 'upload'; drawFoot(); }
+            catch (err) { sel.value = s.canEdit ? 'upload' : 'view'; showError(err); }
+            sel.disabled = false;
+          });
+          return h('span', { class: 'share-perm' }, sel, icon('chevronDown'));
+        })()
+      : h('span', { class: 'muted' }, t('View'));
+
+    // Password: a switch, then the field. Set → dots and "Change".
+    const pwBox = h('div', { class: 'link-field' });
+    const drawPassword = (editing) => {
+      if (!editing && s.hasPassword) {
+        pwBox.replaceChildren(icon('lock'), h('span', { class: 'dots grow', 'aria-label': t('Password set') }, '••••••••••'),
+          h('button', { type: 'button', class: 'link-btn', onclick: () => drawPassword(true) }, t('Change')));
+        return;
       }
-    } });
+      const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 4, placeholder: t('At least 4 characters'), 'aria-label': t('Link password') });
+      const save = h('button', { type: 'button', class: 'link-btn', disabled: true, onclick: async () => {
+        save.disabled = true;
+        try { await patch(`/api/shares/${s.id}`, { password: pw.value }); s.hasPassword = true; toast(t('Password set')); drawPassword(false); drawFoot(); }
+        catch (err) { showError(err); save.disabled = false; }
+      } }, t('Save'));
+      pw.addEventListener('input', () => { save.disabled = pw.value.length < 4; });
+      pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!save.disabled) save.click(); } });
+      pwBox.replaceChildren(icon('lock'), pw, save);
+      if (editing) pw.focus();
+    };
+    let pwOn = s.hasPassword;
+    const pwSwitch = switchControl(s.hasPassword || !!rules.requirePassword, t('Password'), async (on) => {
+      if (on) { pwOn = true; pwBox.hidden = false; drawPassword(true); return; }
+      if (s.hasPassword) {
+        await patch(`/api/shares/${s.id}`, { password: null });
+        s.hasPassword = false;
+        toast(t('Password removed'));
+        drawFoot();
+      }
+      pwOn = false;
+      pwBox.hidden = true;
+    });
+    if (rules.requirePassword) pwSwitch.querySelector('input').disabled = true;
+    drawPassword(false);
+    pwBox.hidden = !pwOn && !rules.requirePassword;
+
+    // Expiry: a switch, then the day (the link stops at the end of it, in this browser's time zone).
+    const date = h('input', { type: 'date', value: s.expiresAt ? dayOf(s.expiresAt) : '', min: dayOf(Date.now()), max: latestDay, 'aria-label': t('Expiry date') });
+    date.addEventListener('change', async () => {
+      const v = date.value;
+      if (!v || v < dayOf(Date.now()) || (latestDay && v > latestDay)) return;
+      try { await patch(`/api/shares/${s.id}`, { expiresAt: endOf(v) }); s.expiresAt = endOf(v); toast(t('Expiry updated')); drawFoot(); } catch (err) { showError(err); }
+    });
+    date.addEventListener('blur', () => {
+      if (date.value && (date.value < dayOf(Date.now()) || (latestDay && date.value > latestDay))) {
+        toast(t('Choose a date from today on'), 'error');
+        date.value = s.expiresAt ? dayOf(s.expiresAt) : '';
+      }
+    });
+    const dateBox = h('label', { class: 'link-field', hidden: !s.expiresAt }, icon('calendar'), date);
+    const expirySwitch = switchControl(!!s.expiresAt, t('Expires'), async (on) => {
+      if (on) {
+        const v = latestDay ?? dayOf(Date.now() + 7 * 86400000);
+        await patch(`/api/shares/${s.id}`, { expiresAt: endOf(v) });
+        s.expiresAt = endOf(v);
+        date.value = v;
+        dateBox.hidden = false;
+      } else {
+        await patch(`/api/shares/${s.id}`, { expiresAt: null });
+        s.expiresAt = null;
+        dateBox.hidden = true;
+        toast(t('The link no longer expires'));
+      }
+      drawFoot();
+    });
+    if (rules.maxExpiryDays) expirySwitch.querySelector('input').disabled = !!s.expiresAt;
+
     const label = h('input', { type: 'text', value: s.label || '', maxlength: 100, placeholder: t('Label (who it is for)'), 'aria-label': t('Link label'), dir: 'auto', onchange: async (e) => {
       await patch(`/api/shares/${s.id}`, { label: e.target.value.trim() }).then(() => { s.label = e.target.value.trim(); toast(t('Label saved')); }, showError);
     } });
-    const setPassword = h('button', { type: 'button', class: 'btn ghost', disabled: true, onclick: async () => {
-      await patch(`/api/shares/${s.id}`, { password: pw.value }).then(() => { toast(t('Password set')); return refresh(); }).catch(showError);
-    } }, icon('lock'), t('Set'));
-    // An empty field + "Set" used to remove the password without saying so; removing is its own button now.
-    pw.addEventListener('input', () => { setPassword.disabled = pw.value.length < 4; });
-    pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (pw.value) setPassword.click(); } });
-    return h('li', { class: 'link-card' },
-      h('div', { class: 'link-row' }, icon('link'), h('input', { type: 'text', readonly: true, value: url, dir: 'ltr', 'aria-label': t('Link URL'), onclick: (e) => e.target.select() }),
-        h('button', { type: 'button', class: 'btn', onclick: () => copyText(url) }, icon('copy'), t('Copy')),
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('Delete link'), onclick: async () => {
-          if (!(await confirmDialog(t('Delete link'), t('People who have this link can no longer open it.'), t('Delete'), true))) return;
-          await del(`/api/shares/${s.id}`).catch(showError);
-          refresh().catch(showError);
-        } }, icon('trash'))),
-      h('div', { class: 'link-opts' },
-        label,
-        item.isDir && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.canEdit, onchange: toggleShare(s) }), t('Allow upload')),
-        h('label', { class: 'inline' }, t('Expires'), expiry),
-        h('span', { class: 'inline' }, pw, setPassword,
-          s.hasPassword && h('button', { type: 'button', class: 'btn ghost danger', onclick: async () => {
-            await patch(`/api/shares/${s.id}`, { password: null }).then(() => { toast(t('Password removed')); return refresh(); }).catch(showError);
-          } }, t('Remove password'))),
-      ),
-    );
+
+    block.append(...[
+      many && h('div', { class: 'link-label' }, label,
+        h('button', { type: 'button', class: 'btn ghost danger', onclick: () => removeLinks([s]) }, icon('trash'), t('Delete'))),
+      h('div', { class: 'link-url' }, icon('globe'), h('code', { dir: 'ltr', title: url }, url),
+        h('button', { type: 'button', class: 'btn primary', onclick: () => copyText(url) }, icon('copy'), t('Copy'))),
+      optionRow(t('Anyone with the link can'), item.isDir ? t('Folder links can also allow uploads.') : t('Open and download it.'), access),
+      optionRow(t('Password'), rules.requirePassword ? t('Required on this server.') : t('Ask for a password before opening.'), pwSwitch),
+      pwBox,
+      optionRow(t('Expires'), rules.maxExpiryDays ? t('Required on this server: within {n} days.', { n: rules.maxExpiryDays }) : t('The link stops working after this day.'), expirySwitch),
+      dateBox,
+      !many && optionRow(t('Label'), t('Only you see it, in your list of links.'), label)].filter(Boolean));
+    return block;
   };
 
+  const drawLinks = () => {
+    const list = links();
+    if (rules.publicLinks === false) {
+      panels.link.replaceChildren(h('p', { class: 'notice' }, icon('lock'), t('Public links are turned off on this server.')));
+      return;
+    }
+    const on = list.length > 0;
+    const head = h('div', { class: 'link-head' }, h('span', { class: 'link-badge' }, icon('link')),
+      h('div', { class: 'grow' }, h('strong', {}, on ? t('Public link is on') : t('Public link is off')),
+        h('small', {}, t('Anyone with the link can open it without an account.'))),
+      switchControl(on, t('Public link'), async (want) => (want ? createLink() : removeLinks(links()))));
+    panels.link.replaceChildren(head, ...list.map((s) => linkBlock(s, list.length > 1)),
+      ...[on && h('button', { type: 'button', class: 'btn ghost share-another', onclick: (e) => createLink(e.currentTarget) }, icon('plus'), t('Add another link'))].filter(Boolean));
+  };
+
+  // ---- footer: a summary of the link (People), or Delete link (Link), and Done.
+  function drawFoot() {
+    const list = links();
+    const done = h('button', { type: 'button', class: 'btn primary', onclick: (e) => e.currentTarget.closest('dialog').close('') }, t('Done'));
+    if (tab === 'people') {
+      const s = list[0];
+      const summary = !s ? t('No public link')
+        : [list.length > 1 ? t('{n} links', { n: list.length }) : t('Link on'), s.canEdit && t('uploads'), s.hasPassword && t('password'),
+          s.expiresAt && t('expires {date}', { date: new Date(s.expiresAt).toLocaleDateString(locale(), { month: 'short', day: 'numeric' }) })].filter(Boolean).join(' · ');
+      foot.replaceChildren(...[h('button', { type: 'button', class: 'link-btn share-summary', onclick: () => show('link', true) }, icon('link'), summary), h('div', { class: 'grow' }),
+        s && h('button', { type: 'button', class: 'btn', onclick: () => copyText(location.origin + s.url) }, icon('copy'), t('Copy link')), done].filter(Boolean));
+    } else {
+      foot.replaceChildren(...[list.length === 1 && h('button', { type: 'button', class: 'btn ghost danger', onclick: () => removeLinks(list) }, icon('trash'), t('Delete link')),
+        h('div', { class: 'grow' }), done].filter(Boolean));
+    }
+  }
+
   async function refresh() {
-    const shares = await get(`/api/nodes/${item.id}/shares`);
-    const direct = shares.filter((s) => s.type !== 'link');
-    const links = shares.filter((s) => s.type === 'link');
-    body.replaceChildren(
-      h('h3', {}, t('People and groups')),
-      h('div', { class: 'share-add' }, input, datalist, h('label', { class: 'check' }, canEditNew, t('Can edit')), h('button', { type: 'button', class: 'btn primary', onclick: add }, t('Share'))),
-      direct.length ? h('ul', { class: 'plain-list' }, direct.map(shareRow)) : h('p', { class: 'muted' }, t('Not shared with anyone yet.')),
-      h('h3', {}, t('Public links')),
-      links.length ? h('ul', { class: 'plain-list' }, links.map(linkCard)) : h('p', { class: 'muted' }, t('Anyone with a link can view the item.')),
-      h('button', { type: 'button', class: 'btn', onclick: async (e) => {
-        const btn = e.currentTarget;
-        btn.disabled = true;
-        try { await post(`/api/nodes/${item.id}/shares`, { type: 'link' }); await refresh(); } catch (err) { showError(err); btn.disabled = false; }
-      } }, icon('plus'), t('Create link')),
-    );
+    shares = await get(`/api/nodes/${item.id}/shares`);
+    drawPeople();
+    drawLinks();
+    drawFoot();
   }
   await refresh();
-  await modal({ title: t('Share "{name}"', { name: item.name }), body, wide: true });
+  show(tab);
+  const title = h('span', { class: 'share-title' }, fileIcon(item), h('span', {}, t('Share "{name}"', { name: item.name })));
+  await modal({ title, body: h('div', { class: 'share-dialog' }, tabs, panels.people, panels.link, foot), buttons: [] });
   reload?.();
+}
+
+/**
+ * What a new link needs before it is made, when the administrator requires it: a password and/or an expiry date
+ * (at most the longest allowed, which is also the suggestion). Null when cancelled; {} when nothing is needed.
+ */
+async function newLinkSettings(rules) {
+  if (!rules.requirePassword && !rules.maxExpiryDays) return {};
+  const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const pw = rules.requirePassword && h('input', { type: 'password', autocomplete: 'new-password', minlength: 4, required: true });
+  const latest = rules.maxExpiryDays ? day(Date.now() + rules.maxExpiryDays * 86400000) : null;
+  const expiry = latest && h('input', { type: 'date', required: true, value: latest, min: day(Date.now()), max: latest });
+  const ok = await modal({
+    title: t('New link'),
+    body: h('div', { class: 'form-grid one' },
+      h('p', { class: 'muted' }, t('This server’s rules for links:')),
+      pw && h('label', { class: 'field' }, h('span', {}, t('Password (4 characters or more)')), pw),
+      expiry && h('label', { class: 'field' }, h('span', {}, t('Expires (within {n} days)', { n: rules.maxExpiryDays })), expiry)),
+    buttons: [{ label: t('Cancel'), value: null }, { label: t('Create link'), value: 'ok', primary: true }],
+  });
+  if (ok !== 'ok') return null;
+  return { ...(pw ? { password: pw.value } : {}), ...(expiry ? { expiresAt: new Date(`${expiry.value}T23:59:59`).toISOString() } : {}) };
 }
 
 // ---------------------------------------------------------------- views
@@ -734,6 +928,12 @@ function openItem(item, siblings, opts) {
     preview: (node) => (isOfficeFile(node) ? officePreviewUrl(node) : null),
     canEdit: opts.canModify(item) || item.owner === opts.me.id || opts.editable || !!item.canEdit,
     onSaved: opts.reload,
+    share: (node) => (node.owner === opts.me.id ? () => shareDialog(node, opts.reload) : null),
+    // The ⋯ menu: the file's actions without those already in the header (View, Download, Share). Those that change
+    // the folder (rename, move, delete, leave) close the viewer first.
+    menu: (node) => nodeActions(node, opts).filter((a) => a && !['eye', 'download', 'share'].includes(a.icon))
+      .map((a) => (a === '-' || !['edit', 'move', 'trash', 'logout', 'copy'].includes(a.icon) ? a : { ...a, leaves: true }))
+      .filter((a, i, all) => !(a === '-' && (i === 0 || i === all.length - 1))),
   });
 }
 
@@ -762,7 +962,7 @@ export async function renderFolder(main, id, ctx) {
   const look = viewPrefs();
   const items = sortItems(data.children, look);
   const isOwnRoot = data.node.id === ctx.me.rootId;
-  const here = { id: data.node.id, name: isOwnRoot ? t('Files') : data.node.name };
+  const here = { id: data.node.id, name: isOwnRoot ? t('My files') : data.node.name };
   // Every upload says where it went; when that folder is not the one on screen, the message offers to show it.
   // An upload that ends while items are ticked waits until the selection is done with (redrawing wiped it).
   const afterUpload = () => (list?.isConnected && list.hasSelection?.() ? ctx.refreshWhenFree?.() : reload());
@@ -794,7 +994,7 @@ export async function renderFolder(main, id, ctx) {
   const crumbs = h('nav', { class: 'breadcrumb', 'aria-label': t('Folder path') },
     sharedPath && [h('a', { class: 'crumb', href: '/shared-in' }, t('Shared with you')), h('span', { class: 'sep' }, icon('right'))],
     path.map((c, i) => {
-      const name = c.id === ctx.me.rootId ? t('Files') : c.name;
+      const name = c.id === ctx.me.rootId ? t('My files') : c.name;
       const a = h('a', { class: 'crumb', href: `/files/${c.id}`, dir: 'auto', 'aria-current': i === last ? 'page' : null }, name);
       // Rows dragged onto a parent folder in the path move there (the only way "up" without the dialog).
       if (canEdit && i !== last) {
@@ -825,17 +1025,7 @@ export async function renderFolder(main, id, ctx) {
 
   const newMenu = () => [
     { label: t('New folder'), icon: 'folderPlus', onclick: () => newFolder(id, reload) },
-    { label: t('New text file'), icon: 'filePlus', onclick: async () => {
-      const name = await promptDialog(t('New text file'), t('File name'), 'Notes.md', t('Create'), { selectBase: true });
-      if (!name) return;
-      // Without an extension it would be a file the editor does not open: it becomes a .txt file.
-      const fileName = /\.[^.\s]+$/.test(name) ? name : `${name}.txt`;
-      try {
-        const node = await post(`/api/nodes/${id}/files`, { name: fileName, content: '' });
-        await reload();
-        openViewer([node], 0, { url: nodeUrl, canEdit: true, onSaved: reload });
-      } catch (e) { showError(e); }
-    } },
+    { label: t('New text file'), icon: 'filePlus', onclick: () => newTextFile(id, reload) },
   ];
   const uploadMenu = () => [
     { label: t('Upload files'), icon: 'upload', onclick: () => fileInput.click() },
@@ -849,17 +1039,169 @@ export async function renderFolder(main, id, ctx) {
     fileInput, dirInput,
   );
 
-  const list = fileTable(opts);
+  // Details panel (remembered per browser): the item in focus, else this folder.
+  const above = path.length > 1 ? (path[last - 1].id === ctx.me.rootId ? t('My files') : path[last - 1].name) : (sharedPath ? t('Shared with you') : '—');
+  const panel = detailsPanel(ctx, opts, data.node, here, above, reload);
+  opts.detailsOpen = () => panelShown;
+  opts.onCurrent = (item, menu) => { if (panelShown) panel.show(item, menu); };
+  let panelShown = localStorage.getItem('cloudy-details') === '1';
+  const panelBtn = h('button', { class: 'icon-btn details-btn', type: 'button', 'aria-pressed': String(panelShown), 'aria-label': t('Details'), title: t('Details'),
+    onclick: () => {
+      panelShown = !panelShown;
+      localStorage.setItem('cloudy-details', panelShown ? '1' : '0');
+      panelBtn.setAttribute('aria-pressed', String(panelShown));
+      body.classList.toggle('with-details', panelShown);
+      if (panelShown) panel.show(null);
+    } }, icon('panel'));
+  toolbar.append(panelBtn);
+
+  // "Filter this folder": narrows the list by name as you type (only in this folder; Search looks everywhere).
+  let list = fileTable(opts);
+  const filter = items.length > 8 && h('label', { class: 'filter' }, icon('search'),
+    h('input', { type: 'search', placeholder: t('Filter this folder'), 'aria-label': t('Filter this folder'), oninput: (e) => {
+      const text = e.target.value.trim().toLocaleLowerCase();
+      const shown = text ? items.filter((i) => i.name.toLocaleLowerCase().includes(text)) : items;
+      const next = fileTable({ ...opts, items: shown, emptyText: t('Nothing here matches "{text}"', { text: e.target.value.trim() }), emptyAction: null });
+      list.replaceWith(next);
+      list = next;
+    } }));
+  if (filter) toolbar.insertBefore(filter, sortBtn || viewSwitch || toolbar.querySelector('.new-btn'));
+  const body = h('div', { class: `files-body${panelShown ? ' with-details' : ''}` }, h('div', { class: 'files-main' }, list), panel.el);
+  if (panelShown) panel.show(null);
   // The path shows the folder's name as the page title; screen readers get it as the page's heading too.
   const view = h('section', { class: 'files-view' }, h('h1', { class: 'sr-only', dir: 'auto' }, here.name), toolbar,
-    !canEdit && h('p', { class: 'notice' }, icon('lock'), t('Shared with you as read-only')), list);
+    !canEdit && h('p', { class: 'notice' }, icon('lock'), t('Shared with you as read-only')), body);
   // Files dragged in from the computer (drop.js): this folder, or the folder under the pointer.
   main.replaceChildren(view);
   // Only the folder that is on screen takes the drops (a late redraw of the folder before must not take them over).
   if (view.isConnected) {
+    addTarget = canEdit ? { view, menu: () => [...uploadMenu(), '-', ...newMenu()] } : null;
     setDropTarget({ root: view, here, readOnly: !canEdit, upload: uploadTo });
     watchToolbar(toolbar);
   }
+}
+
+/**
+ * The details panel beside a folder's list: a preview, the main actions, where the item is, who owns it, when it
+ * changed, who it is shared with, and its versions. Cloudy keeps no activity log, so there is none.
+ */
+const longDate = (v) => new Date(v).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' });
+
+function detailsPanel(ctx, opts, folder, here, above, reload) {
+  const el = h('aside', { class: 'details', 'aria-label': t('Details') });
+  let seq = 0;
+  const row = (label, value) => h('div', { class: 'details-row' }, h('dt', {}, label), h('dd', { dir: 'auto' }, value));
+  const show = (item, menu) => {
+    const it = item || folder;
+    const isFolderItself = !item;
+    const mine = it.owner === ctx.me.id;
+    const n = ++seq;
+    const picture = !it.isDir && /^image\//.test(it.mime || '') && it.size > 0 && (ctx.me.thumbnails || it.size <= 20 * 1024 * 1024);
+    const preview = h('div', { class: 'details-preview' }, picture
+      ? h('img', { src: ctx.me.thumbnails ? thumbUrl(it) : nodeUrl(it, true), alt: '' })
+      : fileIcon(it));
+    const favBtn = h('button', { class: 'details-action', type: 'button', 'aria-pressed': String(!!it.favorite), onclick: async () => {
+      try {
+        await (it.favorite ? del : post)(`/api/nodes/${it.id}/favorite`);
+        it.favorite = !it.favorite;
+        favBtn.setAttribute('aria-pressed', String(it.favorite));
+        if (!isFolderItself) reload();
+      } catch (e) { showError(e); }
+    } }, icon('star'), h('span', {}, t('Favorite')));
+    const actions = h('div', { class: 'details-actions' },
+      mine && !(isFolderItself && it.id === ctx.me.rootId) && h('button', { class: 'details-action', type: 'button', onclick: () => shareDialog(it, reload) }, icon('share'), h('span', {}, t('Share'))),
+      h('button', { class: 'details-action', type: 'button', onclick: () => triggerDownload(nodeUrl(it, false), it.name + (it.isDir ? '.zip' : '')) }, icon('download'), h('span', {}, t('Download'))),
+      !(isFolderItself && it.id === ctx.me.rootId) && favBtn,
+      menu && h('button', { class: 'details-action', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => showMenu(e.currentTarget, menu()) }, icon('more'), h('span', {}, t('More'))));
+    const sharing = h('span', { class: 'muted' }, mine ? '…' : t('Shared with you'));
+    const facts = h('dl', { class: 'details-facts' },
+      row(t('Location'), isFolderItself ? above : here.name),
+      row(t('Owner'), mine ? t('You') : (it.ownerName || it.owner)),
+      row(t('Modified'), longDate(it.mtime)),
+      row(t('Size'), it.isDir && isFolderItself ? `${formatSize(it.size)} · ${opts.items.length === 1 ? t('1 item') : t('{n} items', { n: opts.items.length })}` : formatSize(it.size)),
+      row(t('Sharing'), sharing));
+    const versions = h('div', { class: 'details-versions' });
+    el.replaceChildren(
+      h('div', { class: 'details-head' }, h('h2', {}, t('Details')),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('Close details'), onclick: () => document.querySelector('.details-btn')?.click() }, icon('x'))),
+      preview,
+      h('h3', { class: 'details-name', dir: 'auto' }, isFolderItself && it.id === ctx.me.rootId ? t('My files') : it.name),
+      h('p', { class: 'details-type muted' }, it.isDir ? t('Folder') : `${typeName(it)} · ${formatSize(it.size)}`),
+      actions, facts, versions);
+    if (mine && !(isFolderItself && it.id === ctx.me.rootId)) {
+      get(`/api/nodes/${it.id}/shares`).then((list) => {
+        if (n !== seq) return;
+        const people = list.filter((x) => x.type !== 'link').length;
+        const links = list.filter((x) => x.type === 'link').length;
+        const parts = [people && (people === 1 ? t('1 person or group') : t('{n} people or groups', { n: people })), links && (links === 1 ? t('1 link') : t('{n} links', { n: links }))].filter(Boolean);
+        sharing.replaceChildren(parts.length ? parts.join(' · ') : t('Not shared'), ' · ',
+          h('button', { class: 'link-btn', type: 'button', onclick: () => shareDialog(it, reload) }, parts.length ? t('Manage…') : t('Share…')));
+        sharing.classList.remove('muted');
+      }).catch(() => { if (n === seq) sharing.textContent = ''; });
+    }
+    if (!it.isDir) {
+      get(`/api/nodes/${it.id}/versions`).then((list) => {
+        if (n !== seq) return;
+        const canRestore = opts.canModify(it);
+        versions.replaceChildren(h('h3', {}, t('Versions')), h('ol', { class: 'details-vlist' },
+          h('li', { class: 'now' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { class: 'v-text' }, h('strong', {}, t('Current')), h('small', {}, `${longDate(it.mtime)} · ${formatSize(it.size)}`))),
+          list.map((v) => h('li', {}, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { class: 'v-text' }, h('span', {}, longDate(v.mtime)), h('small', {}, formatSize(v.size))),
+            canRestore && h('button', { class: 'link-btn', type: 'button', onclick: async () => {
+              try { await post(`/api/nodes/${it.id}/versions/${v.id}/restore`); toast(t('Version restored')); reload(); } catch (e) { showError(e); }
+            } }, t('Restore'))))),
+        !list.length && h('p', { class: 'muted small' }, t('Older versions appear here when the file is replaced.')));
+      }).catch(() => {});
+    }
+  };
+  return { el, show };
+}
+
+/** "JPEG image", "PDF document"…: what kind of file, in a word or two. */
+function typeName(item) {
+  const ext = (/\.([^.]+)$/.exec(item.name)?.[1] || '').toUpperCase();
+  const m = item.mime || '';
+  if (m.startsWith('image/')) return t('{ext} image', { ext: ext || 'Image' });
+  if (m.startsWith('video/')) return t('{ext} video', { ext: ext || 'Video' });
+  if (m.startsWith('audio/')) return t('{ext} audio', { ext: ext || 'Audio' });
+  if (m === 'application/pdf') return t('PDF document');
+  return ext ? t('{ext} file', { ext }) : t('File');
+}
+
+async function newTextFile(parentId, reload) {
+  const name = await promptDialog(t('New text file'), t('File name'), 'Notes.md', t('Create'), { selectBase: true });
+  if (!name) return;
+  // Without an extension it would be a file the editor does not open: it becomes a .txt file.
+  const fileName = /\.[^.\s]+$/.test(name) ? name : `${name}.txt`;
+  try {
+    const node = await post(`/api/nodes/${parentId}/files`, { name: fileName, content: '' });
+    await reload();
+    openViewer([node], 0, { url: nodeUrl, canEdit: true, onSaved: reload });
+  } catch (e) { showError(e); }
+}
+
+// The sidebar's "New": what the folder on screen offers (when the user may add to it), else the same into My files.
+let addTarget = null;
+export function addMenu(ctx) {
+  if (addTarget?.view.isConnected) return addTarget.menu();
+  const root = ctx.me.rootId;
+  const here = { id: root, name: t('My files') };
+  const onRoot = () => currentView().view === 'files' && (!currentView().arg || String(currentView().arg) === String(root));
+  const reload = () => { if (onRoot()) ctx.rerender(); };
+  const pick = (folder) => {
+    const input = h('input', { type: 'file', multiple: true, hidden: true, webkitdirectory: folder || null, onchange: () => {
+      uploadAll(filesFromInput(input), userUploadTarget(root, ctx.me), reload, { dest: here, isOnScreen: onRoot, onShow: () => navigate(`/files/${root}`) });
+      input.remove();
+    }, oncancel: () => input.remove() });
+    document.body.append(input);
+    input.click();
+  };
+  return [
+    { label: t('Upload files'), icon: 'upload', onclick: () => pick(false) },
+    { label: t('Upload folder'), icon: 'folder', onclick: () => pick(true) },
+    '-',
+    { label: t('New folder'), icon: 'folderPlus', onclick: () => newFolder(root, reload) },
+    { label: t('New text file'), icon: 'filePlus', onclick: () => newTextFile(root, reload) },
+  ];
 }
 
 async function newFolder(parentId, reload) {
@@ -906,7 +1248,7 @@ export function attachDropZone(el, onFiles) {
   });
 }
 
-async function listView(main, ctx, { title, iconName, items, emptyText, extraColumn, canModify, note, showInFolder = true }) {
+async function listView(main, ctx, { title, iconName, items, emptyText, extraColumn, canModify, note, tabs, showInFolder = true }) {
   const opts = {
     items, me: ctx.me, extraColumn, emptyText, emptyIcon: iconName, showInFolder, moveTargets: false,
     canModify: canModify || ((i) => i.owner === ctx.me.id),
@@ -914,8 +1256,89 @@ async function listView(main, ctx, { title, iconName, items, emptyText, extraCol
     onOpen: (item) => openItem(item, items, opts),
   };
   const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, icon(iconName), h('span', { dir: 'auto', class: 'title-text' }, title)));
-  main.replaceChildren(h('section', { class: 'files-view' }, toolbar, note && h('p', { class: 'muted small' }, note), fileTable(opts)));
+  main.replaceChildren(h('section', { class: 'files-view' }, toolbar, tabs, note && h('p', { class: 'muted small' }, note), fileTable(opts)));
   if (toolbar.isConnected) watchToolbar(toolbar);
+}
+
+// ---------------------------------------------------------------- home
+
+/** Today, Yesterday, Earlier this week, Earlier: Home's headings between the recent files. */
+function dayGroup(value) {
+  const d = new Date(value);
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const days = Math.floor((start - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  if (days <= 0) return t('Today');
+  if (days === 1) return t('Yesterday');
+  if (days < 7) return t('Earlier this week');
+  return t('Earlier');
+}
+
+const itemsText = (n) => (n === 1 ? t('1 item') : t('{n} items', { n: n.toLocaleString(locale()) }));
+/** Where an item is, as the user sees it: their own top folder is "My files". */
+const placeText = (item) => (item.location ? item.location.split('/').slice(-2).join(' / ') : item.shared ? t('Shared with you') : t('My files'));
+
+/**
+ * Home: places to go back to (the top folders), the files changed lately, uploads still running and the favorites.
+ * No dashboard: each block leads to its full page.
+ */
+export async function renderHome(main, ctx) {
+  const data = await get('/api/home');
+  const head = (title, link, label) => h('div', { class: 'home-head' }, h('h2', {}, title), link && h('a', { href: link }, label));
+
+  const quick = data.folders.length > 0 && h('section', { class: 'home-block', 'aria-labelledby': 'home-quick' },
+    h('div', { class: 'home-head' }, h('h2', { id: 'home-quick' }, t('Quick access')), h('a', { href: '/files' }, t('My files'))),
+    h('div', { class: 'quick' }, data.folders.map((f) => h('a', { class: 'quick-card', href: `/files/${f.id}` },
+      fileIcon(f), h('span', { class: 'quick-text' }, h('strong', { dir: 'auto' }, f.name), h('small', {}, itemsText(f.items)))))));
+
+  const items = data.recent;
+  const opts = {
+    items, me: ctx.me, emptyText: t('Files you add or change show up here'), emptyIcon: 'clock', showInFolder: true, moveTargets: false,
+    canModify: (i) => i.owner === ctx.me.id,
+    reload: () => ctx.rerender(),
+    onOpen: (item) => openItem(item, items, opts),
+    groupOf: (i) => dayGroup(i.mtime),
+    extraColumn: { title: t('Location'), text: placeText, render: (i) => h('a', { class: 'place', href: `/files/${i.parentId}`, dir: 'auto' }, placeText(i)) },
+  };
+  const recent = h('section', { class: 'home-block', 'aria-labelledby': 'home-recent' },
+    h('div', { class: 'home-head' }, h('h2', { id: 'home-recent' }, t('Recent files')), items.length > 0 && h('a', { href: '/recent' }, t('See all'))),
+    fileTable(opts));
+
+  // Uploads still going (the card goes when nothing is uploading; the top bar's ring opens the full list).
+  const upBar = h('progress', { max: 100, value: 0 });
+  const upText = h('small', { class: 'muted' });
+  const upName = h('strong', {});
+  const uploads = h('section', { class: 'card home-card home-uploads', hidden: true, 'aria-labelledby': 'home-up' },
+    h('div', { class: 'home-head' }, h('h2', { id: 'home-up' }, t('Uploading')), h('button', { class: 'link-btn', type: 'button', onclick: () => showTransfers(true) }, t('Show all'))),
+    h('div', { class: 'home-up' }, h('span', { class: 'tr-ring', 'aria-hidden': 'true' }, icon('upload')), h('div', { class: 'home-up-text' }, upName, upBar, upText)));
+  let gone = false;
+  const watch = (st) => {
+    if (!uploads.isConnected) { gone = true; stop?.(); return; }
+    uploads.hidden = !st.active;
+    if (!st.active) return;
+    const pct = st.total ? Math.round((st.sent / st.total) * 100) : 0;
+    upName.textContent = st.active === 1 ? t('1 file to go') : t('{n} files to go', { n: st.active.toLocaleString(locale()) });
+    upBar.value = pct;
+    upText.textContent = t('{sent} of {total}', { sent: formatSize(st.sent), total: formatSize(st.total) });
+  };
+
+  const favorites = h('section', { class: 'card home-card', 'aria-labelledby': 'home-fav' },
+    head(h('span', { id: 'home-fav' }, t('Favorites')), data.favorites.length > 0 && '/favorites', t('See all')),
+    data.favorites.length
+      ? h('ul', { class: 'home-list' }, data.favorites.map((f) => h('li', {},
+        h('a', { href: f.isDir ? `/files/${f.id}` : `/files/${f.parentId}`, onclick: (e) => { if (!f.isDir) { e.preventDefault(); openItem(f, data.favorites, opts); } } },
+          fileIcon(f), h('span', { class: 'quick-text' }, h('strong', { dir: 'auto' }, f.name),
+            h('small', { dir: 'auto' }, f.isDir ? `${placeText(f)} · ${itemsText(f.items)}` : `${placeText(f)} · ${formatSize(f.size)}`))))))
+      : h('p', { class: 'muted small' }, t('Mark files with the star to find them here')));
+
+  main.replaceChildren(h('section', { class: 'files-view home-view' },
+    h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, h('span', { class: 'title-text' }, t('Home')))),
+    h('div', { class: 'home-grid' },
+      h('div', { class: 'home-main' }, quick, recent),
+      h('aside', { class: 'home-side', 'aria-label': t('More') }, uploads, favorites))));
+  // Watched while the card is on the page (a later page, or a fresh draw of this one, ends it).
+  let stop = null;
+  stop = watchTransfers(watch);
+  if (gone) stop();
 }
 
 export async function renderRecent(main, ctx) {
@@ -928,9 +1351,15 @@ export async function renderFavorites(main, ctx) {
   await listView(main, ctx, { title: t('Favorites'), iconName: 'star', items: await get('/api/favorites'), emptyText: t('Mark files with the star to find them here') });
 }
 
+/** The Shared page's two tabs: what others shared with you, and what you shared. */
+function sharedTabs(current) {
+  const tab = (view, label) => h('a', { class: 'tab', href: `/${view}`, 'aria-current': view === current ? 'page' : null }, label);
+  return h('nav', { class: 'tabs', 'aria-label': t('Shared') }, tab('shared-in', t('With you')), tab('shared-out', t('By you')), tab('shared-links', t('Links')));
+}
+
 export async function renderSharedIn(main, ctx) {
   await listView(main, ctx, {
-    title: t('Shared with you'), iconName: 'users', items: await get('/api/shares/incoming'), emptyText: t('Nothing has been shared with you yet'),
+    title: t('Shared'), iconName: 'users', tabs: sharedTabs('shared-in'), items: await get('/api/shares/incoming'), emptyText: t('Nothing has been shared with you yet'),
     canModify: () => false,
     showInFolder: false, // each is shared on its own: its folder is the owner's
     extraColumn: {
@@ -945,27 +1374,179 @@ export async function renderSharedIn(main, ctx) {
 export async function renderSharedOut(main, ctx) {
   const shares = await get('/api/shares/outgoing');
   const byNode = new Map();
-  for (const s of shares) {
+  // People and groups; public links have their own tab.
+  for (const s of shares.filter((x) => x.type !== 'link')) {
     const entry = byNode.get(s.node.id) || { ...s.node, targets: [] };
-    entry.targets.push(s.type === 'link' ? (s.label ? t('link "{label}"', { label: s.label }) : t('link')) : s.type === 'group' ? t('group {name}', { name: s.shareWith }) : personName(s));
+    entry.targets.push(s.type === 'group' ? t('group {name}', { name: s.shareWith }) : personName(s));
     byNode.set(s.node.id, entry);
   }
   await listView(main, ctx, {
-    title: t('Shared by you'), iconName: 'share', items: [...byNode.values()], emptyText: t('You have not shared anything yet'),
+    title: t('Shared'), iconName: 'share', tabs: sharedTabs('shared-out'), items: [...byNode.values()], emptyText: t('You have not shared anything yet'),
     extraColumn: { title: t('Shared with'), render: (i) => h('span', { class: 'targets' }, i.targets.join(', ')) },
   });
 }
 
+/**
+ * Shared › Links: every public link, what anyone with it can do, whether it has a password and when it ends. An
+ * expired link stops working but stays listed, so it can get a new date or be deleted.
+ */
+export async function renderSharedLinks(main, ctx) {
+  const links = (await get('/api/shares/outgoing')).filter((s) => s.type === 'link');
+  const now = Date.now();
+  const day = (v) => new Date(v).toLocaleDateString(locale(), { month: 'short', day: 'numeric', year: 'numeric' });
+  const shortDay = (v) => new Date(v).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
+  const reload = () => ctx.rerender();
+  const open = (n) => (n.isDir ? navigate(`/files/${n.id}`) : openViewer([n], 0, { url: nodeUrl, canEdit: false, onSaved: reload }));
+  const rowOf = (s) => {
+    const n = s.node;
+    const expired = s.expiresAt && new Date(s.expiresAt).getTime() <= now;
+    const menu = () => [
+      { label: t('Copy link'), icon: 'copy', onclick: () => copyText(location.origin + s.url) },
+      { label: t('Edit link'), icon: 'edit', onclick: () => shareDialog(n, reload, { tab: 'link' }) },
+      { label: n.isDir ? t('Open') : t('View'), icon: n.isDir ? 'folder' : 'eye', onclick: () => open(n) },
+      '-',
+      { label: t('Delete link'), icon: 'trash', danger: true, onclick: async () => {
+        if (!(await confirmDialog(t('Delete link'), t('People who have this link can no longer open "{name}".', { name: n.name }), t('Delete link'), true))) return;
+        try { await del(`/api/shares/${s.id}`); toast(t('Link deleted')); reload(); } catch (e) { showError(e); }
+      } },
+    ];
+    return h('tr', { class: `plink-row${expired ? ' expired' : ''}`, 'data-name': n.name.toLocaleLowerCase() },
+      h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(n),
+        h('div', { class: 'name-lines' }, h('button', { class: 'name link-name', type: 'button', dir: 'auto', onclick: () => open(n) }, n.name),
+          h('span', { class: 'row-meta-sub', dir: 'auto' }, [n.location || t('My files'), s.label].filter(Boolean).join(' · ')),
+          // Phones have no room for the columns: the same facts on one line.
+          h('span', { class: 'row-meta-sub phone-only' }, [n.isDir && s.canEdit ? t('View and upload') : t('View'), s.hasPassword && t('Password'),
+            !s.expiresAt ? '' : expired ? t('Expired {date}', { date: shortDay(s.expiresAt) }) : t('Until {date}', { date: shortDay(s.expiresAt) })].filter(Boolean).join(' · '))))),
+      h('td', { class: 'col-can' }, n.isDir && s.canEdit ? [icon('upload'), t('View and upload')] : [icon('eye'), t('View')]),
+      h('td', { class: 'col-pw' }, s.hasPassword ? [icon('lock'), t('Password')] : h('span', { class: 'muted' }, t('None'))),
+      h('td', { class: 'col-exp' }, !s.expiresAt ? h('span', { class: 'muted' }, t('Never'))
+        : expired ? h('span', { class: 'chip danger' }, icon('clock'), t('Expired {date}', { date: shortDay(s.expiresAt) })) : day(s.expiresAt)),
+      h('td', { class: 'col-copy' }, h('button', { class: 'btn small-btn', type: 'button', onclick: () => copyText(location.origin + s.url) }, icon('copy'), t('Copy link'))),
+      h('td', { class: 'col-actions' }, h('button', { class: 'icon-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: n.name }),
+        onclick: (e) => showMenu(e.currentTarget, menu()) }, icon('more'))));
+  };
+  const tbody = h('tbody', {}, links.map(rowOf));
+  const none = h('p', { class: 'muted small', hidden: true }, t('No link matches that name.'));
+  const filter = links.length > 0 && h('label', { class: 'filter' }, icon('search'), h('input', { type: 'search', placeholder: t('Filter by name'), 'aria-label': t('Filter by name'),
+    oninput: (e) => {
+      const text = e.target.value.trim().toLocaleLowerCase();
+      let shown = 0;
+      for (const tr of tbody.children) { tr.hidden = !!text && !tr.dataset.name.includes(text); if (!tr.hidden) shown++; }
+      none.hidden = shown > 0;
+    } }));
+  const body = links.length
+    ? [h('div', { class: 'toolbar sub' }, filter),
+      h('table', { class: 'file-table links-table' },
+        h('thead', {}, h('tr', {}, h('th', { class: 'col-name' }, t('Name')), h('th', { class: 'col-can' }, t('Anyone with the link can')),
+          h('th', { class: 'col-pw' }, t('Password')), h('th', { class: 'col-exp' }, t('Expires')), h('th', { class: 'col-copy' }, h('span', { class: 'sr-only' }, t('Copy link'))),
+          h('th', { class: 'col-actions' }, h('span', { class: 'sr-only' }, t('Actions'))))),
+        tbody),
+      none,
+      links.some((s) => s.expiresAt && new Date(s.expiresAt).getTime() <= now) && h('p', { class: 'notice' }, icon('info'), t('An expired link stops working but stays here, so you can give it a new date or delete it.'))]
+    : h('div', { class: 'empty' }, icon('link'), h('p', {}, t('No links yet')), h('p', { class: 'muted' }, t('Create a link from a file\'s Share menu to let anyone with it open the file.')));
+  const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, h('span', { class: 'title-text' }, t('Shared'))));
+  main.replaceChildren(h('section', { class: 'files-view links-view' }, toolbar, sharedTabs('shared-links'), body));
+}
+
+/** What kind of file an item is, for the Search page's type filter. */
+const DOC_EXT = /\.(pdf|docx?|odt|rtf|txt|md|xlsx?|ods|csv|pptx?|odp|key|pages|numbers)$/i;
+function searchKind(item) {
+  if (item.isDir) return 'folder';
+  const m = item.mime || '';
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('video/')) return 'video';
+  if (m.startsWith('audio/')) return 'audio';
+  if (m === 'application/pdf' || m.startsWith('text/') || /officedocument|opendocument|msword|ms-excel|ms-powerpoint/.test(m) || DOC_EXT.test(item.name)) return 'document';
+  return 'other';
+}
+
+// The Search page's filters, kept while the user searches again (a new search keeps "Images only").
+const searchFilters = { kind: 'all', when: 'any', where: 'all' };
+
+/**
+ * Search: the server finds names (up to 200); the type, Modified and Location filters narrow those in the page, so
+ * changing a filter asks the server nothing. The matched part of each name is marked.
+ */
 export async function renderSearch(main, ctx, query) {
   const items = query ? await get(`/api/search?q=${encodeURIComponent(query)}`) : [];
-  await listView(main, ctx, {
-    title: query ? t('Search: “{query}”', { query }) : t('Search'), iconName: 'search', items,
-    emptyText: query ? t('No matching files') : t('Type a name in the search box above'),
-    // The server answers at most 200 matches: when that many come back, say there may be more.
-    note: items.length >= 200 ? t('Showing the first {n} matches. Type more of the name to narrow it down.', { n: items.length }) : null,
-    // An item shared with you on its own: its folder is the owner's, so the location is no link.
-    extraColumn: { title: t('Location'), render: (i) => (i.parentVisible === false ? h('span', { dir: 'auto' }, i.path || '/') : h('a', { href: `/files/${i.parentId}`, dir: 'auto' }, i.path || '/')) },
-  });
+  const filters = searchFilters;
+  const KINDS = [['all', t('All types'), 'check'], ['folder', t('Folders'), 'folder'], ['document', t('Documents'), 'file'],
+    ['image', t('Images'), 'image'], ['video', t('Videos'), 'video'], ['audio', t('Audio'), 'audio']];
+  const since = (when) => {
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    if (when === 'today') return d.getTime();
+    if (when === 'week') return d.getTime() - 6 * 86400000;
+    if (when === 'month') return d.getTime() - 29 * 86400000;
+    if (when === 'year') return new Date(d.getFullYear(), 0, 1).getTime();
+    return 0;
+  };
+  const shown = () => items.filter((i) => (filters.kind === 'all' || searchKind(i) === filters.kind)
+    && new Date(i.mtime).getTime() >= since(filters.when)
+    && (filters.where === 'all' || (filters.where === 'mine') === (i.owner === ctx.me.id)));
+
+  // "My files / Work" for one's own; "Shared by Priya / Plans" for others'.
+  const placeOf = (i) => {
+    const path = (i.path || '/').split('/').filter(Boolean);
+    if (i.owner === ctx.me.id) return [t('My files'), ...path].slice(-3).join(' / ');
+    return [t('Shared by {name}', { name: i.ownerName || i.owner }), ...path.slice(-2)].join(' / ');
+  };
+  const extraColumn = {
+    title: t('Location'),
+    text: placeOf,
+    render: (i) => {
+      const inner = [icon(i.owner === ctx.me.id ? 'folder' : 'users'), h('span', { dir: 'auto' }, placeOf(i))];
+      // An item shared on its own: its folder is the owner's, so the location is no link.
+      return i.parentVisible === false ? h('span', { class: 'place' }, inner) : h('a', { class: 'place', href: `/files/${i.parentId}` }, inner);
+    },
+  };
+  const opts = {
+    me: ctx.me, extraColumn, emptyIcon: 'search', showInFolder: true, moveTargets: false, mark: query,
+    canModify: (i) => i.owner === ctx.me.id,
+    reload: () => ctx.rerender(),
+  };
+
+  const count = h('span', { class: 'count' });
+  const slot = h('div', {});
+  const kinds = h('div', { class: 'chips', role: 'group', 'aria-label': t('Type') }, KINDS.map(([k, label, ic]) =>
+    h('button', { type: 'button', class: 'chip-btn', 'data-kind': k, 'aria-pressed': 'false', onclick: () => { filters.kind = k; draw(); } }, icon(ic), label)));
+  const draw = () => {
+    const list = shown();
+    count.textContent = !query || !list.length ? '' : list.length === 1 ? t('1 result') : t('{n} results', { n: list.length });
+    for (const b of kinds.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.kind === filters.kind));
+    foot.hidden = !query || list.length === 0;
+    if (query && list.length === 0) {
+      // Nothing matches: say what search covers, and offer a way out when a filter is narrowing it.
+      const filtered = filters.kind !== 'all' || filters.when !== 'any' || filters.where !== 'all';
+      slot.replaceChildren(h('div', { class: 'empty search-empty', role: 'status' },
+        h('span', { class: 'empty-disc', 'aria-hidden': 'true' }, icon('searchX')),
+        h('h2', { dir: 'auto' }, t('No results for “{query}”', { query })),
+        h('p', {}, t('Check the spelling, try part of the name, or remove a filter. Search looks at file and folder names, not the text inside files.')),
+        filtered && h('button', { class: 'btn', type: 'button', onclick: () => {
+          Object.assign(filters, { kind: 'all', when: 'any', where: 'all' });
+          for (const s of bar.querySelectorAll('select')) s.value = filters[s.name];
+          draw();
+        } }, icon('x'), t('Clear filters'))));
+      return;
+    }
+    const o = { ...opts, items: list, emptyText: t('Type a name in the search box above') };
+    o.onOpen = (item) => openItem(item, list, o);
+    slot.replaceChildren(fileTable(o));
+  };
+  const pick = (key, label, options) => h('label', { class: 'chip-select' }, icon(key === 'when' ? 'clock' : 'folder'), h('span', { class: 'sr-only' }, label),
+    h('select', { name: key, onchange: (e) => { filters[key] = e.target.value; draw(); } },
+      options.map(([v, text]) => h('option', { value: v, selected: filters[key] === v }, text))), icon('chevronDown'));
+  // The filters stay on screen when nothing matches, so a filter that hides everything can be seen and undone.
+  const bar = query && h('div', { class: 'search-filters' }, kinds,
+    pick('when', t('Modified'), [['any', t('Modified: Any time')], ['today', t('Modified: Today')], ['week', t('Modified: Last 7 days')], ['month', t('Modified: Last 30 days')], ['year', t('Modified: This year')]]),
+    pick('where', t('Location'), [['all', t('Everywhere')], ['mine', t('In my files')], ['shared', t('Shared with you')]]));
+  const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' },
+    h('span', { dir: 'auto', class: 'title-text' }, query ? t('Results for “{query}”', { query }) : t('Search')), count));
+  // The server answers at most 200 matches: when that many come back, say there may be more.
+  const more = items.length >= 200 && h('p', { class: 'muted small' }, t('Showing the first {n} matches. Type more of the name to narrow it down.', { n: items.length }));
+  const foot = h('p', { class: 'search-foot', hidden: true }, icon('info'), t('Search looks at file and folder names. Text inside documents is not searched.'));
+  main.replaceChildren(h('section', { class: 'files-view search-view' }, toolbar, bar, more, slot, foot));
+  draw();
+  if (toolbar.isConnected) watchToolbar(toolbar);
 }
 
 export async function renderTrash(main, ctx) {
@@ -1020,31 +1601,48 @@ export async function renderTrash(main, ctx) {
     updateBar();
   });
 
+  // How long each item stays: the Limits setting counted from the day it was deleted; a week or less is marked.
+  const keepDays = ctx.me?.trashDays ?? 30;
+  const daysLeft = (it) => Math.max(0, Math.ceil((new Date(it.deletedAt).getTime() + keepDays * 86400000 - Date.now()) / 86400000));
+  // originalPath is the item's own path ("/Invoices/Invoice 8.pdf"): its folder is everything before the name.
+  const fromText = (it) => t('From {place}', { place: [t('My files'), ...String(it.originalPath || '').split('/').filter(Boolean).slice(0, -1)].slice(-3).join(' / ') });
+  const restoreOne = async (it) => {
+    await post(`/api/trash/${it.id}/restore`).then((r) => toast(r.name !== it.name ? t('Restored as "{name}"', { name: r.name }) : t('"{name}" restored', { name: it.name }),
+      'info', { label: t('Show'), onclick: () => navigate(`/files/${r.parentId}`) }), showError);
+    reload();
+  };
+  const deleteOne = async (it) => {
+    if (await confirmDialog(t('Delete permanently'), t('"{name}" will be deleted forever.', { name: it.name }), t('Delete'), true)) { await del(`/api/trash/${it.id}`).catch(showError); reload(); }
+  };
+
   const rows = items.map((it) => {
     const box = h('input', { type: 'checkbox', 'aria-label': t('Select {name}', { name: it.name }), onclick: (e) => e.stopPropagation(), onchange: (e) => {
       setSelected(it, e.target.checked);
       updateBar();
     } });
+    const left = daysLeft(it);
+    const leftText = left === 0 ? t('Today') : left === 1 ? t('1 day') : t('{n} days', { n: left });
     const tr = h('tr', { class: 'file-row', onclick: (e) => {
       if (e.target.closest('button')) return;
       setSelected(it, !selected.has(it.id));
       updateBar();
     } },
       h('td', { class: 'col-check' }, box),
-      h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(it), h('span', { class: 'name', dir: 'auto' }, it.name))),
-      h('td', { class: 'col-extra muted' }, it.originalPath),
-      h('td', { class: 'col-size' }, formatSize(it.size)),
+      h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(it),
+        h('div', { class: 'name-lines' }, h('span', { class: 'name', dir: 'auto' }, it.name),
+          h('span', { class: 'row-meta-sub', dir: 'auto' }, fromText(it)),
+          // Phones have no Deleted / days-left columns: the days left go under the name there.
+          h('span', { class: `row-meta-sub phone-only${left <= 7 ? ' soon' : ''}` }, t('Deleted for good in {left}', { left: leftText }))))),
       h('td', { class: 'col-date', title: fullDate(it.deletedAt) }, formatDate(it.deletedAt)),
+      h('td', { class: `col-left${left <= 7 ? ' soon' : ''}` }, left <= 7 && icon('clock'), leftText),
+      h('td', { class: 'col-size' }, it.isDir ? '' : formatSize(it.size)),
       h('td', { class: 'col-actions nowrap' },
-        h('button', { class: 'btn ghost', onclick: async (e) => {
-          e.currentTarget.disabled = true;
-          await post(`/api/trash/${it.id}/restore`).then((r) => toast(r.name !== it.name ? t('Restored as "{name}"', { name: r.name }) : t('"{name}" restored', { name: it.name }),
-            'info', { label: t('Show'), onclick: () => navigate(`/files/${r.parentId}`) }), showError);
-          reload();
-        } }, icon('restore'), h('span', { class: 'btn-label' }, t('Restore'))),
-        h('button', { class: 'icon-btn', 'aria-label': t('Delete {name} permanently', { name: it.name }), onclick: async () => {
-          if (await confirmDialog(t('Delete permanently'), t('"{name}" will be deleted forever.', { name: it.name }), t('Delete'), true)) { await del(`/api/trash/${it.id}`).catch(showError); reload(); }
-        } }, icon('trash'))),
+        h('button', { class: 'btn ghost', onclick: (e) => { e.currentTarget.disabled = true; restoreOne(it); } }, icon('restore'), h('span', { class: 'btn-label' }, t('Restore'))),
+        h('button', { class: 'icon-btn', 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: it.name }), onclick: (e) => showMenu(e.currentTarget, [
+          { label: t('Restore'), icon: 'restore', onclick: () => restoreOne(it) },
+          '-',
+          { label: t('Delete permanently'), icon: 'trash', danger: true, onclick: () => deleteOne(it) },
+        ]) }, icon('more'))),
     );
     rowOf.set(it.id, { tr, box });
     return tr;
@@ -1053,19 +1651,23 @@ export async function renderTrash(main, ctx) {
     h('thead', {}, h('tr', {},
       h('th', { class: 'col-check' }, allBox),
       h('th', { class: 'col-name' }, t('Name')),
-      h('th', { class: 'col-extra' }, t('Original location')),
-      h('th', { class: 'col-size' }, t('Size')),
       h('th', { class: 'col-date' }, t('Deleted')),
+      h('th', { class: 'col-left' }, t('Deleted for good in')),
+      h('th', { class: 'col-size' }, t('Size')),
       h('th', { class: 'col-trash-actions' }, h('span', { class: 'sr-only' }, t('Actions'))))),
     h('tbody', {}, rows));
-  const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, icon('trash'), t('Deleted files')), h('div', { class: 'grow' }),
+  const total = items.reduce((n, it) => n + (it.size || 0), 0);
+  const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, h('span', { class: 'title-text' }, t('Deleted files')),
+    items.length > 0 && h('span', { class: 'count' }, `${items.length === 1 ? t('1 item') : t('{n} items', { n: items.length })} · ${formatSize(total)}`)),
+    h('div', { class: 'grow' }),
     items.length > 0 && h('button', { class: 'btn danger', onclick: async () => {
-      if (await confirmDialog(t('Empty trash'), t('All deleted files will be removed permanently.'), t('Empty trash'), true)) { await del('/api/trash').catch(showError); reload(); }
-    } }, t('Empty trash')));
-  main.replaceChildren(h('section', { class: 'files-view' },
+      if (await confirmDialog(t('Empty Deleted files'), t('All {n} items will be deleted forever. This can\'t be undone.', { n: items.length }), t('Delete forever'), true)) { await del('/api/trash').catch(showError); reload(); }
+    } }, icon('trash'), t('Empty Deleted files')));
+  main.replaceChildren(h('section', { class: 'files-view trash-view' },
     toolbar,
-    h('p', { class: 'muted small view-lead' }, t('Deleted items are removed permanently after {n} days.', { n: ctx.me?.trashDays ?? 30 })),
-    items.length ? h('div', {}, bar, said, table) : h('div', { class: 'empty' }, icon('trash'), h('p', {}, t('Trash is empty'))),
+    h('p', { class: 'notice info' }, icon('info'), t('Items are deleted for good after {n} days. Until then they still count toward your storage.', { n: keepDays })),
+    items.length ? h('div', {}, bar, said, table) : h('div', { class: 'empty' }, icon('trash'), h('p', {}, t('Nothing in Deleted files')),
+      h('p', { class: 'muted' }, t('Files you delete stay here for {n} days, so you can put them back.', { n: keepDays }))),
   ));
   if (toolbar.isConnected) watchToolbar(toolbar);
 }

@@ -6,6 +6,7 @@ import { q, one } from './db.ts';
 import { HttpError, parseCookies, setCookie, clientNet } from './http.ts';
 import { verifyTotp, normalizeRecoveryCode } from './totp.ts';
 import { assertionCredentialId, verifyAssertion } from './webauthn.ts';
+import { logEvent } from './activity.ts';
 
 export interface User {
   id: string;
@@ -102,6 +103,19 @@ function bump(key: string): Counter {
   return fresh;
 }
 
+/** Whether one of these counters reached its limit with the failure just counted (once per window: an event). */
+function justLimited(keys: string[]): string | undefined {
+  return keys.find((k) => failures.get(k)?.n === (k.startsWith('acct:') ? MAX_ACCOUNT_FAILURES : MAX_FAILURES));
+}
+
+/** A failed sign-in, for Administration → Security (and one more event when it pauses sign-ins from there). */
+function failedSignIn(req: IncomingMessage, account: string | undefined, detail: string, keys: string[]): void {
+  logEvent({ kind: 'signin.failed', level: 'warning', subject: account ?? null, detail, req });
+  const hit = justLimited(keys);
+  if (hit) logEvent({ kind: 'signin.paused', level: 'warning', subject: account ?? null, req,
+    detail: hit.startsWith('acct:') ? 'Sign-ins to this account paused for 15 minutes' : 'Sign-ins from this address paused for 15 minutes' });
+}
+
 export function checkRate(req: IncomingMessage | null, account?: string): void {
   if (keysFor(req, account).some(limited)) throw new HttpError(429, 'Too many failed attempts, try again later');
 }
@@ -189,7 +203,8 @@ async function knownDevice(req: IncomingMessage, account: string): Promise<boole
 export async function login(req: IncomingMessage, id: string, password: string, code?: string): Promise<User> {
   // A name that cannot be an account is answered like an unknown user (same scrypt time), without a database lookup.
   const known = ACCOUNT_RE.test(id);
-  const guess = known && (await knownDevice(req, id)) ? attemptKeys([`known:${id.toLowerCase()}`]) : attempt(req, known ? id : undefined);
+  const keys = known && (await knownDevice(req, id)) ? [`known:${id.toLowerCase()}`] : keysFor(req, known ? id : undefined);
+  const guess = attemptKeys(keys); // 429 while paused (the pause was recorded as an event when it began)
   // Names are unique whatever their case, so "Sarah" signs in as "sarah" (phone keyboards capitalise the first letter).
   // Accounts made before that rule may differ only in case: then the exact spelling is needed.
   const rows = known ? await q<User & { password_hash: string; totp_secret: string | null; totp_last_step: number }>(
@@ -198,8 +213,19 @@ export async function login(req: IncomingMessage, id: string, password: string, 
   ) : [];
   const row = rows.find((r) => r.id === id) ?? (rows.length === 1 ? rows[0] : undefined);
   const ok = row && !row.disabled ? await verifyPassword(password, row.password_hash) : await burnPasswordCheck(password);
-  if (!row || !ok) throw new HttpError(401, 'Invalid username or password'); // the guess stays counted
-  if (row.totp_enabled) await checkSecondFactor(row, code, guess);
+  if (!row || !ok) {
+    // An unknown name is not kept: people sometimes type their password into the username field.
+    failedSignIn(req, row?.id, row ? 'Wrong password' : 'No such account', keys);
+    throw new HttpError(401, 'Invalid username or password'); // the guess stays counted
+  }
+  if (row.totp_enabled) {
+    try {
+      await checkSecondFactor(row, code, guess);
+    } catch (e: any) {
+      if (e?.data?.twoFactor && (code ?? '').trim()) failedSignIn(req, row.id, 'Wrong two-step code', keys);
+      throw e;
+    }
+  }
   else guess.succeeded();
   const { password_hash: _, totp_secret: _s, totp_last_step: _l, ...user } = row;
   return user;
@@ -302,13 +328,16 @@ export async function destroySession(req: IncomingMessage, res: ServerResponse):
 export async function sessionUser(req: IncomingMessage): Promise<User | null> {
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
-  const u = await one<User>(
-    `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}
+  const u = await one<User & { seen_stale: boolean }>(
+    `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}, ${SEEN_STALE}
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`,
     [sha256(token)],
   );
-  return u ?? null;
+  if (!u) return null;
+  const { seen_stale, ...user } = u;
+  if (seen_stale) await markSeen(user.id);
+  return user;
 }
 
 // ---- Bearer tokens (native mobile apps) ----
@@ -319,8 +348,14 @@ export function bearerToken(req: IncomingMessage): string | null {
   return h.startsWith('Bearer ') ? h.slice(7).trim() : null;
 }
 
-/** How exact "last used" of a device is: it is written at most this often. */
+/** How exact "last used" of a device (and "last active" of an account) is: it is written at most this often. */
 const LAST_USED_STEP = `interval '5 minutes'`;
+const SEEN_STALE = `(u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes') AS seen_stale`;
+
+/** Administration → Users "Last active". */
+async function markSeen(userId: string): Promise<void> {
+  await q(`UPDATE users SET last_seen_at = now() WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - ${LAST_USED_STEP})`, [userId]);
+}
 
 export async function bearerUser(req: IncomingMessage): Promise<User | null> {
   const token = bearerToken(req);
@@ -328,15 +363,16 @@ export async function bearerUser(req: IncomingMessage): Promise<User | null> {
   // Read first; "last used" is only written when it is more than five minutes old. It used to be written by every
   // request: a database commit each time, and the requests of one device waited for each other's row lock (a sync
   // client lists hundreds of folders in parallel).
-  const row = await one<User & { token_id: number; stale: boolean }>(
-    `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}, a.id AS token_id,
+  const row = await one<User & { token_id: number; stale: boolean; seen_stale: boolean }>(
+    `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}, a.id AS token_id, ${SEEN_STALE},
             (a.last_used_at IS NULL OR a.last_used_at < now() - ${LAST_USED_STEP}) AS stale
        FROM app_passwords a JOIN users u ON u.id = a.user_id
       WHERE a.token_hash = $1 AND NOT u.disabled`,
     [sha256(token)],
   );
   if (!row) return null;
-  const { token_id, stale, ...user } = row;
+  const { token_id, stale, seen_stale, ...user } = row;
+  if (seen_stale) await markSeen(user.id);
   if (stale) {
     await q(`UPDATE app_passwords SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - ${LAST_USED_STEP})`, [token_id]);
   }
@@ -351,7 +387,9 @@ export async function bearerUser(req: IncomingMessage): Promise<User | null> {
 export async function expireDevices(): Promise<number> {
   const days = limits().deviceDays;
   if (!days) return 0;
-  const gone = await q(`DELETE FROM app_passwords WHERE COALESCE(last_used_at, created_at) < now() - make_interval(days => $1) RETURNING id`, [days]);
+  const gone = await q<{ user_id: string; name: string }>(
+    `DELETE FROM app_passwords WHERE COALESCE(last_used_at, created_at) < now() - make_interval(days => $1) RETURNING user_id, name`, [days]);
+  for (const d of gone) logEvent({ kind: 'device.expired', subject: d.user_id, detail: `${d.name.replace(/^App: /, '')} · not used for ${days} days` });
   return gone.length;
 }
 

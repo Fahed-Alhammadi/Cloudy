@@ -12,8 +12,11 @@ import { q, one, tx, isBusy } from '../db.ts';
 import type { User } from '../auth.ts';
 import { newToken, sha256, bearerUser, sessionUser, getUser } from '../auth.ts';
 import * as F from '../files.ts';
+import { readMissing, MEDIA_WHERE } from '../media.ts';
+import { canonicalTimeZone } from '../timezones.ts';
 import { sendNodeFile, sendBlob, sendZip, sendItemsZip } from '../download.ts';
 import { sendThumbnail } from '../thumbs.ts';
+import { sharingPolicy } from '../policy.ts';
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
 type Wrap = (h: Authed) => (ctx: Ctx) => Promise<void>;
@@ -288,6 +291,9 @@ export function registerFiles(r: Router, authed: Wrap) {
       if (acc) found.push({ node, acc });
     }
     const out = await F.toJson(found.map((f) => f.node), user.id);
+    // Whose an item shared with the user is (web: Location says "Shared by …").
+    const others = [...new Set(found.filter((f) => f.node.owner !== user.id).map((f) => f.node.owner))];
+    const names = new Map(others.length ? (await q<{ id: string; name: string }>(`SELECT id, display_name AS name FROM users WHERE id = ANY($1)`, [others])).map((u) => [u.id, u.name || u.id]) : []);
     // The location as the user sees it: from their own top folder, or from the shared folder, never the owner's
     // folders above it. An item shared on its own is at "/" of what was shared, and its folder is not theirs to open.
     for (const [i, item] of out.entries()) {
@@ -296,6 +302,7 @@ export function registerFiles(r: Router, authed: Wrap) {
       const chain = await F.breadcrumb(node, acc);
       (item as any).path = '/' + chain.slice(own ? 1 : 0, -1).map((c) => c.name).join('/');
       (item as any).parentVisible = own || acc.shareRoot !== node.id;
+      if (!own) (item as any).ownerName = names.get(node.owner) ?? node.owner;
     }
     res.setHeader('X-Cloudy-Limit', String(F.SEARCH_LIMIT));
     json(res, out);
@@ -303,6 +310,76 @@ export function registerFiles(r: Router, authed: Wrap) {
 
   r.get('/api/recent', authed(async ({ res }, user) => json(res, await F.toJson(await F.recentFiles(user.id), user.id))));
   r.get('/api/favorites', authed(async ({ res }, user) => json(res, await F.toJson(await F.favoriteNodes(user.id), user.id))));
+
+  // Photos (web): every picture and video of the user's own, newest first by the date it was taken (else the file's
+  // date), 200 at a time. `after` = the last item's "at|id" for the next page, `at` in whole microseconds (a JS Date keeps
+  // only milliseconds: files stored in one batch share a microsecond time, and a page ending inside them lost the rest). The first page also brings the months
+  // (in the browser's time zone, `tz`) with how many items each has, and how many dates are still being read.
+  r.get('/api/photos', authed(async ({ res, url }, user) => {
+    const kind = url.searchParams.get('kind');
+    const only = kind === 'image' ? `AND n.mime LIKE 'image/%'` : kind === 'video' ? `AND n.mime LIKE 'video/%'` : '';
+    const limit = Math.min(500, Math.max(1, Math.floor(Number(url.searchParams.get('limit'))) || 200));
+    const after = /^(-?\d{1,19})\|(\d{1,18})$/.exec(url.searchParams.get('after') ?? '');
+    if (url.searchParams.has('after') && !after) throw new HttpError(400, 'Bad cursor');
+    const pending = after ? 0 : await readMissing(user.id);
+    const params: unknown[] = [user.id, limit + 1];
+    if (after) params.push(after[1], after[2]);
+    const atUs = `(extract(epoch FROM coalesce(m.taken, n.mtime)) * 1000000)::bigint`;
+    const cols = F.COLS.split(', ').map((c) => 'n.' + c).join(', ');
+    const rows = await q<F.Node & { taken: Date | null; duration: number | null; at: Date; at_us: string }>(
+      `SELECT ${cols}, m.taken, m.duration, coalesce(m.taken, n.mtime) AS at, ${atUs} AS at_us
+         FROM nodes n LEFT JOIN media_info m ON m.blob = n.blob
+        WHERE n.owner = $1 AND n.deleted_at IS NULL AND NOT n.is_dir AND ${MEDIA_WHERE} ${only}
+          ${after ? `AND (${atUs}, n.id) < ($3::bigint, $4::bigint)` : ''}
+        ORDER BY at_us DESC, n.id DESC LIMIT $2`,
+      params,
+    );
+    const more = rows.length > limit;
+    const page = rows.slice(0, limit);
+    const items = await F.toJson(page, user.id);
+    for (const [i, item] of items.entries()) {
+      (item as any).taken = page[i].taken;
+      (item as any).duration = page[i].duration;
+      (item as any).at = page[i].at;
+    }
+    const last = page.at(-1);
+    const out: Record<string, unknown> = { items, next: more && last ? `${last.at_us}|${last.id}` : null };
+    if (!after) {
+      const tz = canonicalTimeZone(url.searchParams.get('tz')) ?? 'UTC';
+      out.months = await q(
+        `SELECT to_char(coalesce(m.taken, n.mtime) AT TIME ZONE $2, 'YYYY-MM') AS month, count(*)::int AS count
+           FROM nodes n LEFT JOIN media_info m ON m.blob = n.blob
+          WHERE n.owner = $1 AND n.deleted_at IS NULL AND NOT n.is_dir AND ${MEDIA_WHERE} ${only}
+          GROUP BY 1 ORDER BY 1 DESC`,
+        [user.id, tz],
+      );
+      out.pending = pending;
+    }
+    json(res, out);
+  }));
+
+  // Home (web): the top folders to go back to (with how many items each holds), the files changed lately and the
+  // favorites, each with where it is ("location": the folders above it as the user sees them; "" = their own top).
+  r.get('/api/home', authed(async ({ res }, user) => {
+    const folders = await F.topFolders(user.id);
+    const recent = (await F.recentFiles(user.id)).slice(0, 8);
+    const favorites = (await F.favoriteNodes(user.id)).slice(0, 6);
+    const counts = await F.childCounts([...folders, ...favorites].filter((n) => n.is_dir).map((n) => n.id));
+    const located = async (nodes: F.Node[]) => {
+      const out = await F.toJson(nodes, user.id);
+      for (const [i, item] of out.entries()) {
+        const node = nodes[i];
+        const own = node.owner === user.id;
+        const acc = own ? { perm: 'owner' as const, shareRoot: null } : await F.access(user.id, node);
+        const chain = acc ? await F.breadcrumb(node, acc) : [];
+        (item as any).location = chain.slice(own ? 1 : 0, -1).map((c) => c.name).join('/');
+        (item as any).shared = !own;
+        if (node.is_dir) (item as any).items = counts.get(node.id) ?? 0;
+      }
+      return out;
+    };
+    json(res, { folders: await located(folders), recent: await located(recent), favorites: await located(favorites) });
+  }));
 
   // ---------------------------------------------------------------- trash
   r.get('/api/trash', authed(async ({ res }, user) => {
@@ -422,6 +499,7 @@ async function stillAllowed(u: { parent_id: number; user_id: string | null; shar
     return !!a && a.perm !== 'read';
   }
   if (u.share_id) {
+    if (!sharingPolicy().publicLinks || !sharingPolicy().uploadLinks) return false; // Administration → Sharing
     const s = await one<{ node_id: number }>(
       `SELECT node_id FROM shares WHERE id = $1 AND type = 'link' AND can_edit AND (expires_at IS NULL OR expires_at > now())
           AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id = shares.owner AND o.disabled)`, [u.share_id]);

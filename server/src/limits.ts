@@ -9,6 +9,7 @@ import { json, readJson, HttpError } from './http.ts';
 import { config } from './config.ts';
 import { q, one } from './db.ts';
 import type { User } from './auth.ts';
+import { logEvent } from './activity.ts';
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
 type Wrap = (h: Authed) => (ctx: Ctx) => Promise<void>;
@@ -76,7 +77,7 @@ export function registerLimits(r: Router, admin: Wrap) {
   r.get('/api/admin/limits', admin(async ({ res }) => json(res, current)));
 
   // Fields left out keep their value.
-  r.put('/api/admin/limits', admin(async ({ req, res }) => {
+  r.put('/api/admin/limits', admin(async ({ req, res }, me) => {
     const b = await readJson(req);
     if (!b || typeof b !== 'object') throw new HttpError(400, 'Expected a JSON object');
     const next = { ...current };
@@ -87,7 +88,9 @@ export function registerLimits(r: Router, admin: Wrap) {
       next[k] = v;
     }
     await store(next);
+    const changed = KEYS.filter((k) => next[k] !== current[k]).map((k) => `${k} ${current[k]} → ${next[k]}`);
     current = next;
+    if (changed.length) logEvent({ kind: 'admin.settings', actor: me.id, detail: changed.join(', '), req });
     json(res, current);
   }));
 }
