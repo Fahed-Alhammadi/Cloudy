@@ -115,6 +115,13 @@ final class FileActions {
         DispatchQueue.main.async { self.selection = Set([node.id] + more) }
     }
 
+    /// The bar's "Select": multi-select with nothing ticked yet.
+    @MainActor
+    func startSelecting() {
+        selection = []
+        withAnimation { selecting = true }
+    }
+
     @MainActor
     func endSelection() {
         withAnimation { selecting = false }
@@ -408,7 +415,7 @@ struct ActionsButton: View {
         Menu { actions.menu(for: node) } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(circle ? Color.primary : Color.secondary)
+                .foregroundStyle(circle ? Theme.text : Theme.textMuted)
                 .frame(width: circle ? 30 : 36, height: circle ? 30 : 44)
                 .background { if circle { Circle().fill(.regularMaterial) } }
                 .frame(width: circle ? 44 : 36, height: 44) // 44 pt touch target around the small grid circle
@@ -466,23 +473,20 @@ struct FileTile: View {
     let node: FileNode
     let actions: FileActions
     @State private var image: UIImage?
-    @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .caption) private var glyph: CGFloat = 40 // tiles widen with the text size, the icon follows
     /// The server makes thumbnails of pictures and PDFs (1.19+): read from the account, so tiles follow when it loads.
     private var serverThumbs: Bool { Session.shared.user?.thumbnails == true }
 
     var body: some View {
-        let (icon, color) = fileIcon(node)
         let pinned = Offline.shared.isPinned(node.id)
         let tile = VStack(spacing: 6) {
-            Color(.secondarySystemGroupedBackground)
+            Theme.tile
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     if let image {
                         Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
                     } else {
-                        color.opacity(scheme == .dark ? 0.16 : 0.08)
-                        Image(systemName: icon).font(.system(size: min(glyph, 64), weight: .medium)).foregroundStyle(color)
+                        Image(fileKind(node).asset).resizable().scaledToFit().frame(width: min(glyph * 1.3, 72))
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -505,6 +509,7 @@ struct FileTile: View {
                 }
             Text(node.name)
                 .font(.caption)
+                .foregroundStyle(Theme.text)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)

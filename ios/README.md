@@ -12,9 +12,9 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
 - Available offline: "Make available offline" in a file's or folder's menu keeps a copy on the iPhone (a folder with
   everything in it). Such files open without a connection, a kept folder can be browsed (read-only, with a line saying so),
   and the copies follow the server: after choosing, when the app is opened (at most every 15 minutes, not on mobile data
-  or in Low Data Mode) and now and then in the background. Settings → Available offline lists them with the space they use.
+  or in Low Data Mode) and now and then in the background. More → Available Offline lists them with the space they use.
   Signing out removes the copies.
-- Photo backup (Settings → Photo backup): uploads the photos and videos of the iPhone, as originals under their own
+- Photo backup (More → Camera Backup): uploads the photos and videos of the iPhone, as originals under their own
   names, to a folder on the server ("Camera Uploads", or one you choose). Switches: Include videos, Only on Wi-Fi.
   Turning it on asks iOS for the photo library (all photos are needed), then whether to upload what is already
   there or only what is added from now on. It runs when switched on, on "Back up now" and when the app is opened.
@@ -31,9 +31,11 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
   still has are then not stored twice.
 - Cloudy in Apple's Files app: a location under *Locations* (and in every app's open/save dialog) while signed in
   and the app lock is off.
-- Tabs: Files (the app opens there), Favorites (the files and folders you starred) and Shared (with you / by you).
-  Search has its own tab (iOS 18 and later; on iOS 17 the Files tab carries the search field). Settings opens from
-  your profile picture (at the top of Files, Favorites and Shared) and holds the Account page (password, devices, sign out, delete account).
+- Tabs: Home (the app opens there: Camera Backup and server state, the latest files and the favorites, each with
+  "See All", and the search field), Files, Photos (every picture and video in the account by the day it was taken,
+  newest first), Shared (with me / by me) and More (account card, Camera Backup, Available Offline, Deleted Files,
+  Storage, App Lock, Appearance (System / Light / Dark), Server Connection, About Cloudy). The account card and the
+  profile picture on Home open the Account page (password, devices, sign out, delete account).
 - Live updates: changes from other devices show up immediately.
 - App lock (Face ID / Touch ID / passcode; "Share to Cloudy" asks for it too), Devices (revoke sign-ins). The app is in English.
 
@@ -56,16 +58,17 @@ To run on a real iPhone, pick your team in Xcode → target *Cloudy* → *Signin
 **Local servers:** App Transport Security allows plain `http://` only for local-network addresses (IP addresses and
 `.local` names), e.g. `http://192.168.1.10:8080`. Any other server needs `https://` with a valid certificate.
 
-**Simulator shortcuts (Debug builds only):** skip the login screen and choose the first tab (0 Files, 1 Favorites,
-2 Shared, 3 Search; without it the app opens on Files):
+**Simulator shortcuts (Debug builds only):** skip the login screen and choose the first tab (0 Home, 1 Files, 2 Photos,
+3 Shared, 4 More; without it the app opens on Home, or on Files when `CLOUDY_OPEN` opens a folder).
+`SIMCTL_CHILD_CLOUDY_APPEARANCE=light|dark|system` overrides the More → Appearance setting for that launch:
 
 ```sh
 SIMCTL_CHILD_CLOUDY_SERVER=http://localhost:8080 SIMCTL_CHILD_CLOUDY_TOKEN=<device token> SIMCTL_CHILD_CLOUDY_TAB=1 \
   xcrun simctl launch booted io.cloudy.app
 ```
 
-Settings is a sheet, opened from the profile picture: `SIMCTL_CHILD_CLOUDY_SCRIPT='1:settings'` opens it and
-`'1:route:account'` its Account page (see the steps below).
+Settings are the More tab: `SIMCTL_CHILD_CLOUDY_SCRIPT='1:settings'` opens it and `'1:route:account'` its Account page
+(the profile picture on Home opens Account too; see the steps below).
 Account deletion without tapping: add `SIMCTL_CHILD_CLOUDY_DELETE_TEST=<password>` (with `CLOUDY_SCRIPT='1:route:account'`) to
 open the *Delete account* prompt filled in, or `go:<password>` to submit it (Debug builds only; it really deletes the account).
 Password change without typing: `SIMCTL_CHILD_CLOUDY_SCRIPT='1:route:password'` opens *Change password*, and
@@ -82,12 +85,12 @@ the share sheet with n small text files (1 without a number).
 Login screen without typing: `SIMCTL_CHILD_CLOUDY_LOGIN_TEST=<user>:<password>` fills in the form;
 `SIMCTL_CHILD_CLOUDY_PASSWORD_VISIBLE=1` starts password fields shown (eye toggled on).
 Available offline: the `CLOUDY_SCRIPT` steps `pin:<name>` and `unpin:<name>` do what the menu does for the item of that
-name in the top folder (logged as `CLOUDY pin: …`), and `route:offline` opens Settings → Available offline.
+name in the top folder (logged as `CLOUDY pin: …`), and `route:offline` opens More → Available Offline.
 `SIMCTL_CHILD_CLOUDY_OFFLINE_INTERVAL=<seconds>` replaces the 15 minutes between refreshes when the app comes to the front,
 `SIMCTL_CHILD_CLOUDY_METERED=1` makes the connection count as mobile data (no refresh by itself). The copies are in the app's
 `Library/Application Support/Offline/` (`xcrun simctl get_app_container booted io.cloudy.app data`). To look at the app
 without a connection, stop the server and launch with the shortcut sign-in: it keeps the profile of the last sign-in.
-Photo backup: `route:backup` opens Settings → Photo backup; `backup:switch` taps its switch (the page must be open; iOS
+Photo backup: `route:backup` opens More → Camera Backup; `backup:switch` taps its switch (the page must be open; iOS
 then asks for the photo library) and `backup:ask` shows the "Existing photos" question. Without the page:
 `backup:on:all` / `backup:on:new` switch it on with that answer, `backup:now`, `backup:off`, `backup:videos:on|off`,
 `backup:wifi:on|off`, `backup:folder:<name>` (a folder of the top folder). Each run logs `CLOUDY backup: <result>`.
@@ -116,7 +119,7 @@ it again from scratch. iOS asks once to *Turn On* Cloudy in the Files app. Inspe
 as "Syncing Paused"), logs with `log show --predicate 'subsystem == "io.cloudy.app"'`. iOS asks the extension again only
 when told to: a server change shows up when the Files app opens a folder (at most every 15 s) or when the Cloudy app is open.
 
-**Before deleting a test simulator that ran Cloudy, sign out of Cloudy in it** (profile picture → Account → Sign out, with the simulator booted).
+**Before deleting a test simulator that ran Cloudy, sign out of Cloudy in it** (More → account card → Sign out, with the simulator booted).
 Signing out removes the Files-app location (`FilesDomain.removeAllDomains`). Otherwise the simulator keeps it as a
 `data/Library/CloudStorage/<domain>` folder that macOS treats as a dataless cloud placeholder, and macOS refuses to move or
 delete that placeholder while the simulator is not running. `xcrun simctl delete` and Xcode's Delete then fail with
@@ -124,13 +127,13 @@ delete that placeholder while the simulator is not running. `xcrun simctl delete
 boot deleted device"), so it can no longer be started to sign out; only `sudo rm -rf` of its folder under
 `~/Library/Developer/CoreSimulator/Devices/` may remove it then.
 Looking at states and motion without tapping (all in `Cloudy/UI/Screenshots.swift`): `SIMCTL_CHILD_CLOUDY_SCRIPT=<seconds>:<step>;…`
-plays steps such as `tab:1`, `folder:<id>:<name>` (in Files), `route:favorites` (the Favorites tab, like `tab:1`), `settings` and `route:account`
-(or `trash`, `offline`, `backup`, `about`, `devices`, `password`: that screen inside the Settings sheet), `close` (the sheet), `shared:by` (or
-`with`: the Shared tab's side), `search:<text>`, `pop`, `grid`, `sort:date`, `select:3`, `done`,
+plays steps such as `tab:1`, `folder:<id>:<name>` (in Files), `route:favorites` / `route:recent` (Home's "See All" lists),
+`settings` (the More tab) and `route:account` (or `trash`, `offline`, `backup`, `about`, `devices`, `password`, `server`,
+`appearance`, `applock`: that screen on the More tab), `close` (More back to its first screen), `shared:by` (or `with`: the
+Shared tab's side), `search:<text>` (Home's search field), `pop`, `grid`, `sort:date`, `select:3`, `done`,
 `landscape`; `CLOUDY_LANDSCAPE=1` starts rotated (the simulator can't be rotated from the command line),
 `CLOUDY_LOCK=1` shows the app-lock screen, `CLOUDY_ICONS=1` one row per file type, `CLOUDY_LOGIN_ERROR=<text>` the sign-in
-screen with an error, `CLOUDY_LEGACY_TABS=1` the iOS 17 layout (no Search tab; the Files tab's top folder has the search field) on a newer
-simulator, and `CLOUDY_SERVER` without a token fills in the sign-in screen's address.
+screen with an error, and `CLOUDY_SERVER` without a token fills in the sign-in screen's address.
 
 **App Store screenshots and preview video:** [appstore/README.md](appstore/README.md) (`appstore/seed.py` fills a
 throwaway server with the demo account, `appstore/render.py` frames the captures).
@@ -153,5 +156,5 @@ throwaway server with the demo account, `appstore/render.py` frames the captures
 | `Cloudy/Data/BackupStore.swift` | Shared with `CloudyBackup`: `BackupSettings` (`settings.json`) and `BackupLedger` (`ledger.txt`, a line per file: done, with the system, failed, for the app, claimed) in the App Group, changed under a file lock; `BackupPlan` = which files of a photo are backed up, their names on the server, the upload request, when a failed file is tried again (10 minutes, an hour, then daily) and which upload jobs belong to the current sign-in |
 | `CloudyBackup/` | Background upload extension (`io.cloudy.app.backup`, ExtensionKit, iOS 27+, `PHBackgroundResourceUploadJobExtension`): iOS starts it when photos were added; each pass writes down and acknowledges the jobs that are over (`settle`; a failed file gets a new job later, after 3 tries it is the app's; jobs made for another sign-in are dropped), calls back jobs nobody needs any more (`reconcile`) and hands the system one upload job per waiting file (the same `PUT`, `createJobs`). After a pass in which every job failed it makes no new ones for a while (`pause.txt`: an hour, doubling to a day). It makes no requests itself |
 | `Cloudy/Data/Connection.swift` | The connection as iOS describes it (`NWPathMonitor`): mobile data / Low Data Mode or not |
-| `Cloudy/UI/*.swift` | SwiftUI screens: Main (tabs), Files, Search, Lists (the Favorites and Shared tabs, trash), AddMenu (the "+" and its upload/scan/new flows), FileActions (menus, Quick Look), ShareSheet, Settings (sheet), Account and Backup (the Photo backup page) |
+| `Cloudy/UI/*.swift` | SwiftUI screens: Main (tabs), Home, Files, Photos, Search, Lists (the Shared tab, Recent/Favorites lists, trash), More (incl. App Lock and Appearance), ServerConnection, AddMenu (the "+" and its upload/scan/new flows), FileActions (menus, Quick Look), ShareSheet, Account and Backup (the Camera Backup page); Theme + CloudyTokens = the redesign's colours (from `Cloudy-redesign/tokens`) and the Appearance setting |
 | `Cloudy/Resources/` | Assets (icon), `Localizable.xcstrings` / `InfoPlist.xcstrings` (English texts), `PrivacyInfo.xcprivacy` |

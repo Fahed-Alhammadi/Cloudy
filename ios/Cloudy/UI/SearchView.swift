@@ -30,26 +30,11 @@ enum TypeFilter: String, CaseIterable, Hashable {
     }
 }
 
-/// The Search tab (iOS 18 and later; iOS 26 shows it as the round search button beside the tab bar). It searches all
-/// files, not one folder, so it has its own place instead of a field on every folder's screen.
-struct SearchTab: View {
-    @Binding var query: String
-    @State private var filter = TypeFilter.all
-
-    var body: some View {
-        NavigationStack {
-            SearchResults(query: query, filter: filter)
-                .navigationTitle("Search")
-                .searchField($query, filter: $filter)
-                .withRoutes()
-        }
-    }
-}
-
 extension View {
-    /// The search field with its type filters ("Search all files"; All, Folders, Images…).
-    func searchField(_ query: Binding<String>, filter: Binding<TypeFilter>) -> some View {
-        searchable(text: query, prompt: Text("Search all files"))
+    /// The search field under the screen's title, always shown, with its type filters (All, Folders, Images…) while
+    /// it is in use. It searches all files, not one folder (Home and the Files tab's top folder carry it).
+    func searchField(_ query: Binding<String>, filter: Binding<TypeFilter>, prompt: LocalizedStringKey) -> some View {
+        searchable(text: query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
             .searchScopes(filter, activation: .onSearchPresentation) {
                 ForEach(TypeFilter.allCases, id: \.self) { Text($0.label).tag($0) }
             }
@@ -57,8 +42,7 @@ extension View {
 }
 
 /// What a search found: a list with each file's folder under its name, and the same actions and multi-select as
-/// every other list. Shown by the Search tab, and over the Files tab's top folder while its pull-down field is in use
-/// (iOS 17).
+/// every other list. Shown over Home and over the Files tab's top folder while their search field has text.
 struct SearchResults: View {
     let query: String
     let filter: TypeFilter
@@ -71,8 +55,9 @@ struct SearchResults: View {
 
     var body: some View {
         List(shown, selection: actions.ticked) { node in
-            FileRow(node: node, actions: actions, subtitle: place(node))
+            FileRow(node: node, actions: actions, subtitle: place(node)).cloudyPlainRows()
         }
+        .listStyle(.plain)
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .overlay {
             if text.isEmpty {
@@ -86,7 +71,7 @@ struct SearchResults: View {
                 ContentUnavailableView.search(text: query)
             }
         }
-        .groupedBackground()
+        .plainBackground()
         .task(id: query) {
             asked = text
             await search(text)

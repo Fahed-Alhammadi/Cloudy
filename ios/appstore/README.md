@@ -51,10 +51,11 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    | Capture | Environment (`SIMCTL_CHILD_` + …) |
    |---|---|
    | sign-in skipped | `CLOUDY_SERVER=<url>`, `CLOUDY_TOKEN=<token>` |
-   | a tab | `CLOUDY_TAB=0…3` (Files, Favorites, Shared, Search) |
+   | a tab | `CLOUDY_TAB=0…4` (Home, Files, Photos, Shared, More) |
    | a folder / text file / share sheet (on the Files tab) | `CLOUDY_OPEN=folder:<id>:<name>`, `text:<id>:<name>`, `share:<id>:<name>` |
    | Shared → By you | `CLOUDY_SCRIPT=1:shared:by` |
-   | Settings (the sheet behind the profile picture) / its Account page | `CLOUDY_SCRIPT=1:settings` / `CLOUDY_SCRIPT=1:route:account` |
+   | More / its Account page | `CLOUDY_TAB=4` / `CLOUDY_SCRIPT=1:route:account` |
+   | Light or dark, whatever the simulator uses | `CLOUDY_APPEARANCE=light` / `dark` |
    | search results | `CLOUDY_SCRIPT=1:search:<text>` |
 | Photo backup switched on / items kept offline (once, before the captures) | `xcrun simctl privacy <device> grant photos io.cloudy.app`, `xcrun simctl addmedia <device> <photos>`, then `CLOUDY_SCRIPT=3:pin:<name>;1:pin:<name>;3:backup:on:all` |
 
@@ -64,7 +65,8 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    xcrun simctl io booted screenshot "Store/Apple Store/raw/favorites.png"
    ```
 
-   The app has three tabs (Files, Favorites, Shared) and Settings behind the profile picture. The set is nine
+   Since the 2026-12 redesign the app has five tabs (Home, Files, Photos, Shared, More) and opens on Home; the capture
+   list below is still the one of the three-tab app and needs redoing with the next store set. The set is nine
    captures: `files.png` (no variable: the app opens on Files), `photos.png`, `share.png`, `favorites.png`
    (`CLOUDY_TAB=1`), `shared.png` (`CLOUDY_TAB=2`), `photo-backup.png` (`CLOUDY_SCRIPT=2:route:backup`), `offline.png`
    (`CLOUDY_SCRIPT=2:route:offline`), `editor.png`, `settings.png` (`SHOTS` in `render.py`; the banner

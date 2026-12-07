@@ -21,6 +21,7 @@ enum Live {
             do {
                 try await API.shared.streamEvents(onOpen: {
                     Task { @MainActor in
+                        ServerStatus.shared.reached()
                         if connectedBefore { NotificationCenter.default.post(name: .cloudyResync, object: nil) }
                         tellFilesApp() // may have missed changes while the stream was down
                         connectedBefore = true

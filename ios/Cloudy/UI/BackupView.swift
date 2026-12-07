@@ -33,6 +33,7 @@ struct BackupView: View {
                 // Without access to the photos nothing is uploaded: the lines above say what is needed.
                 if !needsAccess { Text(explanation) }
             }
+            .cloudyRows()
             // Always shown; they can be changed while backup is on.
             Section {
                 Toggle("Include videos", isOn: Binding(get: { settings.includeVideos }, set: backup.setIncludeVideos))
@@ -50,14 +51,17 @@ struct BackupView: View {
                     }
                 }
             }
+            .cloudyRows()
             .disabled(!on)
             Section {
                 Button("Back up now") { backup.run(asked: true) }
                     .disabled(!on || backup.running)
                 status(settings)
             }
+            .cloudyRows()
         }
-        .navigationTitle("Photo backup")
+        .groupedBackground()
+        .navigationTitle("Camera Backup")
         // Shown inside the Settings sheet, whose pages all have the small title.
         .navigationBarTitleDisplayMode(.inline)
         .alert("Existing photos", isPresented: $asking) {

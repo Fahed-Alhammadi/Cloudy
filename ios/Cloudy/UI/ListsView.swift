@@ -1,21 +1,7 @@
 import SwiftUI
 
-/// The Favorites tab: the user's favorites as a list (folders first, then files, by name). A folder opens inside the tab.
-struct FavoritesTab: View {
-    @Binding var path: [Route]
-    @State private var selecting = false
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            NodeListView(kind: .favorites, selecting: $selecting)
-                .toolbar { if !selecting { ProfileToolbarItem() } }
-                .withRoutes()
-        }
-    }
-}
-
-/// The Shared tab: what other people share with you and what you share, behind one two-way switch. The chosen side
-/// lives in `MainView`, so it is remembered while the app runs.
+/// The Shared tab: what other people share with you and what you share, behind one two-way switch ("With me" /
+/// "By me"). The chosen side lives in `MainView`, so it is remembered while the app runs.
 struct SharedTab: View {
     @Binding var side: SharedSide
     @State private var selecting = false
@@ -30,15 +16,15 @@ struct SharedTab: View {
             }
             .pinnedBar {
                 Picker("Shared", selection: $side) {
-                    Text("With you").tag(SharedSide.withYou)
-                    Text("By you").tag(SharedSide.byYou)
+                    Text("With me").tag(SharedSide.withYou)
+                    Text("By me").tag(SharedSide.byYou)
                 }
                 .pickerStyle(.segmented)
-                .padding(.horizontal).padding(.vertical, 8)
+                .controlSize(.large)
+                .padding(.horizontal, 20).padding(.vertical, 8)
                 .disabled(selecting) // the selection belongs to the list that is showing
             }
             .onChange(of: side) { selecting = false }
-            .toolbar { if !selecting { ProfileToolbarItem() } }
             .withRoutes()
         }
     }
@@ -71,7 +57,7 @@ enum ListMemory {
     }
 }
 
-/// The Favorites tab's list, and the Shared tab's "With you".
+/// Home's "See All" lists (Recent, Favorites), and the Shared tab's "With me".
 struct NodeListView: View {
     let kind: ListKind
     /// The tab follows whether files are being selected (its own bar items step aside).
@@ -82,7 +68,7 @@ struct NodeListView: View {
     @State private var waiting: Task<Void, Never>?
     @State private var actions = FileActions()
 
-    init(kind: ListKind, selecting: Binding<Bool>) {
+    init(kind: ListKind, selecting: Binding<Bool> = .constant(false)) {
         self.kind = kind
         self.selecting = selecting
         _nodes = State(initialValue: ListMemory.nodes[kind])
@@ -90,16 +76,23 @@ struct NodeListView: View {
 
     var body: some View {
         List(shown, selection: actions.ticked) { node in
-            FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node))
+            FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node)).cloudyPlainRows()
         }
+        .listStyle(.plain)
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .overlay {
             if let loadError, nodes == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if nodes == nil { ProgressView() }
             else if shown.isEmpty { ContentUnavailableView(emptyText, systemImage: icon, description: Text(emptyHint)) }
         }
-        .groupedBackground()
+        .plainBackground()
         .navigationTitle(title)
+        .toolbar {
+            // Shared has no "Select" in the bar (board 06): a file's menu starts multi-select there, as everywhere.
+            if !actions.selecting && !shown.isEmpty && kind != .shared {
+                ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() } }
+            }
+        }
         .refreshable { await load() }
         .task {
             actions.changed = { await load() }
@@ -119,6 +112,7 @@ struct NodeListView: View {
     private var title: LocalizedStringKey {
         switch kind {
         case .favorites: "Favorites"
+        case .recent: "Recent"
         case .shared: "Shared"
         }
     }
@@ -126,6 +120,7 @@ struct NodeListView: View {
     private var emptyText: LocalizedStringKey {
         switch kind {
         case .favorites: "No favorites yet"
+        case .recent: "No recent files"
         case .shared: "Nothing shared with you yet"
         }
     }
@@ -133,6 +128,7 @@ struct NodeListView: View {
     private var emptyHint: LocalizedStringKey {
         switch kind {
         case .favorites: "Star a file or folder to find it here."
+        case .recent: "Files you add or change show up here."
         case .shared: "Files and folders other people share with you show up here."
         }
     }
@@ -140,6 +136,7 @@ struct NodeListView: View {
     private var icon: String {
         switch kind {
         case .favorites: "star"
+        case .recent: "clock"
         case .shared: "person.2"
         }
     }
@@ -149,9 +146,12 @@ struct NodeListView: View {
         return RowPerson(name: n.ownerName ?? owner, id: owner, avatar: n.ownerAvatar)
     }
 
+    /// "Shared by Alex Chen · Today" on Shared (the day only, so the name fits); the size and date elsewhere.
     private func subtitle(_ n: FileNode) -> String? {
         guard kind == .shared, let owner = n.ownerName ?? n.owner else { return nil }
-        return String(localized: "From \(owner)")
+        let date = n.modified.map { formatDay($0) } ?? ""
+        let by = String(localized: "Shared by \(owner)")
+        return date.isEmpty ? by : "\(by) · \(date)"
     }
 
     /// One load at a time, in the order they were asked for: an answer asked for before a change (a delete, a star
@@ -178,6 +178,7 @@ struct NodeListView: View {
             let fresh: [FileNode]
             switch kind {
             case .favorites: fresh = try await API.shared.favorites()
+            case .recent: fresh = try await API.shared.recent()
             case .shared: fresh = try await API.shared.sharedWithMe()
             }
             actions.forget(confirmed)
@@ -208,19 +209,26 @@ struct LinksView: View {
                 Button {
                     if let n = s.node { sharing = n }
                 } label: {
-                    HStack(spacing: 12) {
-                        ShareKindTile(type: s.type)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.node?.name ?? "").lineLimit(2)
-                            Text(s.type == "link" ? String(localized: "Public link") : String(localized: "With \(s.shareWithName ?? s.shareWith ?? "")"))
-                                .font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: 14) {
+                        if let n = s.node { TypeTile(node: n) } else { ShareKindTile(type: s.type) }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(s.node?.name ?? "").foregroundStyle(Theme.text).lineLimit(2)
+                            HStack(spacing: 5) {
+                                Image(systemName: s.type == "link" ? "link" : s.type == "group" ? "person.3.fill" : "person.fill")
+                                    .font(.caption).foregroundStyle(Color.accentColor)
+                                Text(s.type == "link" ? String(localized: "Public link") : String(localized: "With \(s.shareWithName ?? s.shareWith ?? "")"))
+                            }
+                            .font(.subheadline).foregroundStyle(Theme.textMuted)
                         }
                     }
+                    .padding(.vertical, 4)
                 }
                 .foregroundStyle(.primary)
             }
             .onDelete(perform: remove)
+            .cloudyPlainRows()
         }
+        .listStyle(.plain)
         .overlay {
             if let loadError, shares == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if shares == nil { ProgressView() }
@@ -229,7 +237,7 @@ struct LinksView: View {
                                        description: Text("Share a file or folder from its ⋯ menu to see it here."))
             }
         }
-        .groupedBackground()
+        .plainBackground()
         .animation(.default, value: shares?.map(\.id))
         .navigationTitle(title)
         .refreshable { await load() }
@@ -274,7 +282,7 @@ struct ShareKindTile: View {
             .frame(width: side, height: side)
             .overlay {
                 Image(systemName: type == "link" ? "link" : type == "group" ? "person.3.fill" : "person.fill")
-                    .font(.system(size: side * (type == "group" ? 0.36 : 0.44), weight: .semibold)).foregroundStyle(.tint)
+                    .font(.system(size: side * (type == "group" ? 0.36 : 0.44), weight: .semibold)).foregroundStyle(Color.accentColor)
             }
             .accessibilityHidden(true)
     }
@@ -304,18 +312,19 @@ struct TrashView: View {
                     Button { act { try await API.shared.restore(item.id) } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
                     Button(role: .destructive) { purging = item } label: { Label("Delete forever", systemImage: "trash") }
                 }
+                .cloudyRows()
         }
         .overlay {
             if let loadError, items == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if items == nil { ProgressView() }
             else if items!.isEmpty {
-                ContentUnavailableView("Trash is empty", systemImage: "trash", description: note.map { Text($0) })
+                ContentUnavailableView("No deleted files", systemImage: "trash", description: note.map { Text($0) })
             }
         }
         .groupedBackground()
         .animation(.default, value: items?.map(\.id))
         .sensoryFeedback(.success, trigger: removed)
-        .navigationTitle("Trash")
+        .navigationTitle("Deleted Files")
         // Shown inside the Settings sheet, whose pages all have the small title.
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -362,7 +371,7 @@ struct OfflineView: View {
 
     var body: some View {
         List(shown, selection: actions.ticked) { node in
-            FileRow(node: node, actions: actions)
+            FileRow(node: node, actions: actions).cloudyRows()
         }
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .overlay {
@@ -374,7 +383,7 @@ struct OfflineView: View {
             }
         }
         .groupedBackground()
-        .navigationTitle("Available offline")
+        .navigationTitle("Available Offline")
         // Shown inside the Settings sheet, whose pages all have the small title.
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
