@@ -5,7 +5,7 @@ at the repository root (large; regenerated with the steps below): `raw/` (simula
 `iphone-6.3/`, `creative/`, `app-icon/`, `preview-video/`, and `_previous/` (the set before, same layout).
 `render.py` also refreshes the website's copies in `Website/screenshots/ios/` (committed), so the site stays current.
 
-Ready to upload in App Store Connect → the app's version page → *App Previews and Screenshots* (opaque PNGs, order 1–6):
+Ready to upload in App Store Connect → the app's version page → *App Previews and Screenshots* (opaque PNGs, order 1–9):
 
 | Slot | Screenshots | Preview video |
 |---|---|---|
@@ -35,7 +35,8 @@ Upload it next to the screenshots (6.9" and, if you fill it, 6.1"/6.3"); the def
 `raw/` holds the plain simulator captures; `render.py` adds the icon, headline and phone frame, and builds the banners from three of them (headless Chrome):
 
 ```sh
-python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + creative/*.png + Website/screenshots/ios/*.jpg
+python3 -I ios/appstore/render.py            # raw/*.png → iphone-6.9|6.3/*.png + Website/screenshots/ios/*.jpg
+python3 -I ios/appstore/render.py creative   # … and creative/*.png (the banners)
 ```
 
 ## Taking new captures
@@ -65,12 +66,20 @@ python3 -I ios/appstore/render.py     # raw/*.png → iphone-6.9|6.3/*.png + cre
    xcrun simctl io booted screenshot "Store/Apple Store/raw/favorites.png"
    ```
 
-   Since the 2026-12 redesign the app has five tabs (Home, Files, Photos, Shared, More) and opens on Home; the capture
-   list below is still the one of the three-tab app and needs redoing with the next store set. The set is nine
-   captures: `files.png` (no variable: the app opens on Files), `photos.png`, `share.png`, `favorites.png`
-   (`CLOUDY_TAB=1`), `shared.png` (`CLOUDY_TAB=2`), `photo-backup.png` (`CLOUDY_SCRIPT=2:route:backup`), `offline.png`
-   (`CLOUDY_SCRIPT=2:route:offline`), `editor.png`, `settings.png` (`SHOTS` in `render.py`; the banner
-   uses `favorites.png`, `share.png` and `files.png`).
+   Since the 2026-12 redesign the app has five tabs (Home, Files, Photos, Shared, More) and opens on Home. The set
+   (retaken 2026-12-08 with iOS 1.25.0, `SHOTS` in `render.py`) is nine captures, each with `CLOUDY_SERVER` +
+   `CLOUDY_TOKEN` and light mode unless noted: `home.png` (`CLOUDY_TAB=0`), `files.png` (`CLOUDY_TAB=1`), `photos.png`
+   (`CLOUDY_TAB=2`), `share.png` (`CLOUDY_OPEN=share:<Travel id>:Travel`), `shared.png` (`CLOUDY_TAB=3`, With me),
+   `photo-backup.png` (`CLOUDY_TAB=4`, `CLOUDY_SCRIPT=2:route:backup`), `offline.png` (`CLOUDY_TAB=4`,
+   `CLOUDY_SCRIPT=2:route:offline`), `editor.png` (`CLOUDY_OPEN=text:<id>:Weekly planning.md`) and `more.png`
+   (`CLOUDY_TAB=4`, `CLOUDY_APPEARANCE=dark`). Take `home.png` and `files.png` before switching Photo backup on (it
+   creates a "Camera Uploads" folder; delete it on the server afterwards), then once:
+   `CLOUDY_SCRIPT='3:pin:Travel;2:pin:Lisbon itinerary.pdf;2:pin:Weekly planning.md;2:pin:Budget 2026.xlsx;3:backup:on:new'`
+   (after `xcrun simctl privacy <device> grant photos io.cloudy.app`); `home.png` may be retaken afterwards to show
+   "Camera Backup On". Wait ~10 s after each launch (Home shows a spinner first). The list view shows picture
+   thumbnails only from a server that makes them (vips, i.e. the container); a dev server on the Mac has none.
+   `render.py` renders the banners only with `python3 -I ios/appstore/render.py creative` (they use `home.png`,
+   `share.png` and `files.png`); the banners and the preview video in `Store/` are still the three-tab design (2026-12-05).
 
 Public links show the server address, so use a real-looking one rather than `localhost:8080`: e.g. publish
 `cloud.local` → 127.0.0.1 with `dns-sd -P "Cloudy demo" _http._tcp local 80 cloud.local 127.0.0.1` and forward port 80

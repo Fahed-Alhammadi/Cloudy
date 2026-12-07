@@ -50,7 +50,7 @@ The iPhone app works like the Android app above, with these differences:
 - **Device name:** the iPhone model (for example "iPhone (iPhone17,1)") labels the device token. The phone's own name is not sent.
 - **Device token:** stored in the iOS Keychain on this device only. It is not synced to iCloud Keychain or included in backups to other devices.
 - **Photos and videos:** when you upload single items you pick them with the system photo picker, so the app only receives the
-  items you select. The app reads your photo library only if you turn on **Photo backup** (Settings → Photo backup): iOS then asks
+  items you select. The app reads your photo library only if you turn on **Photo backup** (More → Camera Backup): iOS then asks
   for access to all photos, and the app uploads your photos and videos, as original files, to the folder you chose on your server.
   On iOS 27 and later iOS itself can send them while the app is closed; they go straight from your iPhone to your server and
   nowhere else. The app keeps a list of what it has uploaded on the iPhone, so nothing is sent twice: it names photos by the
@@ -133,9 +133,9 @@ Your server operator may set up email so the server can send messages such as pa
 
 You can delete your Cloudy account and all its data yourself, at any time:
 
-- **Android app:** tap your profile picture, open your account at the top of Settings, tap *Delete account* and confirm with your password.
+- **Android app:** open *More*, tap your account at the top, tap *Delete account* and confirm with your password (older versions: tap your profile picture and open your account at the top of Settings).
   (Older versions: *More → Delete account*.)
-- **iPhone app:** tap your profile picture, open your account at the top of Settings, tap *Delete account* and confirm with your password.
+- **iPhone app:** open *More*, tap your account at the top, tap *Delete account* and confirm with your password (older versions: tap your profile picture and open your account at the top of Settings).
   (Older versions: *More → Delete account*.)
 - **Web:** sign in to your server in a browser, open *Settings → Delete account* and confirm with your password.
 
