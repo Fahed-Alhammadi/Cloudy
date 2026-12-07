@@ -65,7 +65,25 @@
     <string name="no_devices">No devices yet.</string>
     <string name="backup_permission_needed">Camera backup needs access to your photos and videos. Allow it in the app\'s settings under Permissions.</string>
     <string name="open_settings">Open settings</string>
-    <string name="backup_auto">Back up photos automatically</string>
+    <string name="backup_main">Back up photos</string>
+    <string name="backup_progress">%1$d of %2$d new items</string>
+    <string name="backup_progress_starting">Looking for new photos and videos</string>
+    <string name="backup_waiting">Waiting for Wi-Fi</string>
+    <string name="backup_wifi_summary">Mobile data is never used for backup</string>
+    <string name="backup_videos_summary">Videos are backed up as well as photos</string>
+    <string name="backup_settings">Settings</string>
+    <string name="backup_status">Status</string>
+    <string name="backup_last">Last backup</string>
+    <string name="backup_never">Never</string>
+    <string name="backup_retry_daily">Cloudy tries again every day</string>
+    <string name="backup_note">Android decides when backup runs in the background. It may wait for Wi-Fi, or until the battery isn\'t low.</string>
+    <string name="backup_no_access_title">Cloudy can\'t see your photos</string>
+    <string name="backup_no_access_text">To back them up, allow Photos and videos for Cloudy in Android settings.</string>
+    <string name="backup_folder_place">Files › %1$s</string>
+    <plurals name="n_couldnt_upload">
+        <item quantity="one">%1$d item couldn\'t be uploaded</item>
+        <item quantity="other">%1$d items couldn\'t be uploaded</item>
+    </plurals>
     <string name="backup_auto_summary">New photos are uploaded in the background</string>
     <string name="backup_videos">Include videos</string>
     <string name="backup_wifi">Only on Wi-Fi</string>
@@ -73,7 +91,6 @@
     <string name="backup_started">Backup started</string>
     <string name="backup_waits_wifi">Backup starts when Wi-Fi is connected</string>
     <string name="backup_now">Back up now</string>
-    <string name="backup_last_run">Last run: %1$s — %2$s</string>
     <string name="backup_existing_title">Existing photos</string>
     <string name="backup_existing_text">Also upload the photos and videos already on this device?</string>
     <string name="backup_upload_all">Upload all</string>
@@ -90,7 +107,9 @@
     <string name="login_https_required">Use an https:// address. Plain http:// only works for a server on your local network.</string>
     <string name="login_button">Log in</string>
     <string name="login_forgot">Forgot password?</string>
-    <string name="login_token_note">Your password is exchanged for a device token, visible under Settings → Devices on the web.</string>
+    <string name="login_token_note">Your password is exchanged for a device token. You can sign this phone out later under Account › Devices.</string>
+    <string name="login_intro">Enter the address of your Cloudy server and your account.</string>
+    <string name="login_server_hint">The address you open Cloudy at in a browser</string>
     <string name="cannot_read">Cannot read %1$s</string>
     <string name="downloading_name">Downloading %1$s…</string>
     <string name="send_name">Send %1$s</string>
@@ -105,12 +124,38 @@
     <string name="scan_unavailable">The document scanner isn\'t available on this phone: %1$s</string>
     <string name="new_folder">New folder</string>
     <string name="new_text_file">New text file</string>
-    <string name="offline_mode">Offline — showing saved copy</string>
     <string name="read_only_folder">Read-only shared folder</string>
     <string name="uploading_name">Uploading %1$s (%2$d left)</string>
     <string name="upload_shared_here">Upload %1$d shared item(s) here</string>
-    <string name="empty_folder_tap">Empty folder — tap + to upload</string>
-    <string name="empty_folder">Empty folder</string>
+    <string name="empty_folder_title">This folder is empty</string>
+    <string name="empty_folder_add">Upload files, scan a document or create a folder with the + button.</string>
+    <string name="empty_folder_read_only">Nothing has been added here yet.</string>
+    <string name="trash_empty_title">Nothing in Deleted files</string>
+    <string name="trash_empty_text">Files you delete stay here until they\'re removed for good.</string>
+    <string name="no_matches_text">Try another name, or remove a filter.</string>
+    <string name="shared_in_empty_title">Nothing shared with you yet</string>
+    <string name="shared_in_empty_text">Files and folders people share with you show up here.</string>
+    <string name="shared_out_empty_title">You haven\'t shared anything yet</string>
+    <string name="shared_out_empty_text">Use Share in a file\'s menu to share it with people or groups.</string>
+    <string name="offline_empty_title">Nothing kept offline yet</string>
+    <string name="offline_empty_text">Choose Make available offline in a file\'s menu to keep it on this phone.</string>
+    <string name="offline_title">You\'re offline</string>
+    <string name="offline_folder_text">This folder isn\'t kept on this phone. Files you keep offline open from More › Available offline.</string>
+    <string name="offline_section">Shown again when you\'re back online.</string>
+    <string name="offline_banner_saved">You\'re offline. This is the copy saved on this phone.</string>
+    <string name="offline_banner_stale">Can\'t reach the server. This list may be out of date.</string>
+    <string name="offline_banner_files">You\'re offline. Files kept on this phone still open.</string>
+    <string name="offline_summary">%1$s on this phone · kept up to date on Wi-Fi</string>
+    <string name="offline_sync_now">Update now</string>
+    <string name="offline_synced">Offline files are up to date</string>
+    <plurals name="offline_n_updated">
+        <item quantity="one">%1$d offline file updated</item>
+        <item quantity="other">%1$d offline files updated</item>
+    </plurals>
+    <plurals name="offline_n_items">
+        <item quantity="one">%1$d item kept offline</item>
+        <item quantity="other">%1$d items kept offline</item>
+    </plurals>
     <string name="shared">Shared</string>
     <string name="actions_for">Actions for %1$s</string>
     <string name="send_to">Send to…</string>
@@ -133,6 +178,7 @@
     <string name="public_link">Public link</string>
     <string name="copy_link">Copy link</string>
     <string name="link_copied">Link copied</string>
+    <string name="link_created_copied">Link created and copied</string>
     <string name="send_link">Send link</string>
     <string name="stop_sharing">Stop sharing</string>
     <string name="stop_link_text">The link stops working for everyone who has it.</string>
@@ -167,7 +213,6 @@
     <string name="empty_trash">Empty trash</string>
     <string name="empty_trash_text">All deleted files will be removed permanently.</string>
     <string name="empty">Empty</string>
-    <string name="trash_empty">Trash is empty</string>
     <string name="delete_permanently">Delete permanently</string>
     <!-- Multi-select -->
     <string name="select">Select</string>
@@ -188,7 +233,6 @@
     <string name="show_password">Show password</string>
     <string name="hide_password">Hide password</string>
     <string name="login_no_server">Don\'t have a server yet?</string>
-    <string name="login_tagline">Sign in to your own Cloudy server: the self-hosted cloud for your files.</string>
     <string name="help">Help</string>
     <string name="send_feedback">Send feedback</string>
     <string name="rate_app">Rate Cloudy</string>

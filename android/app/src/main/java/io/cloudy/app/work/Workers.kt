@@ -168,6 +168,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         /** One run at a time in the whole app, see [doWork]. */
         private val running = Mutex()
         private const val RETRY_FAILED_MS = 24 * 60 * 60 * 1000L
+        /** The run's progress (WorkInfo.progress): items looked at so far, and in all. */
+        const val PROGRESS_DONE = "done"
+        const val PROGRESS_TOTAL = "total"
         /** So many failures one after the other are hardly the photos' fault: the run stops and continues later. */
         private const val MAX_FAILED_IN_A_ROW = 20
     }
@@ -299,7 +302,17 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
             // New items first, oldest first, as always (an interrupted big upload is then first in line and continues
             // where it stopped); after them the older ones that get another try.
-            for (item in items.values.sortedWith(compareBy<Item>({ it.added < since }, { it.added }))) {
+            val order = items.values.sortedWith(compareBy<Item>({ it.added < since }, { it.added }))
+            // How far this run is, for the Camera backup page ("12 of 40 new items"): at most once a second.
+            var told = 0L
+            suspend fun progress(done: Int) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (done != 0 && done != order.size && now - told < 1000) return
+                told = now
+                runCatching { setProgress(Data.Builder().putInt(PROGRESS_DONE, done).putInt(PROGRESS_TOTAL, order.size).build()) }
+            }
+            for ((index, item) in order.withIndex()) {
+                progress(index)
                 if (isStopped || !settings.enabled) break
                 if (item.key in failed && item.key !in due) { skip(item); continue } // failed less than a day ago
                 var name: String

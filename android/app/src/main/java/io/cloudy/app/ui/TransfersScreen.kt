@@ -1,6 +1,7 @@
 package io.cloudy.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Pause
@@ -42,10 +44,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +68,7 @@ import io.cloudy.app.data.Transfer
 import io.cloudy.app.data.Transfer.Status
 import io.cloudy.app.data.Transfers
 import java.time.Instant
+import kotlinx.coroutines.delay
 
 /**
  * Transfers: the uploads and downloads of this run of the app (uploads from the folder screens and from other apps,
@@ -109,9 +111,9 @@ fun TransfersScreen(nav: NavController) {
                     }
                 }
             }
-            Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 4.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 listOf(R.string.filter_all, R.string.uploads, R.string.downloads).forEachIndexed { i, label ->
-                    FilterChip(filter == i, { filter = i }, label = { Text(stringResource(label)) },
+                    FilterChip(filter == i, { filter = i }, label = { Text(stringResource(label), maxLines = 1) },
                         leadingIcon = if (filter == i) ({ Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) }) else null,
                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer))
                 }

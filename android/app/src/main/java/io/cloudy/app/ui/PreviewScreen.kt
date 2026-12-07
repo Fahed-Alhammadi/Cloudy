@@ -421,7 +421,7 @@ fun TrashScreen(nav: NavController) {
             when {
                 list == null && loadError != null -> EmptyState(Icons.Outlined.CloudOff, loadError!!) { loadError = null; scope.launch { load() } }
                 list == null -> Loading()
-                list.isEmpty() -> EmptyState(Icons.Outlined.DeleteSweep, stringResource(R.string.trash_empty))
+                list.isEmpty() -> EmptyState(Icons.Outlined.DeleteSweep, stringResource(R.string.trash_empty_text), title = stringResource(R.string.trash_empty_title))
                 else -> LazyColumn {
                     // Same note as on the web: how long deleted files are kept.
                     if (trashDays != null) item {

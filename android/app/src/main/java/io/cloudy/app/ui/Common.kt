@@ -3,106 +3,111 @@ package io.cloudy.app.ui
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.ContentScale
-import coil.compose.AsyncImage
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Slideshow
-import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material3.IconButton
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.TopAppBar
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.navigation.NavController
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.Saver
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
+import coil.compose.AsyncImage
 import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.cloudy.app.data.User
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.ui.semantics.heading
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 // The colours, the theme and the Appearance setting are in Theme.kt.
 
@@ -247,32 +252,51 @@ fun shareText(context: Context, text: String) {
 fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 
 /**
- * Centered icon (on a soft brand-tinted disc) and text; [onRetry] adds a "Try again" button (for load errors),
- * [title] a line above the text (the empty Favorites tab).
+ * An empty or failed list (board 15b): the symbol on a soft blue disc, a [title], one line on what to do, and
+ * the next step as a button: [action] (e.g. Upload files), or "Try again" with [onRetry] (load errors).
  * Scrolls, so it also fits a short landscape window and keeps pull-to-refresh working around it.
  */
 @Composable
-fun EmptyState(icon: ImageVector, text: String, title: String? = null, onRetry: (() -> Unit)? = null) =
+fun EmptyState(icon: ImageVector, text: String, title: String? = null, onRetry: (() -> Unit)? = null,
+               action: String? = null, actionIcon: ImageVector? = null, onAction: (() -> Unit)? = null) =
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(88.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
-                Icon(icon, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+            Box(Modifier.size(96.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(icon, null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
             }
-            if (title != null) Text(title, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(top = 20.dp).widthIn(max = 320.dp))
+            if (title != null) Text(title, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(top = 24.dp).widthIn(max = 360.dp).semantics { heading() })
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(top = if (title != null) 8.dp else 16.dp).widthIn(max = 320.dp))
-            if (onRetry != null) androidx.compose.material3.FilledTonalButton(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) {
-                Text(stringResource(R.string.try_again))
+                modifier = Modifier.padding(top = if (title != null) 8.dp else 20.dp).widthIn(max = 360.dp))
+            val button = action?.let { it to onAction } ?: onRetry?.let { stringResource(R.string.try_again) to it }
+            button?.let { (label, run) ->
+                androidx.compose.material3.FilledTonalButton(onClick = { run?.invoke() }, modifier = Modifier.padding(top = 20.dp).heightIn(min = 48.dp)) {
+                    (actionIcon ?: if (action == null) Icons.Outlined.Refresh else null)?.let { Icon(it, null, Modifier.size(20.dp)) ; Spacer(Modifier.width(8.dp)) }
+                    Text(label)
+                }
             }
         }
+    }
+
+/**
+ * A line above a list when the server can't be reached: what is shown instead (the copy saved on this phone, the
+ * last list loaded), with Try again when [onRetry] is set. Announced by TalkBack when it appears.
+ */
+@Composable
+fun OfflineBanner(text: String, onRetry: (() -> Unit)? = null) =
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min = 48.dp).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+        .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.CloudOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Text(text, Modifier.padding(start = 12.dp, end = 8.dp).weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        onRetry?.let { TextButton(onClick = it) { Text(stringResource(R.string.try_again)) } }
     }
 
 // ---------------------------------------------------------------- window sizes
 
 /** The window's size in dp (the app's own window: split screen, a foldable's inner display, a desktop window). */
 @Composable
-private fun windowSize(): androidx.compose.ui.unit.DpSize {
+internal fun windowSize(): androidx.compose.ui.unit.DpSize {
     val px = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     return with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.unit.DpSize(px.width.toDp(), px.height.toDp()) }
 }
@@ -460,6 +484,12 @@ fun SwitchRow(label: String, checked: Boolean, modifier: Modifier = Modifier, en
         androidx.compose.material3.Switch(checked, onCheckedChange = null, enabled = enabled, colors = cloudySwitchColors())
     }
 
+/** A switch in Cloudy's colours with a tick on its thumb when on (boards 10, 11). [onChange] null: the row toggles it. */
+@Composable
+fun CheckSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    androidx.compose.material3.Switch(checked, onChange, modifier, enabled = enabled, colors = cloudySwitchColors(),
+        thumbContent = if (checked) { { Icon(Icons.Filled.Check, null, Modifier.size(androidx.compose.material3.SwitchDefaults.IconSize)) } } else null)
+
 /** For a ListItem whose trailing Switch (with `onCheckedChange = null`) it toggles, as one TalkBack element. */
 fun Modifier.toggleRow(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit): Modifier =
     toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
@@ -491,11 +521,12 @@ fun PasswordField(
     supportingText: (@Composable () -> Unit)? = null,
     imeAction: ImeAction = ImeAction.Default,
     keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
+    leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     var visible by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(
         value, onValueChange, modifier, enabled = enabled, singleLine = true, isError = isError,
-        label = { Text(label) }, supportingText = supportingText,
+        label = { Text(label) }, supportingText = supportingText, leadingIcon = leadingIcon,
         visualTransformation = if (visible) androidx.compose.ui.text.input.VisualTransformation.None
             else androidx.compose.ui.text.input.PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false, imeAction = imeAction),
@@ -524,4 +555,11 @@ fun openUrl(context: Context, url: String) {
 fun openStoreListing(context: Context) {
     val market = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=io.cloudy.app")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     if (runCatching { context.startActivity(market) }.isFailure) openUrl(context, "https://play.google.com/store/apps/details?id=io.cloudy.app")
+}
+
+/** Bar and rail labels grow with the system text size only up to 1.3×: larger, "Photos" and "Shared" were cut short. */
+@Composable
+fun cappedText(style: androidx.compose.ui.text.TextStyle, max: Float = 1.3f): androidx.compose.ui.text.TextStyle {
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    return if (scale <= max) style else style.copy(fontSize = style.fontSize * (max / scale), lineHeight = style.lineHeight * (max / scale))
 }
