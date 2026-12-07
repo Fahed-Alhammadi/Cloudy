@@ -12,7 +12,7 @@ import UIKit
 /// `CLOUDY_SCRIPT` = `<seconds>:<step>;…` plays any steps, to look at states and motion without tapping:
 /// `tab:<n>`, `folder:<id>:<name>` and `text:<id>:<name>` (on the Files tab), `route:favorites|recent` (Home's "See
 /// All" lists), `settings` (the More tab), `route:account|trash|offline|backup|about|devices|password|server|appearance|applock|transfers`
-/// (that screen on the More tab), `close` (More back to its first screen), `shared:with|by` (the Shared tab's side),
+/// (that screen on the More tab), `close` (More back to its first screen), `shared:with|by|links` (the Shared tab's side),
 /// `search:<text>` (Home's search field), `pop` (every stack back to its first screen),
 /// `pin:<name>` and `unpin:<name>` (makes the top folder's file or folder of that name available offline, or removes
 /// its copy; logs "CLOUDY pin …" when the download is over),
@@ -24,6 +24,8 @@ import UIKit
 /// `download:<name>` (downloads the top folder's file of that name as opening it does, so it shows in Transfers),
 /// `grid` (list ↔ grid), `sort:name|date|size|flip`, `select:<n>` (multi-select with the first n files ticked),
 /// `select:names:<name>|<name>` (these files of the folder ticked), `done`,
+/// `add` (the "+" sheet of the folder on screen), `open:<name>` (the top folder's file of that name in the viewer),
+/// `actions` (the viewer's actions sheet), `share:<name>` (the sharing sheet of the top folder's item of that name),
 /// `landscape`, `portrait`.
 /// Example: `2:tab:1;1:tab:2;1:route:account;2:close;1:landscape`.
 /// `CLOUDY_LANDSCAPE=1` starts rotated, `CLOUDY_LOCK=1` shows the app-lock screen (and keeps it), `CLOUDY_ICONS=1` shows
@@ -158,6 +160,12 @@ enum Screenshots {
         case select(Int)
         case selectNames([String])
         case done
+        /// The "+" sheet of the folder on screen.
+        case add
+        /// Opens this file of the top folder in the viewer.
+        case openNode(FileNode)
+        /// The viewer's actions sheet.
+        case actions
         /// For the Photo backup page: "switch" or "ask".
         case backup(String)
     }
@@ -187,13 +195,16 @@ enum Screenshots {
                 let onHome: [String: [Route]] = ["favorites": [.favorites], "recent": [.recent]]
                 step = onHome[arg].map { .home($0) } ?? inMore[arg].map { .more($0) }
             case "settings", "close": step = .more([])
-            case "shared": step = .shared(arg == "by" ? .byYou : .withYou)
+            case "shared": step = .shared(arg == "by" ? .byYou : arg == "links" ? .links : .withYou)
             case "search": step = .search(name.isEmpty ? arg : arg + ":" + name)
             case "pop": step = .pop
             case "grid": step = .grid
             case "sort": step = .sort(arg)
             case "select": step = arg == "names" ? .selectNames(name.split(separator: "|").map(String.init)) : .select(Int(arg) ?? 1)
             case "done": step = .done
+            case "add": step = .add
+            case "actions": step = .actions
+            case "open", "share": await openOrShare(p[1], name.isEmpty ? arg : arg + ":" + name)
             case "landscape", "portrait": await rotate(landscape: p[1] == "landscape")
             case "pin", "unpin": await offline(pin: p[1] == "pin", name: name.isEmpty ? arg : arg + ":" + name)
             case "download": await download(name.isEmpty ? arg : arg + ":" + name)
@@ -224,6 +235,22 @@ enum Screenshots {
             do { try await download.value; NSLog("CLOUDY pin: \"%@\" is available offline", name) }
             catch { NSLog("CLOUDY pin: \"%@\" failed: %@", name, errorText(error)) }
         }
+    }
+
+    /// `open:<name>`: the top folder's file of that name in the viewer; `share:<name>`: its sharing sheet.
+    private static func openOrShare(_ what: String, _ name: String) async {
+        var root: Int64 = 0, tries = 0
+        while root == 0, tries < 50 {
+            root = await MainActor.run { Session.shared.rootId }
+            if root == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            tries += 1
+        }
+        guard let node = (try? await API.shared.node(root))?.children?.first(where: { $0.name == name }) else {
+            NSLog("CLOUDY %@: \"%@\" is not in the top folder", what, name)
+            return
+        }
+        let step: Step = what == "open" ? .openNode(node) : .share(node)
+        await MainActor.run { NotificationCenter.default.post(name: .tour, object: step) }
     }
 
     /// `download:<name>`: downloads the top folder's file of that name the way opening it does (it shows in Transfers),

@@ -2,11 +2,14 @@ import SwiftUI
 import PhotosUI
 import VisionKit
 
-/// The round "+" at the bottom of a folder, like Android's floating button, with everything it starts: the photo
-/// picker, the file importer, the document scanner, and the prompts for a new folder or a new text file.
+/// The round "+" at the bottom of a folder, like Android's floating button, and the "Add to …" sheet it opens (board
+/// 08) with everything it starts: the file importer, the photo picker, the document scanner, and the prompts for a
+/// new folder or a new text file. The pickers are the system's own: none of them needs a permission first.
 struct AddMenu: ViewModifier {
     /// The folder new things go to.
     let folder: Int64
+    /// Its name, for the sheet's title ("Add to Files").
+    let place: String
     let actions: FileActions
     /// False while the screen can't add (files are being selected, a read-only share): the button shrinks away.
     let shows: Bool
@@ -25,6 +28,9 @@ struct AddMenu: ViewModifier {
     @State private var scanning = false
     @State private var scannedPDF: URL? // a scan waiting for its name
     @State private var namingScan = false
+    @State private var choosing = false
+    /// What was picked in the sheet: started once the sheet is gone (a picker can't open while it is still closing).
+    @State private var picked: AddChoice?
 
     func body(content: Content) -> some View {
         content
@@ -49,6 +55,17 @@ struct AddMenu: ViewModifier {
                 lift = new - old
                 DispatchQueue.main.async { withAnimation(.snappy(duration: 0.3)) { lift = 0 } }
             }
+            .sheet(isPresented: $choosing, onDismiss: startPicked) {
+                AddSheet(place: place) { choice in
+                    picked = choice
+                    choosing = false
+                }
+            }
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: .tour)) { note in
+                if case .add = note.object as? Screenshots.Step { choosing = true }
+            }
+            #endif
             .textPrompt("New folder", isPresented: $newFolder, text: $newName, action: "Create") { name in
                 actions.run { _ = try await API.shared.mkdir(folder, name) }
             }
@@ -89,17 +106,20 @@ struct AddMenu: ViewModifier {
             }
     }
 
+    private func startPicked() {
+        guard let choice = picked else { return }
+        picked = nil
+        switch choice {
+        case .files: importing = true
+        case .photos: showPhotos = true
+        case .scan: scanning = true
+        case .folder: newName = ""; newFolder = true
+        case .text: newName = ""; newText = true
+        }
+    }
+
     private var button: some View {
-        Menu {
-            Button { showPhotos = true } label: { Label("Upload photos or videos", systemImage: "photo.on.rectangle") }
-            Button { importing = true } label: { Label("Upload files", systemImage: "doc.badge.plus") }
-            if VNDocumentCameraViewController.isSupported {
-                Button { scanning = true } label: { Label("Scan document", systemImage: "doc.viewfinder") }
-            }
-            Divider()
-            Button { newName = ""; newFolder = true } label: { Label("New folder", systemImage: "folder.badge.plus") }
-            Button { newName = ""; newText = true } label: { Label("New text file", systemImage: "doc.plaintext") }
-        } label: {
+        Button { choosing = true } label: {
             Image(systemName: "plus")
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(.white)
@@ -151,8 +171,85 @@ struct AddMenu: ViewModifier {
 
 extension View {
     /// The round "+" and its add flows for `folder`; see `AddMenu`.
-    func addMenu(to folder: Int64, actions: FileActions, shows: Bool) -> some View {
-        modifier(AddMenu(folder: folder, actions: actions, shows: shows))
+    func addMenu(to folder: Int64, place: String, actions: FileActions, shows: Bool) -> some View {
+        modifier(AddMenu(folder: folder, place: place, actions: actions, shows: shows))
+    }
+}
+
+enum AddChoice { case files, photos, scan, folder, text }
+
+/// "Add to Files" (board 08): what can be added, as two groups of rows with tinted icons. Sized to its rows.
+struct AddSheet: View {
+    let place: String
+    let pick: (AddChoice) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var height: CGFloat = 460
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                Text("Add to \(place)").font(.headline).foregroundStyle(Theme.text).lineLimit(1).padding(.horizontal, 56)
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Theme.cell))
+                    }
+                    .accessibilityLabel(Text("Close"))
+                    Spacer()
+                }
+            }
+            card {
+                row(.files, "Upload Files", "square.and.arrow.up", detail: "From Files, iCloud Drive or other apps")
+                line
+                row(.photos, "Photos & Videos", "photo.on.rectangle")
+                if VNDocumentCameraViewController.isSupported {
+                    line
+                    row(.scan, "Scan Document", "doc.viewfinder")
+                }
+            }
+            card {
+                row(.folder, "New Folder", "folder.badge.plus")
+                line
+                row(.text, "New Text File", "doc.badge.plus")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Theme.grouped.ignoresSafeArea())
+        .presentationDetents([.height(height)])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func card<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
+        VStack(spacing: 0) { rows() }
+            .background(Theme.cell, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var line: some View {
+        Rectangle().fill(Theme.separator).frame(height: 0.5).padding(.leading, 68)
+    }
+
+    private func row(_ choice: AddChoice, _ title: LocalizedStringKey, _ symbol: String, detail: LocalizedStringKey? = nil) -> some View {
+        Button { pick(choice) } label: {
+            HStack(spacing: 16) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.accentColor)
+                    .frame(width: 36, height: 36)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(CloudyColor.selected))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(Theme.text)
+                    if let detail { Text(detail).font(.subheadline).foregroundStyle(Theme.textMuted) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

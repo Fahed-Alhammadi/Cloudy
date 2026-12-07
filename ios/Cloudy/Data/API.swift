@@ -208,12 +208,7 @@ final class API: @unchecked Sendable {
     func createLink(_ nodeId: Int64, password: String?, expires: Date?, canEdit: Bool) async throws -> Share {
         var b: [String: Any?] = ["type": "link"]
         if let password, !password.isEmpty { b["password"] = password }
-        if let expires {
-            let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: expires) ?? expires
-            let iso = ISO8601DateFormatter()
-            iso.timeZone = .current
-            b["expiresAt"] = iso.string(from: end) // "2026-12-31T23:59:59+04:00"
-        }
+        if let expires { b["expiresAt"] = Self.endOfDay(expires) }
         if canEdit { b["canEdit"] = true }
         return try decode(await sendJSON("POST", "/api/nodes/\(nodeId)/shares", b))
     }
@@ -221,6 +216,26 @@ final class API: @unchecked Sendable {
         try await sendJSON("POST", "/api/nodes/\(nodeId)/shares", ["type": group ? "group" : "user", "shareWith": target, "canEdit": canEdit])
     }
     func deleteShare(_ id: Int64) async throws { try await send("DELETE", "/api/shares/\(id)") }
+    /// `PATCH /api/shares/<id>` (the same call the web's sharing dialog makes): only the fields given change.
+    /// `password`: "" removes it; `expires`: `.some(nil)` removes the date; `canEdit`: Can edit / Can view (people),
+    /// uploads allowed (folder links).
+    @discardableResult
+    func updateShare(_ id: Int64, canEdit: Bool? = nil, password: String? = nil, expires: Date?? = nil) async throws -> Share {
+        var b: [String: Any?] = [:]
+        if let canEdit { b["canEdit"] = canEdit }
+        if let password { b["password"] = password }
+        // updateValue keeps a nil (sent as null = no date); assigning nil would drop the key.
+        if let expires { b.updateValue(expires.map(Self.endOfDay) as Any?, forKey: "expiresAt") }
+        return try decode(await sendJSON("PATCH", "/api/shares/\(id)", b))
+    }
+    /// The end of `day` where this iPhone is, with the phone's offset ("2026-12-31T23:59:59+04:00"): a time without
+    /// one was read in the server's zone (UTC in the container).
+    static func endOfDay(_ day: Date) -> String {
+        let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: day) ?? day
+        let iso = ISO8601DateFormatter()
+        iso.timeZone = .current
+        return iso.string(from: end)
+    }
     func sharees(_ q: String) async throws -> Sharees { try await get("/api/sharees?q=\(enc(q))") }
 
     // MARK: profile pictures (server 1.20+)
