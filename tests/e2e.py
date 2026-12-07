@@ -1549,14 +1549,6 @@ check('a job runs on request and says how it went', s == 200 and r.get('ok') is 
 s, j = bossc.req('GET', '/api/admin/jobs')
 ev = next((x for x in j['jobs'] if x['key'] == 'events'), None)
 check('...and its last run is listed', ev and ev['last'] and ev['last']['ok'], ev)
-# Sign-ins and refused sign-ins are recorded; the export never has the password.
-Client().req('POST', '/api/login', {'user': bob, 'password': 'not-bobs-password-zz9'})
-s, ev = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1')
-kinds = [e['kind'] for e in ev['events']]
-check('security events: a sign-in and a failed one for that user', s == 200 and 'signin' in kinds and 'signin.failed' in kinds, kinds)
-s, csv, _ = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1&format=csv', raw=True)
-csv = csv.decode()
-check('the CSV export has the events and no password', s == 200 and csv.startswith('at,level,kind') and 'signin.failed' in csv and 'not-bobs-password' not in csv, csv[:200])
 s, lg = bossc.req('GET', '/api/admin/logs')
 check('logs: lines and counts', s == 200 and isinstance(lg['lines'], list) and set(lg['counts']) >= {'error', 'warning', 'info'}, lg.get('counts'))
 # Two-step verification required for everyone: the rule's own administrator needs it first.
@@ -1595,6 +1587,15 @@ check('with the rule off, everyone has their files again', s == 200, s)
 admin.req('DELETE', f'/api/admin/users/{dan}', {'adminPassword': ADMIN_PW})
 s, ev = bossc.req('GET', f'/api/admin/events?kind=admin&user={boss}&days=1')
 check('changing the rule is a security event', any(e['kind'] == 'admin.security' for e in ev['events']), [e['kind'] for e in ev['events']])
+# Sign-ins and refused sign-ins are recorded; the export never has the password. (After the two-step part: in CI the
+# browser tests and this run share one server, and this refused sign-in can be the one that pauses this address.)
+Client().req('POST', '/api/login', {'user': bob, 'password': 'not-bobs-password-zz9'})
+s, ev = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1')
+kinds = [e['kind'] for e in ev['events']]
+check('security events: a sign-in and a failed one for that user', s == 200 and 'signin' in kinds and 'signin.failed' in kinds, kinds)
+s, csv, _ = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1&format=csv', raw=True)
+csv = csv.decode()
+check('the CSV export has the events and no password', s == 200 and csv.startswith('at,level,kind') and 'signin.failed' in csv and 'not-bobs-password' not in csv, csv[:200])
 
 s, e = bossc.req('POST', f'/api/admin/users/{boss}/delete', {'adminPassword': BOSS_PW})
 check('an administrator still cannot delete themself here', s == 400 and boss in names(), (s, e))
