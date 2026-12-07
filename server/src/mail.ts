@@ -11,6 +11,7 @@ import { q, one } from './db.ts';
 import type { User } from './auth.ts';
 import { hashPassword, checkPasswordStrength, newToken, sha256, requirePassword } from './auth.ts';
 import { mailText } from './mailtext.ts';
+import { logEvent } from './activity.ts';
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
 type Wrap = (h: Authed) => (ctx: Ctx) => Promise<void>;
@@ -104,18 +105,28 @@ function html(m: Message): string {
 <div style="padding:26px 28px 18px;font-size:15px">${paras}${button}</div></div></body></html>`;
 }
 
+/** The last email sent or tried, for Administration → Overview (in memory: since the server started). */
+let lastMail: { at: string; ok: boolean; error?: string } | null = null;
+export const mailStatus = () => lastMail;
+
 /** Sends now and throws on failure (used by "Send test email"). */
 export async function sendMailNow(m: Message): Promise<void> {
   const c = await mailConfig();
   if (!c?.host) throw new HttpError(400, 'Email is not set up');
   const text = m.action ? `${m.text}\n\n${m.action.label}: ${m.action.url}` : m.text;
-  await transporter(c).sendMail({
-    from: { name: c.fromName || 'Cloudy', address: c.fromEmail },
-    to: m.to,
-    subject: m.subject,
-    text,
-    html: html(m),
-  });
+  try {
+    await transporter(c).sendMail({
+      from: { name: c.fromName || 'Cloudy', address: c.fromEmail },
+      to: m.to,
+      subject: m.subject,
+      text,
+      html: html(m),
+    });
+    lastMail = { at: new Date().toISOString(), ok: true };
+  } catch (e: any) {
+    lastMail = { at: new Date().toISOString(), ok: false, error: String(e?.message ?? e).slice(0, 300) };
+    throw e;
+  }
 }
 
 /** Sends in the background; failures are logged. Does nothing when email isn't set up. */
@@ -290,6 +301,7 @@ export function registerMail(r: Router, authed: Wrap, admin: Wrap) {
     if (!host) {
       await requirePassword(req, me.id, b.adminPassword);
       await saveConfig(null);
+      logEvent({ kind: 'admin.mail', actor: me.id, detail: 'turned email off', req });
       return noContent(res);
     }
     const security = ['tls', 'starttls', 'none'].includes(b.security) ? b.security : 'starttls';
@@ -307,6 +319,7 @@ export function registerMail(r: Router, authed: Wrap, admin: Wrap) {
       fromEmail,
       origin: publicOrigin(req), // the admin's own request: a trustworthy address for links in emails
     });
+    logEvent({ kind: 'admin.mail', actor: me.id, detail: host, req });
     noContent(res);
   }));
 

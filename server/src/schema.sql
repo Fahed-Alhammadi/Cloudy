@@ -216,6 +216,15 @@ CREATE TABLE IF NOT EXISTS blob_hashes (
   sha256 text NOT NULL
 );
 
+-- 2.6: when a picture or video was taken (EXIF date, MP4/MOV header) and a video's length in seconds, read once per
+-- blob for the Photos page (media.ts). A row without a date = the file says nothing (the page uses the file's date).
+-- Like blob_hashes: no notify trigger, never touches a node; rows of deleted blobs are cleared hourly.
+CREATE TABLE IF NOT EXISTS media_info (
+  blob text PRIMARY KEY,
+  taken timestamptz,
+  duration real
+);
+
 -- 1.18.1: a quota of 0 means unlimited (the admin form's "empty or 0"). Accounts saved with 0 before were refused every
 -- upload while every screen showed "no quota"; they get what the screens promised.
 UPDATE users SET quota_bytes = NULL WHERE quota_bytes = 0;
@@ -263,3 +272,20 @@ CREATE TABLE IF NOT EXISTS upload_batches (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, id)
 );
+
+-- Administration → Security and Overview: sign-ins, password and two-step changes, administrators' changes (activity.ts).
+-- Names and short facts only: never a password, token or code. Kept 90 days (pruneEvents).
+CREATE TABLE IF NOT EXISTS audit_events (
+  id bigserial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  kind text NOT NULL,                  -- e.g. signin, signin.failed, password.changed, admin.user.edited
+  level text NOT NULL DEFAULT 'info',  -- info | warning
+  actor text,                          -- the account that did it (no foreign key: the event stays when it goes)
+  subject text,                        -- the account it concerns
+  detail text NOT NULL DEFAULT '',
+  ip text
+);
+CREATE INDEX IF NOT EXISTS audit_events_at ON audit_events (at);
+
+-- When the account last used Cloudy (written at most every 5 minutes by a signed-in request): Administration → Users.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;

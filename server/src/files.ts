@@ -35,7 +35,7 @@ export interface Access {
   shareRoot: number | null;
 }
 
-const COLS = 'id, owner, parent_id, name, is_dir, size, mime, blob, etag, mtime, deleted_at, trashed_root, trash_path';
+export const COLS = 'id, owner, parent_id, name, is_dir, size, mime, blob, etag, mtime, deleted_at, trashed_root, trash_path';
 
 // ---------------------------------------------------------------- blobs
 
@@ -1471,6 +1471,25 @@ export async function favoriteNodes(userId: string): Promise<Node[]> {
   const out: Node[] = [];
   for (const n of rows) if (await access(userId, n)) out.push(n);
   return out;
+}
+
+/** The owner's top folders, the ones changed most lately first (Home's "Quick access"). */
+export async function topFolders(owner: string, limit = 4): Promise<Node[]> {
+  const root = await rootOf(owner);
+  return q<Node>(
+    `SELECT ${COLS} FROM nodes WHERE parent_id = $1 AND deleted_at IS NULL AND is_dir ORDER BY mtime DESC, lower(name) LIMIT $2`,
+    [root.id, limit],
+  );
+}
+
+/** How many live items each of these folders holds (not counting what is inside the items). */
+export async function childCounts(ids: number[]): Promise<Map<number, number>> {
+  if (!ids.length) return new Map();
+  const rows = await q<{ parent_id: number; n: string }>(
+    `SELECT parent_id, count(*) AS n FROM nodes WHERE parent_id = ANY($1) AND deleted_at IS NULL GROUP BY parent_id`,
+    [ids],
+  );
+  return new Map(rows.map((r) => [Number(r.parent_id), Number(r.n)]));
 }
 
 /** Decorates nodes with per-user flags for the JSON API. */

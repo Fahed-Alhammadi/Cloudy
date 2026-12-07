@@ -17,6 +17,8 @@ import { thumbnailsAvailable } from '../thumbs.ts';
 import { BATCH_FILES, BATCH_BYTES } from './files.ts';
 import { canonicalTimeZone } from '../timezones.ts';
 import { removeAvatar } from './avatars.ts';
+import { logEvent } from '../activity.ts';
+import { needsTwoStep, sharingPolicy } from '../policy.ts';
 
 async function replaceRecoveryCodes(userId: string): Promise<string[]> {
   const codes = newRecoveryCodes();
@@ -41,7 +43,11 @@ export async function meJson(user: User) {
     // Many small files in one request (POST /api/uploads/batch, server 2.3+); without it the apps send each on its own.
     uploadBatch: { files: BATCH_FILES, bytes: BATCH_BYTES },
     // One file as the body of one request, safe to send twice (PUT /api/nodes/:id/files/:name, server 2.5+).
-    uploadFile: true };
+    uploadFile: true,
+    // Administration → Security: this account must turn on two-step verification first (web; the apps say so at sign-in).
+    twoStepRequired: needsTwoStep(user),
+    // Administration → Sharing: what links may be made on this server.
+    sharing: sharingPolicy() };
 }
 
 export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => Promise<void>, admin: (h: Authed) => (ctx: Ctx) => Promise<void>) {
@@ -49,6 +55,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     const body = await readJson(req, 64 * 1024);
     const user = await login(req, String(body.user ?? ''), String(body.password ?? ''), body.code == null ? undefined : String(body.code));
     await createSession(req, res, user.id);
+    logEvent({ kind: 'signin', actor: user.id, detail: `Web · ${browserName(req.headers['user-agent'])}`, req });
     json(res, await userJson(user));
   });
 
@@ -57,6 +64,13 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     const body = await readJson(req, 64 * 1024);
     const user = await login(req, String(body.user ?? ''), String(body.password ?? ''), body.code == null ? undefined : String(body.code));
     const device = String(body.deviceName ?? '').trim().slice(0, 60) || 'Mobile device';
+    // Administration → Security asks this account for two-step verification: it is set up on the web (the apps have
+    // no setup screen yet). Devices signed in before the rule keep working.
+    if (needsTwoStep(user)) {
+      logEvent({ kind: 'signin.refused', level: 'warning', actor: user.id, detail: `${device} · two-step verification not set up`, req });
+      throw new HttpError(403, 'Set up two-step verification on the web first', { twoStepRequired: true });
+    }
+    logEvent({ kind: 'signin', actor: user.id, detail: `App · ${device}`, req });
     const token = await createAppToken(user.id, `App: ${device}`);
     json(res, { token, user: { ...(await userJson(user)), rootId: (await rootOf(user.id)).id } }, 201);
   });
@@ -149,6 +163,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
       `UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_enabled = true, totp_last_step = $2
         WHERE id = $1 AND totp_pending = $3 RETURNING id`, [user.id, step, row.totp_pending]);
     if (!done) throw new HttpError(400, 'Start the setup first');
+    logEvent({ kind: '2fa.on', actor: user.id, req });
     json(res, { recoveryCodes: await replaceRecoveryCodes(user.id) });
   }));
 
@@ -161,6 +176,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
   r.post('/api/me/2fa/disable', authed(async ({ req, res }, user) => {
     await requirePassword(req, user.id, (await readJson(req)).password);
     await resetTwoFactor(user.id);
+    logEvent({ kind: '2fa.off', level: 'warning', actor: user.id, req });
     noContent(res);
   }));
 
@@ -173,6 +189,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     const bearer = bearerToken(req);
     await q(`DELETE FROM app_passwords WHERE user_id = $1 AND token_hash <> $2`, [user.id, bearer ? sha256(bearer) : '']);
     await notifyPasswordChanged(req, user.id);
+    logEvent({ kind: 'password.changed', actor: user.id, req });
     noContent(res);
   }));
 
@@ -184,8 +201,9 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
                          FROM app_passwords WHERE user_id = $1 ORDER BY created_at DESC`, [user.id, bearer ? sha256(bearer) : '']));
   }));
 
-  r.delete('/api/me/app-passwords/:id', authed(async ({ res, params }, user) => {
-    await q(`DELETE FROM app_passwords WHERE id = $1 AND user_id = $2`, [numId(params.id), user.id]);
+  r.delete('/api/me/app-passwords/:id', authed(async ({ req, res, params }, user) => {
+    const gone = await one<{ name: string }>(`DELETE FROM app_passwords WHERE id = $1 AND user_id = $2 RETURNING name`, [numId(params.id), user.id]);
+    if (gone) logEvent({ kind: 'device.signedout', actor: user.id, detail: gone.name.replace(/^App: /, ''), req });
     noContent(res);
   }));
 
@@ -201,8 +219,10 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
 
   // ---------------------------------------------------------------- admin
   r.get('/api/admin/users', admin(async ({ res }) => {
-    const users = await q<User>(`SELECT id, display_name, email, is_admin, disabled, quota_bytes, totp_enabled, notify_shares FROM users ORDER BY id`);
-    json(res, await Promise.all(users.map(userJson)));
+    const users = await q<User & { last_seen_at: Date | null; created_at: Date }>(
+      `SELECT id, display_name, email, is_admin, disabled, quota_bytes, totp_enabled, notify_shares, last_seen_at, created_at FROM users ORDER BY id`);
+    // lastSeen: when the account last used Cloudy (to the 5 minutes; null = not since this was recorded).
+    json(res, await Promise.all(users.map(async (u) => ({ ...(await userJson(u)), lastSeen: u.last_seen_at, createdAt: u.created_at }))));
   }));
 
   // Making an administrator, setting someone's password or email address, turning off someone's two-factor sign-in
@@ -217,6 +237,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
       id: String(b.id ?? '').trim(), password: b.password, displayName: b.displayName, email: b.email,
       isAdmin: !!b.isAdmin, quotaBytes: b.quotaBytes ?? null, groups: Array.isArray(b.groups) ? b.groups : undefined,
     });
+    logEvent({ kind: 'admin.user.created', actor: me.id, subject: String(b.id ?? '').trim(), detail: b.isAdmin ? 'Administrator' : '', req });
     noContent(res);
   }));
 
@@ -256,6 +277,17 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     if (b.removePasskeys === true) await q(`DELETE FROM passkeys WHERE user_id = $1`, [params.id]);
     // Moderation: a profile picture that should not be shown to everyone.
     if (b.removeAvatar === true) await removeAvatar(params.id);
+    const what = [
+      typeof b.password === 'string' && b.password && 'set a new password',
+      b.resetTwoFactor === true && 'reset two-step verification',
+      promotes && 'made an administrator',
+      b.isAdmin === false && target.is_admin && 'removed administrator rights',
+      b.disabled === true && 'disabled',
+      b.disabled === false && 'enabled',
+      newEmail && 'changed the email address',
+      b.removePasskeys === true && 'removed passkeys',
+    ].filter(Boolean);
+    logEvent({ kind: 'admin.user.edited', level: what.length ? 'warning' : 'info', actor: me.id, subject: params.id, detail: what.join(', '), req });
     noContent(res);
   }));
 
@@ -268,14 +300,16 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     const b = await readJson(req);
     await requirePassword(req, me.id, b.adminPassword);
     await deleteUser(params.id);
+    logEvent({ kind: 'admin.user.deleted', level: 'warning', actor: me.id, subject: params.id, req });
     noContent(res);
   });
   r.post('/api/admin/users/:id/delete', removeUser);
   r.delete('/api/admin/users/:id', removeUser);
 
   r.get('/api/admin/groups', admin(async ({ res }) => {
-    json(res, await q(`SELECT g.id, count(m.user_id)::int AS members FROM groups g
-                         LEFT JOIN group_members m ON m.group_id = g.id GROUP BY g.id ORDER BY g.id`));
+    json(res, await q(`SELECT g.id, (SELECT count(*)::int FROM group_members m WHERE m.group_id = g.id) AS members,
+                              (SELECT count(*)::int FROM shares s WHERE s.type = 'group' AND s.share_with = g.id) AS shares
+                         FROM groups g ORDER BY g.id`));
   }));
 
   r.post('/api/admin/groups', admin(async ({ req, res }) => {
@@ -291,4 +325,12 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     await q(`DELETE FROM groups WHERE id = $1`, [params.id]);
     noContent(res);
   }));
+}
+
+/** "Chrome on macOS" from a User-Agent, for sign-in events (nothing else of it is kept). */
+export function browserName(ua: string | undefined): string {
+  const s = String(ua ?? '');
+  const browser = /Edg\//.test(s) ? 'Edge' : /Firefox\//.test(s) ? 'Firefox' : /Chrome\//.test(s) ? 'Chrome' : /Safari\//.test(s) ? 'Safari' : 'a browser';
+  const os = /iPhone|iPad/.test(s) ? 'iOS' : /Android/.test(s) ? 'Android' : /Mac OS X/.test(s) ? 'macOS' : /Windows/.test(s) ? 'Windows' : /Linux/.test(s) ? 'Linux' : '';
+  return os ? `${browser} on ${os}` : browser;
 }

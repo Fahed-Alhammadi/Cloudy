@@ -54,7 +54,7 @@ check('me has rootId', s == 200 and root)
 s, _ = Client().req('GET', '/api/me')
 check('anonymous /api/me is 401', s == 401)
 # The web app's pages have plain addresses (no "#"): each is the app; other paths stay 404.
-pages = ['/', '/files', f'/files/{root}', '/recent', '/shared-in', '/search?q=a%2Fb', '/settings', '/admin', '/forgot', '/reset', '/invite', '/app']
+pages = ['/', '/home', '/photos', '/files', f'/files/{root}', '/recent', '/shared-in', '/search?q=a%2Fb', '/settings', '/admin', '/forgot', '/reset', '/invite', '/app']
 served = {p: Client().req('GET', p, raw=True)[:2] for p in pages}
 check('app served at its plain addresses', all(st == 200 and b'/js/app.js' in body for st, body in served.values()),
       [p for p, (st, body) in served.items() if st != 200])
@@ -669,6 +669,80 @@ check('quota used up, the copy under "q (2)": "same"; other bytes of that length
 admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': 0})
 for n in (q1, q2): bobc.req('DELETE', f"/api/nodes/{n.get('id')}")
 
+print('== Home and Photos (web 2.6)')
+pho = 'pho' + uuid.uuid4().hex[:6]
+admin.req('POST', '/api/admin/users', {'id': pho, 'password': 'pho-pass-123', 'displayName': 'Pho'})
+phc = Client()
+phc.req('POST', '/api/login', {'user': pho, 'password': 'pho-pass-123'})
+proot = phc.req('GET', '/api/me')[1]['rootId']
+def exif_jpeg(date, offset=None, salt=b''):
+    """A JPEG start with an EXIF block holding DateTimeOriginal (and OffsetTimeOriginal), then filler bytes."""
+    tags = [(0x9003, date.encode() + b'\0')] + ([(0x9011, offset.encode() + b'\0')] if offset else [])
+    exif_at = 8 + 2 + 12 + 4
+    data_at = exif_at + 2 + 12 * len(tags) + 4
+    entries, blobs, at = b'', b'', data_at
+    for tag, val in tags:
+        entries += tag.to_bytes(2, 'big') + (2).to_bytes(2, 'big') + len(val).to_bytes(4, 'big') + at.to_bytes(4, 'big')
+        blobs += val; at += len(val)
+    tiff = (b'MM' + (42).to_bytes(2, 'big') + (8).to_bytes(4, 'big') + (1).to_bytes(2, 'big') + (0x8769).to_bytes(2, 'big')
+            + (4).to_bytes(2, 'big') + (1).to_bytes(4, 'big') + exif_at.to_bytes(4, 'big') + bytes(4)
+            + len(tags).to_bytes(2, 'big') + entries + bytes(4) + blobs)
+    app1 = b'Exif\0\0' + tiff
+    return b'\xff\xd8\xff\xe1' + (len(app1) + 2).to_bytes(2, 'big') + app1 + b'\xff\xda\0\2' + salt + b'\xff\xd9'
+def mp4(created_utc_s, secs):
+    box = lambda t, b: (len(b) + 8).to_bytes(4, 'big') + t + b
+    c = int(created_utc_s + 2082844800)
+    mvhd = box(b'mvhd', bytes(4) + c.to_bytes(4, 'big') + c.to_bytes(4, 'big') + (1000).to_bytes(4, 'big') + (secs * 1000).to_bytes(4, 'big') + bytes(80))
+    return box(b'ftyp', b'isom') + box(b'mdat', bytes(64)) + box(b'moov', mvhd)
+s, pf = phc.req('POST', f'/api/nodes/{proot}/folders', {'name': 'Camera'})
+def up(name, data, folder=None):
+    return phc.req('PUT', f"/api/nodes/{folder or pf['id']}/files/{urllib.parse.quote(name, safe='')}", data, headers={'Content-Type': 'application/octet-stream'}, raw=True)[0]
+up('old.jpg', exif_jpeg('2021:03:04 05:06:07', '+02:00'))
+up('new.jpg', exif_jpeg('2026:01:02 10:00:00', '+00:00'))
+up('clip.mp4', mp4(1767398400, 12))  # 2026-01-03T00:00:00Z
+up('drawing.svg', b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+up('notes.txt', b'not a photo')
+for i in range(5): up(f'plain{i}.png', b'\x89PNG' + bytes([i]))  # no date in the file: its own date (today)
+s, ph = phc.req('GET', '/api/photos?tz=Asia/Dubai')
+names = [i['name'] for i in ph['items']]
+check('photos: pictures and videos only, no drawings or other files', s == 200 and set(names) == {'old.jpg', 'new.jpg', 'clip.mp4'} | {f'plain{i}.png' for i in range(5)}, names)
+check('...newest first; dated files by when they were taken, the rest by their own date', names[-3:] == ['clip.mp4', 'new.jpg', 'old.jpg'], names)
+byname = {i['name']: i for i in ph['items']}
+check('...EXIF date with its offset, a video\'s header date and length', byname['old.jpg']['taken'].startswith('2021-03-04T03:06:07')
+      and byname['clip.mp4']['taken'].startswith('2026-01-03T00:00:00') and byname['clip.mp4']['duration'] == 12, (byname['old.jpg'], byname['clip.mp4']))
+months = {m['month']: m['count'] for m in ph['months']}
+check('...months in the asked time zone, with counts', months.get('2026-01') == 2 and months.get('2021-03') == 1 and sum(months.values()) == 8, ph['months'])
+check('...nothing left to read', ph['pending'] == 0 and ph['next'] is None, (ph['pending'], ph['next']))
+s, p1 = phc.req('GET', '/api/photos?limit=3')
+s2, p2 = phc.req('GET', '/api/photos?limit=3&after=' + urllib.parse.quote(p1['next']))
+s3, p3 = phc.req('GET', '/api/photos?limit=3&after=' + urllib.parse.quote(p2['next']))
+check('photos: pages follow on without gaps or repeats', [i['name'] for i in p1['items'] + p2['items'] + p3['items']] == names and p3['next'] is None and 'months' not in p2,
+      [i['name'] for i in p1['items'] + p2['items'] + p3['items']])
+check('photos: only videos, only pictures', [i['name'] for i in phc.req('GET', '/api/photos?kind=video')[1]['items']] == ['clip.mp4']
+      and 'clip.mp4' not in [i['name'] for i in phc.req('GET', '/api/photos?kind=image')[1]['items']])
+check('photos: a bad cursor is 400, no sign-in is 401', phc.req('GET', '/api/photos?after=nope')[0] == 400 and Client().req('GET', '/api/photos')[0] == 401)
+check("photos: only the user's own", all(i['owner'] == ADMIN for i in admin.req('GET', '/api/photos')[1]['items']))
+phc.req('DELETE', f"/api/nodes/{byname['old.jpg']['id']}")
+check('photos: deleted files leave', 'old.jpg' not in [i['name'] for i in phc.req('GET', '/api/photos')[1]['items']])
+phc.req('POST', f"/api/nodes/{byname['new.jpg']['id']}/favorite")
+s, home = phc.req('GET', '/api/home')
+check('home: top folders with how many items each holds', s == 200 and [(f['name'], f['items']) for f in home['folders']] == [('Camera', 9)], home.get('folders'))
+check('home: recent files with where they are', len(home['recent']) == 8 and all(r['location'] == 'Camera' for r in home['recent']), [(r['name'], r['location']) for r in home['recent']])
+check('home: favorites', [(f['name'], f['location']) for f in home['favorites']] == [('new.jpg', 'Camera')], home['favorites'])
+# Files stored in one batch share one time to the microsecond: a page that ends among them must not lose the rest.
+same = [{'parentId': pf['id'], 'name': f'same{i}.png', 'size': 5} for i in range(7)]
+phc.req('POST', '/api/uploads/batch', json.dumps({'files': same}).encode() + b'\n' + b''.join(b'\x89PNG' + bytes([i]) for i in range(7)),
+        headers={'Content-Type': 'application/octet-stream'})
+full = [i['name'] for i in phc.req('GET', '/api/photos')[1]['items']]
+paged, cursor = [], None
+for _ in range(20):
+    s, pg = phc.req('GET', '/api/photos?limit=2' + ('&after=' + urllib.parse.quote(cursor) if cursor else ''))
+    paged += [i['name'] for i in pg['items']]
+    cursor = pg['next']
+    if not cursor: break
+check('photos: pages through files stored together without losing any', sum(n.startswith('same') for n in full) == 7 and paged == full, (full, paged))
+admin.req('POST', f'/api/admin/users/{pho}/delete', {'adminPassword': ADMIN_PW})
+
 print('== many small files in one request (batch upload)')
 def batch(client, files):
     manifest = json.dumps({'files': [{k: v for k, v in f.items() if k != 'data'} | {'size': len(f['data'])} for f in files]})
@@ -758,8 +832,11 @@ check('public page served', s == 200 and b'public.js' in page)
 s, page, _h = anon.req('GET', f"/s/{tok}/{sub['id']}", raw=True)
 check('public page served for a folder address (/s/<token>/<id>)', s == 200 and b'public.js' in page)
 admin.req('PATCH', f"/api/shares/{link['id']}", {'expiresAt': '2000-01-01T00:00:00Z'})
-s, _ = anon.req('GET', f'/api/public/{tok}')
+s, r = anon.req('GET', f'/api/public/{tok}')
 check('expired link is 404', s == 404)
+check('...and says it expired, with the day (the page tells the visitor)', isinstance(r, dict) and r.get('expired') is True and str(r.get('expiredAt', '')).startswith('2000-01-01'), r)
+s, r = anon.req('GET', '/api/public/no-such-token-here')
+check('a wrong address does not claim to have expired', s == 404 and not (isinstance(r, dict) and r.get('expired')), r)
 
 print('== WebDAV and app passwords removed (2.1)')
 s, _ = admin.req('POST', '/api/me/app-passwords', {'name': 'test', 'password': ADMIN_PW})
@@ -1356,6 +1433,10 @@ zc.req('POST', f"/api/nodes/{zone['id']}/shares", {'type': 'group', 'shareWith':
 zfound = lambda: sorted(x['name'] for x in bobc.req('GET', f'/api/search?q=zed-')[1] if R28 in x['name'])
 check('search finds what another account shares (folder, file inside it, file shared with a group)',
       zfound() == sorted([zdir['name'], zfile['name'], zone['name']]), zfound())
+zres = [x for x in bobc.req('GET', f'/api/search?q=zed-')[1] if R28 in x['name']]
+check("search names the owner of what is shared (web 2.6: Location)", zres and all(x.get('ownerName') == zed for x in zres), [x.get('ownerName') for x in zres])
+own = admin.req('GET', '/api/search?q=renamed')[1]
+check("...and not on one's own files", all('ownerName' not in x for x in own), own[:1])
 s, _ = admin.req('PATCH', f'/api/admin/users/{zed}', {'disabled': True})
 check('disabling an account needs no administrator password', s == 204, s)
 check("a disabled account's shared files are gone from the sharee's search", zfound() == [], zfound())
@@ -1450,6 +1531,71 @@ s, e = bossc.req('POST', f'/api/admin/users/{gus}/delete', {'adminPassword': 'no
 check('...and with a wrong one', s == 403 and gus in names(), (s, e))
 s, _ = bossc.req('POST', f'/api/admin/users/{gus}/delete', {'adminPassword': BOSS_PW})
 check('with adminPassword the user is deleted (POST .../delete)', s == 204 and gus not in names(), s)
+print('== administration: pages, events, jobs, two-step rule')
+routes = ['/api/admin/overview', '/api/admin/storage', '/api/admin/sharing', '/api/admin/links', '/api/admin/devices', '/api/admin/security',
+          '/api/admin/events', '/api/admin/jobs', '/api/admin/logs', '/api/admin/updates', '/api/admin/groups/staff']
+refused = [r for r in routes if bobc.req('GET', r)[0] != 403]
+check('every new administration route refuses a regular user (403)', not refused, refused)
+answered = [r for r in routes if bossc.req('GET', r)[0] != 200]
+check('...and answers an administrator', not answered, answered)
+s, o = bossc.req('GET', '/api/admin/overview')
+check('Overview: health, storage, users, services and recent activity', s == 200 and o['health'] in ('healthy', 'warning') and o['users']['total'] >= 2
+      and 'database' in o['services'] and isinstance(o['activity'], list), o)
+s, links = bossc.req('GET', '/api/admin/links')
+check('the admin links list has no link tokens or addresses', s == 200 and all('token' not in l and 'url' not in l for l in links), links[:2])
+check('a refused job name: 404', bossc.req('POST', '/api/admin/jobs/nope/run')[0] == 404)
+s, r = bossc.req('POST', '/api/admin/jobs/events/run')
+check('a job runs on request and says how it went', s == 200 and r.get('ok') is True, (s, r))
+s, j = bossc.req('GET', '/api/admin/jobs')
+ev = next((x for x in j['jobs'] if x['key'] == 'events'), None)
+check('...and its last run is listed', ev and ev['last'] and ev['last']['ok'], ev)
+# Sign-ins and refused sign-ins are recorded; the export never has the password.
+Client().req('POST', '/api/login', {'user': bob, 'password': 'not-bobs-password-zz9'})
+s, ev = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1')
+kinds = [e['kind'] for e in ev['events']]
+check('security events: a sign-in and a failed one for that user', s == 200 and 'signin' in kinds and 'signin.failed' in kinds, kinds)
+s, csv, _ = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1&format=csv', raw=True)
+csv = csv.decode()
+check('the CSV export has the events and no password', s == 200 and csv.startswith('at,level,kind') and 'signin.failed' in csv and 'not-bobs-password' not in csv, csv[:200])
+s, lg = bossc.req('GET', '/api/admin/logs')
+check('logs: lines and counts', s == 200 and isinstance(lg['lines'], list) and set(lg['counts']) >= {'error', 'warning', 'info'}, lg.get('counts'))
+# Two-step verification required for everyone: the rule's own administrator needs it first.
+s, e = bossc.req('PUT', '/api/admin/security', {'requireTwoStep': 'everyone', 'adminPassword': BOSS_PW})
+check('requiring two-step verification without having it yourself: 409', s == 409, (s, e))
+s, bsetup = bossc.req('POST', '/api/me/2fa/setup', {'password': BOSS_PW})
+s2, _ = bossc.req('POST', '/api/me/2fa/enable', {'code': totp(bsetup['secret'])})
+check('the administrator turns it on for themself', s == 200 and s2 == 200, (s, s2))
+s, e = bossc.req('PUT', '/api/admin/security', {'requireTwoStep': 'everyone'})
+check('the rule needs the administrator\'s password', s == 403, (s, e))
+dan = 'dan' + R28
+admin.req('POST', '/api/admin/users', {'id': dan, 'password': 'dan-pass-123'})
+try:
+    s, e = bossc.req('PUT', '/api/admin/security', {'requireTwoStep': 'everyone', 'adminPassword': BOSS_PW})
+    check('with it, two-step verification is required for everyone', s == 200 and e.get('requireTwoStep') == 'everyone', (s, e))
+    dc = Client()
+    s, _ = dc.req('POST', '/api/login', {'user': dan, 'password': 'dan-pass-123'})
+    s2, me = dc.req('GET', '/api/me')
+    check('someone without it still signs in on the web, and /api/me says to set it up', s == 200 and s2 == 200 and me.get('twoStepRequired') is True, me)
+    s, e = dc.req('GET', f"/api/nodes/{me['rootId']}")
+    check('...anything else is refused until they have', s == 403 and e.get('twoStepRequired') is True, (s, e))
+    s, e = Client().req('POST', '/api/auth/token', {'user': dan, 'password': 'dan-pass-123', 'deviceName': 'Test phone'})
+    check('apps can\'t sign them in: "Set up two-step verification on the web first"', s == 403 and e.get('error') == 'Set up two-step verification on the web first', (s, e))
+    s, dsetup = dc.req('POST', '/api/me/2fa/setup', {'password': 'dan-pass-123'})
+    s2, _ = dc.req('POST', '/api/me/2fa/enable', {'code': totp(dsetup['secret'])})
+    s3, me = dc.req('GET', '/api/me')
+    check('once set up, the same sign-in has its files', s == 200 and s2 == 200 and me.get('twoStepRequired') is False
+          and dc.req('GET', f"/api/nodes/{me['rootId']}")[0] == 200, (s, s2, me.get('twoStepRequired')))
+    s, e = bobc.req('GET', '/api/me')
+    check('a regular user\'s browser without it is held back too', e.get('twoStepRequired') is True, e.get('twoStepRequired'))
+finally:
+    s, e = bossc.req('PUT', '/api/admin/security', {'requireTwoStep': 'off', 'adminPassword': BOSS_PW})
+    check('the rule off again', s == 200 and e.get('requireTwoStep') == 'off', (s, e))
+s, _ = bobc.req('GET', '/api/recent')
+check('with the rule off, everyone has their files again', s == 200, s)
+admin.req('DELETE', f'/api/admin/users/{dan}', {'adminPassword': ADMIN_PW})
+s, ev = bossc.req('GET', f'/api/admin/events?kind=admin&user={boss}&days=1')
+check('changing the rule is a security event', any(e['kind'] == 'admin.security' for e in ev['events']), [e['kind'] for e in ev['events']])
+
 s, e = bossc.req('POST', f'/api/admin/users/{boss}/delete', {'adminPassword': BOSS_PW})
 check('an administrator still cannot delete themself here', s == 400 and boss in names(), (s, e))
 s, _ = admin.req('DELETE', f'/api/admin/users/{boss}', {'adminPassword': ADMIN_PW})

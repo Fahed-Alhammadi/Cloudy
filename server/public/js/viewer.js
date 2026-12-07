@@ -1,6 +1,6 @@
 // Full-screen HTML5 viewer: images, video, audio, PDF and an editable text view.
 import { api } from './api.js';
-import { h, icon, formatSize, toast, toastRegion, showError, confirmDialog, modal } from './ui.js';
+import { h, icon, fileIcon, formatSize, toast, toastRegion, showError, confirmDialog, modal, showMenu } from './ui.js';
 import { t } from './i18n.js';
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
@@ -49,18 +49,22 @@ async function readText(res) {
 
 /**
  * files: the sibling files (for prev/next), start: index.
- * src = { url(node, inline) -> string, preview?(node) -> PDF preview URL or null, canEdit: bool, onSaved?() }
+ * src = { url(node, inline) -> string, preview?(node) -> PDF preview URL or null, canEdit: bool, onSaved?(),
+ *         share?(node) -> null or a function that opens the Share dialog,
+ *         menu?(node) -> the ⋯ menu's items (those marked `leaves` close the viewer first: rename, move, delete) }
  */
 export function openViewer(files, start, src) {
   let index = start;
   let dirty = false;
   const stage = h('div', { class: 'viewer-stage' });
+  const badge = h('span', { class: 'viewer-icon', 'aria-hidden': 'true' });
   const title = h('div', { class: 'viewer-title', id: 'viewer-title' });
   const actions = h('div', { class: 'viewer-actions' });
   const prev = h('button', { class: 'icon-btn viewer-nav prev', 'aria-label': t('Previous'), onclick: () => go(-1) }, icon('left'));
   const next = h('button', { class: 'icon-btn viewer-nav next', 'aria-label': t('Next'), onclick: () => go(1) }, icon('right'));
   const dlg = h('dialog', { class: 'viewer', 'aria-labelledby': 'viewer-title' },
-    h('header', {}, title, actions, h('button', { class: 'icon-btn', 'aria-label': t('Close'), onclick: () => close() }, icon('x'))),
+    h('header', {}, badge, title, actions, h('span', { class: 'viewer-sep', 'aria-hidden': 'true' }),
+      h('button', { class: 'icon-btn', 'aria-label': t('Close'), title: t('Close'), onclick: () => close() }, icon('x'))),
     stage, prev, next,
   );
   const setDirty = (on) => {
@@ -79,6 +83,7 @@ export function openViewer(files, start, src) {
     const node = files[index];
     stage.replaceChildren(h('div', { class: 'no-preview' }, icon('file'), h('p', {}, t('This file is no longer available. It may have been moved, deleted or unshared.'))));
     title.replaceChildren(h('strong', { dir: 'auto' }, node.name));
+    actions.replaceChildren();
   };
   // A picture, video or sound that does not show: gone (404), or a format or a damage this browser cannot handle
   // (AVI, MKV, HEVC video…). Only the first is "no longer available"; the second offers the download.
@@ -141,12 +146,20 @@ export function openViewer(files, start, src) {
     setDirty(false);
     const node = files[index];
     const kind = kindOf(node);
-    const position = files.length > 1 ? h('span', { class: 'muted' }, ` · ${t('{n} of {total}', { n: index + 1, total: files.length })}`) : null;
-    const size = h('span', { class: 'muted' }, ` · ${formatSize(node.size)}`);
-    title.replaceChildren(h('strong', { dir: 'auto' }, node.name), size, position);
-    actions.replaceChildren(
-      h('a', { class: 'btn ghost', href: src.url(node, false), download: node.name }, icon('download'), t('Download')),
-    );
+    // Name, and under it the size and where it is in the folder ("2.4 MB · 3 of 12").
+    const size = h('span', {}, formatSize(node.size));
+    title.replaceChildren(h('strong', { dir: 'auto', title: node.name }, node.name),
+      h('small', {}, size, files.length > 1 ? ` · ${t('{n} of {total}', { n: index + 1, total: files.length })}` : ''));
+    badge.replaceChildren(fileIcon(node));
+    const share = src.share?.(node);
+    const menu = src.menu?.(node)?.filter(Boolean);
+    actions.replaceChildren(...[
+      share && h('button', { type: 'button', class: 'btn ghost', onclick: share }, icon('share'), h('span', { class: 'btn-label' }, t('Share'))),
+      h('a', { class: 'btn ghost', href: src.url(node, false), download: node.name }, icon('download'), h('span', { class: 'btn-label' }, t('Download'))),
+      menu?.length && h('button', { type: 'button', class: 'icon-btn', 'aria-haspopup': 'menu', 'aria-label': t('More actions'), title: t('More actions'),
+        onclick: (e) => showMenu(e.currentTarget, menu.map((m) => (m === '-' || !m.leaves ? m
+          : { ...m, onclick: async () => { if (dirty && !(await confirmDiscard())) return; setDirty(false); await close(); m.onclick(); } }))) }, icon('more')),
+    ].filter(Boolean));
     prev.hidden = next.hidden = files.length < 2;
     stage.replaceChildren();
     const inline = src.url(node, true);
@@ -226,7 +239,7 @@ export function openViewer(files, start, src) {
         }
         files[index] = { ...node, ...updated };
         version = updated?.etag ?? version;
-        sizeLabel.textContent = ` · ${formatSize(updated?.size ?? node.size)}`;
+        sizeLabel.textContent = formatSize(updated?.size ?? node.size);
         // Text typed while the save was on its way is still unsaved.
         setDirty(area.value !== sent);
         save.disabled = !dirty;

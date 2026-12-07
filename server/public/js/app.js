@@ -1,12 +1,14 @@
 // App shell: login, navigation and routing (plain addresses: /files/12, /settings…).
 import { get, post, patch } from './api.js';
 import { h, icon, avatar, isolate, showError, showMenu, closeMenu, formatSize, navigate, currentView, modal, toast, confirmDialog, setLeaveGuard, mayLeave } from './ui.js';
-import { renderFolder, renderRecent, renderFavorites, renderSharedIn, renderSharedOut, renderSearch, renderTrash, placeOf, restorePlace } from './files.js';
-import { renderSettings, renderAdmin } from './settings.js';
+import { renderFolder, addMenu, renderHome, renderRecent, renderFavorites, renderSharedIn, renderSharedOut, renderSharedLinks, renderSearch, renderTrash, placeOf, restorePlace } from './files.js';
+import { renderSettings, turnOnTwoStep } from './settings.js';
+import { renderAdmin, ADMIN_PAGES } from './admin.js';
+import { renderPhotos } from './photos.js';
 import { passkeysSupported, passkeyAutofillAvailable, getPasskey, isPasskeyCancel } from './passkey.js';
 import { loadOfficeInfo } from './office.js';
 import { setDropTarget } from './drop.js';
-import { uploadsRunning, stopAllUploads } from './upload.js';
+import { uploadsRunning, stopAllUploads, watchTransfers, showTransfers } from './upload.js';
 import { consumeViewerBack } from './viewer.js';
 import { t } from './i18n.js';
 
@@ -23,6 +25,9 @@ async function refreshMe() {
 }
 
 async function startSession() {
+  // Two-step verification required by the administrator and not set up yet: the server answers nothing else for
+  // this sign-in, so setting it up is the only thing on the page.
+  if (ctx.me.twoStepRequired) return renderTwoStepRequired();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (!ctx.me.timezone && zone) patch('/api/me', { timezone: zone }).then(() => { ctx.me.timezone = zone; }, () => {});
   await loadOfficeInfo();
@@ -41,7 +46,7 @@ let reconnectDelay = 5000;
 let missedUpdates = false;
 // The views live updates may draw again. Never other pages: the settings forms are not dialogs, and reloading them
 // would throw away what is being typed.
-const LIST_VIEWS = ['files', 'recent', 'favorites', 'shared-in', 'shared-out', 'search', 'trash'];
+const LIST_VIEWS = ['home', 'photos', 'files', 'recent', 'favorites', 'shared-in', 'shared-out', 'shared-links', 'search', 'trash'];
 
 function startLiveUpdates() {
   events?.close();
@@ -122,7 +127,7 @@ function affectsView(ev) {
   // A share given, changed or taken away: an open folder of someone else's may now be editable, read-only or gone.
   if (view === 'files') return ev.shares || ev.folders.includes(Number(arg || ctx.me.rootId));
   if (view === 'shared-in') return ev.shares || ev.folders.length > 0;
-  return ['recent', 'favorites', 'shared-out', 'search', 'trash'].includes(view) && ev.folders.length > 0;
+  return ['home', 'photos', 'recent', 'favorites', 'shared-out', 'shared-links', 'search', 'trash'].includes(view) && ev.folders.length > 0;
 }
 
 const userIsBusy = () => !!document.querySelector('dialog[open], .menu') || !!main?.querySelector('.selection-bar:not([hidden])');
@@ -184,7 +189,8 @@ function restoreScroll(y) {
 }
 
 /** The sidebar entry for `view` is marked (a folder shared with you marks "Shared with you", not "Files"). */
-function markNav(view) {
+function markNav(view, arg = '') {
+  view = view === 'admin' ? `admin/${ADMIN_PAGES.some(([k]) => k === arg) ? arg : arg === 'limits' ? 'settings' : ''}` : NAV_ALIAS[view] || view;
   nav?.querySelectorAll('a').forEach((a) => {
     const on = a.dataset.view === view;
     a.classList.toggle('active', on);
@@ -201,6 +207,7 @@ function showUsage() {
   const { used, quotaBytes } = ctx.me;
   const pct = quotaBytes ? Math.min(100, (used / quotaBytes) * 100) : null;
   usageLine.replaceChildren(...[
+    h('strong', {}, t('Storage')),
     pct != null && h('div', { class: `usage-bar${pct >= 90 ? ' full' : ''}`, 'aria-hidden': 'true' }, h('span', { style: { width: `${pct}%` } })),
     h('span', {}, quotaBytes != null
       ? t('{used} of {quota} used', { used: formatSize(used), quota: formatSize(quotaBytes) })
@@ -268,7 +275,7 @@ function renderLogin(message, notice = false, keep = {}) {
   };
   const passkeyBtn = passkeysSupported() && !ipAddressHost() && h('button', { class: 'btn block', type: 'button', onclick: () => passkeyLogin(false) }, icon('key'), t('Sign in with a passkey'));
   app.replaceChildren(h('main', { class: 'login' },
-    loginHero(),
+    loginHero(t('Sign in to Cloudy')),
     h('form', { class: 'login-card', onsubmit: async (e) => {
       e.preventDefault();
       passkeyAbort?.abort();
@@ -312,12 +319,12 @@ function authCard(...kids) {
   return app.querySelector('form');
 }
 
-/** The mark, the name and what Cloudy is, on the night sky above the form. */
-function loginHero() {
+/** The cloud, the page's title and this server's address, above the form. */
+function loginHero(title = 'Cloudy') {
   return h('div', { class: 'login-hero' },
-    h('img', { class: 'mark', src: '/favicon.svg', alt: '', width: 60, height: 60 }),
-    h('h1', {}, 'Cloudy'),
-    h('p', { class: 'tagline' }, t('Your files, on your own server')));
+    h('img', { class: 'mark', src: '/favicon.svg', alt: '', width: 56, height: 56 }),
+    h('h1', {}, title),
+    h('p', { class: 'tagline' }, location.host));
 }
 
 // ---------------------------------------------------------------- invitations
@@ -463,14 +470,18 @@ function renderReset(token) {
   pw1.focus();
 }
 
+// One "Shared" entry: its page has two tabs, With you (/shared-in) and By you (/shared-out).
 const NAV = [
-  ['files', 'Files', 'folder'],
+  ['home', 'Home', 'home'],
+  ['files', 'My files', 'folder'],
   ['recent', 'Recent', 'clock'],
   ['favorites', 'Favorites', 'star'],
-  ['shared-in', 'Shared with you', 'users'],
-  ['shared-out', 'Shared by you', 'share'],
+  ['shared-in', 'Shared', 'users'],
+  ['photos', 'Photos', 'image'],
   ['trash', 'Deleted files', 'trash'],
 ];
+// Pages that mark another page's entry: "By you" is the Shared page too.
+const NAV_ALIAS = { 'shared-out': 'shared-in', 'shared-links': 'shared-in' };
 
 let main;
 let nav;
@@ -479,15 +490,27 @@ function renderShell() {
   search = h('input', { type: 'search', placeholder: t('Search your files'), 'aria-label': t('Search files'), enterkeyhint: 'search', onkeydown: (e) => {
     if (e.key === 'Enter' && search.value.trim()) navigate(`/search?q=${encodeURIComponent(search.value.trim())}`);
   } });
-  // The rail: the mark, the places, then Settings and the storage meter at the foot. (Administration is in the
-  // account menu, for administrators only.)
-  nav = h('nav', { class: 'sidebar', id: 'sidebar', 'aria-label': t('Main'), onclick: (e) => { if (e.target.closest('a')) setNavOpen(false); } },
-    h('a', { class: 'rail-brand', href: '/' }, h('img', { class: 'mark', src: '/favicon.svg', alt: '', width: 32, height: 32 }), 'Cloudy'),
-    h('ul', {}, NAV.map((item) => item === '-' ? h('li', { class: 'sep', role: 'presentation' }) : h('li', {},
-      h('a', { href: `/${item[0]}`, 'data-view': item[0] }, icon(item[2]), h('span', {}, t(item[1])))))),
+  // The sidebar: the mark, the places, then Settings, Administration (administrators only) and the storage meter at
+  // the foot.
+  // Administration has its own sidebar in the same place (body.admin-mode shows it instead of the files one).
+  const adminNav = ctx.me.isAdmin === true && h('div', { class: 'admin-nav' },
+    h('a', { class: 'rail-brand', href: '/admin' }, h('img', { class: 'mark', src: '/favicon.svg', alt: '', width: 30, height: 30 }),
+      h('span', {}, h('span', {}, 'Cloudy', h('span', { class: 'light' }, ' Admin')), h('small', { dir: 'ltr' }, location.host))),
+    h('ul', {}, ADMIN_PAGES.map(([key, label, ic]) => h('li', {},
+      h('a', { href: key ? `/admin/${key}` : '/admin', 'data-view': `admin/${key}` }, icon(ic), h('span', {}, t(label)))))),
     h('div', { class: 'grow' }),
-    h('ul', {}, h('li', {}, h('a', { href: '/settings', 'data-view': 'settings' }, icon('settings'), h('span', {}, t('Settings'))))),
-    usageLine = h('div', { class: 'usage' }),
+    h('ul', { class: 'back' }, h('li', {}, h('a', { href: '/files', 'data-view': 'back' }, icon('left'), h('span', {}, t('Back to files'))))));
+  nav = h('nav', { class: 'sidebar', id: 'sidebar', 'aria-label': t('Main'), onclick: (e) => { if (e.target.closest('a')) setNavOpen(false); } },
+    adminNav, h('div', { class: 'files-nav' },
+    h('a', { class: 'rail-brand', href: '/' }, h('img', { class: 'mark', src: '/favicon.svg', alt: '', width: 30, height: 30 }), 'Cloudy'),
+    h('button', { class: 'btn primary side-new', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => showMenu(e.currentTarget, addMenu(ctx)) }, icon('plus'), h('span', {}, t('New'))),
+    h('ul', {}, NAV.map((item) => item === '-' ? h('li', { class: 'sep', role: 'presentation' }) : h('li', {},
+      h('a', { href: item[0] === 'home' ? '/' : `/${item[0]}`, 'data-view': item[0] }, icon(item[2]), h('span', {}, t(item[1])))))),
+    h('div', { class: 'grow' }),
+    h('ul', {},
+      h('li', {}, h('a', { href: '/settings', 'data-view': 'settings' }, icon('settings'), h('span', {}, t('Settings')))),
+      ctx.me.isAdmin === true && h('li', {}, h('a', { class: 'side-admin', href: '/admin', 'data-view': 'admin/' }, icon('shield'), h('span', {}, t('Administration'))))),
+    usageLine = h('div', { class: 'usage' })),
   );
   showUsage();
   main = h('main', { class: 'content', id: 'content', tabindex: -1 });
@@ -495,8 +518,10 @@ function renderShell() {
     menuToggle = h('button', { class: 'icon-btn menu-toggle', 'aria-label': t('Toggle menu'), 'aria-controls': 'sidebar', 'aria-expanded': 'false',
       onclick: () => setNavOpen(!document.body.classList.contains('nav-open')) }, icon('menu')),
     h('div', { class: 'search', role: 'search' }, icon('search'), search, h('kbd', { title: t('Press / to search'), 'aria-hidden': 'true' }, '/')),
+    h('div', { class: 'topbar-title' }),
     h('div', { class: 'topbar-end' },
-      h('button', { class: 'avatar-btn', 'aria-label': t('Account menu'), 'aria-haspopup': 'menu', onclick: (e) => accountMenu(e.currentTarget) }, avatar(ctx.me))),
+      transfersButton(),
+      h('button', { class: 'avatar-btn', 'aria-label': t('Account menu'), 'aria-haspopup': 'menu', onclick: (e) => accountMenu(e.currentTarget) }, avatar(ctx.me, 'sm'), icon('chevronDown'))),
   );
   // Phones: the rail is a drawer over the page; a tap beside it closes it.
   const scrim = h('div', { class: 'nav-scrim', 'aria-hidden': 'true', onclick: () => setNavOpen(false) });
@@ -504,9 +529,33 @@ function renderShell() {
 }
 
 /**
- * The account menu: who is signed in (name and username; opens Settings), Administration for administrators only,
- * and Log out. Whether the entry is shown is a convenience: the server refuses every administration request from
- * anyone else.
+ * Transfers: a ring in the top bar while uploads are listed. It fills as the bytes go out, shows how many files are
+ * still going, and opens or puts away the uploads list under it.
+ */
+let stopWatching;
+function transfersButton() {
+  const count = h('span', { class: 'tr-count' });
+  const btn = h('button', { class: 'transfers-btn', hidden: true, 'aria-haspopup': 'true', 'aria-expanded': 'false',
+    onclick: () => showTransfers(btn.getAttribute('aria-expanded') !== 'true') }, h('span', { class: 'tr-ring', 'aria-hidden': 'true' }, icon('upload')), count);
+  stopWatching?.();
+  stopWatching = watchTransfers((s) => {
+    btn.hidden = !s.shown;
+    const pct = s.total ? Math.min(100, Math.round((s.sent / s.total) * 100)) : 100;
+    btn.style.setProperty('--p', `${s.active ? pct : 100}%`);
+    btn.classList.toggle('busy', s.active > 0 && !s.paused);
+    btn.classList.toggle('paused', !!s.paused);
+    count.textContent = s.active ? String(s.active) : '';
+    count.hidden = !s.active;
+    btn.setAttribute('aria-expanded', String(s.open));
+    btn.setAttribute('aria-label', s.paused ? t('Uploads: {n} paused, {p} %', { n: s.active, p: pct }) : s.active ? t('Uploads: {n} going, {p} %', { n: s.active, p: pct }) : t('Uploads: done'));
+    btn.title = btn.getAttribute('aria-label');
+  });
+  return btn;
+}
+
+/**
+ * The account menu: who is signed in (name and username; opens Settings), and Log out. Administration is in the
+ * sidebar, for administrators only (a convenience: the server refuses every administration request from anyone else).
  */
 function accountMenu(anchor) {
   const me = ctx.me;
@@ -516,8 +565,6 @@ function accountMenu(anchor) {
   showMenu(anchor, [
     { label, cls: 'account-head', onclick: () => navigate('/settings'),
       content: [avatar(me), h('span', { class: 'who' }, h('strong', { dir: 'auto' }, name), h('small', { dir: 'auto' }, me.id)), icon('right')] },
-    me.isAdmin === true && '-',
-    me.isAdmin === true && { label: t('Administration'), icon: 'shield', onclick: () => navigate('/admin') },
     '-',
     { label: t('Log out'), icon: 'logout', onclick: logOut },
   ], { className: 'account', label: t('Account') });
@@ -558,6 +605,9 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.body.classList.contains('nav-open') && !document.querySelector('dialog[open], .menu')) {
     setNavOpen(false);
     menuToggle?.focus();
+  } else if (e.key === 'Escape' && document.querySelector('.upload-panel.popover:not(.folded)') && !document.querySelector('dialog[open], .menu')) {
+    showTransfers(false);
+    document.querySelector('.transfers-btn')?.focus();
   }
 });
 
@@ -587,7 +637,8 @@ async function route({ refresh = false, scrollTo = null, quiet = false } = {}) {
     // another page. The viewer is not one of these: Back closes it by itself (viewer.js).
     document.querySelectorAll('dialog.modal[open]').forEach((d) => d.close());
   }
-  markNav(view);
+  markNav(view, arg);
+  document.body.classList.toggle('admin-mode', view === 'admin' && ctx.me.isAdmin === true);
   if (search && view !== 'search' && !refresh) search.value = '';
   if (!refresh) setDropTarget(null);
   const slot = h('div', { class: 'view' });
@@ -606,10 +657,13 @@ async function route({ refresh = false, scrollTo = null, quiet = false } = {}) {
     switch (view) {
       // Only a numeric id goes into the API path (a crafted "/files/%2e%2e" would otherwise point the request elsewhere).
       case 'files': await renderFolder(slot, /^\d+$/.test(arg) ? arg : ctx.me.rootId, ctx); break;
+      case 'home': await renderHome(slot, ctx); break;
+      case 'photos': await renderPhotos(slot, ctx); break;
       case 'recent': await renderRecent(slot, ctx); break;
       case 'favorites': await renderFavorites(slot, ctx); break;
       case 'shared-in': await renderSharedIn(slot, ctx); break;
       case 'shared-out': await renderSharedOut(slot, ctx); break;
+      case 'shared-links': await renderSharedLinks(slot, ctx); break;
       case 'search': {
         const query = new URLSearchParams(location.search).get('q') ?? '';
         if (search && document.activeElement !== search) search.value = query;
@@ -623,14 +677,15 @@ async function route({ refresh = false, scrollTo = null, quiet = false } = {}) {
         notFound = true;
         slot.replaceChildren(h('div', { class: 'empty', role: 'alert' }, icon('cloud'), h('h1', { class: 'view-title' }, t('Page not found')),
           h('p', { class: 'muted' }, t('This address does not exist in Cloudy.')),
-          h('a', { class: 'btn primary', href: '/' }, icon('folder'), t('Go to Files'))));
+          h('a', { class: 'btn primary', href: '/files' }, icon('folder'), t('Go to My files'))));
         break;
     }
     if (seq === routeSeq) {
       if (place) restorePlace(main, place);
       else if (scrollTo != null) restoreScroll(scrollTo);
-      const label = view === 'admin' ? t('Administration') : nav.querySelector('a.active span:not(.icon)')?.textContent;
-      document.title = `${notFound ? t('Page not found') : label || t('Files')} – Cloudy`;
+      // Administration pages set their own title (admin.js).
+      const label = nav.querySelector('.files-nav a.active span:not(.icon)')?.textContent;
+      if (view !== 'admin') document.title = `${notFound ? t('Page not found') : label || t('My files')} – Cloudy`;
       // Keyboard and screen-reader users start at the new page's content (focus was left on the clicked link,
       // or fell back to the page when the link was replaced).
       if (!refresh && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) main.focus({ preventScroll: true });
@@ -675,7 +730,7 @@ window.addEventListener('popstate', async () => {
 window.addEventListener('cloudy:navigate', () => route());
 // Links to the app's own pages open in place; a Ctrl/⌘/Shift/middle click still opens a new tab or window
 // (the server answers those addresses with the app too).
-const APP_LINK = /^\/(files|recent|favorites|shared-in|shared-out|search|trash|settings|admin)?(\/|$)/;
+const APP_LINK = /^\/(home|photos|files|recent|favorites|shared-in|shared-out|shared-links|search|trash|settings|admin)?(\/|$)/;
 document.addEventListener('click', (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !ctx.me) return;
   const a = e.target.closest?.('a[href]');
@@ -727,6 +782,15 @@ async function reauthenticate() {
   }
 }
 
+window.addEventListener('cloudy:two-step', () => {
+  if (!ctx.me || ctx.me.twoStepRequired) return;
+  stopLiveUpdates();
+  document.body.classList.remove('nav-open', 'admin-mode');
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  ctx.me.twoStepRequired = true;
+  renderTwoStepRequired();
+});
+
 window.addEventListener('cloudy:unauthorized', () => {
   if (!ctx.me) return;
   if (document.querySelector('dialog.viewer[data-dirty="true"]')) return void reauthenticate();
@@ -764,6 +828,28 @@ function start() {
     try { notice = sessionStorage.getItem('cloudy-notice'); sessionStorage.removeItem('cloudy-notice'); } catch { /* storage unavailable */ }
     return notice === 'deleted' ? renderLogin(t('Your account was deleted.'), true) : renderLogin();
   });
+}
+
+/** Administration requires two-step verification for this account and it is not on yet. */
+function renderTwoStepRequired() {
+  document.title = t('Set up two-step verification – Cloudy');
+  const setUp = h('button', { class: 'btn primary block', type: 'button', onclick: async () => {
+    setUp.disabled = true;
+    try {
+      if (await turnOnTwoStep()) {
+        toast(t('Two-step verification is on'));
+        await refreshMe();
+        return;
+      }
+    } catch (e) { showError(e); }
+    setUp.disabled = false;
+  } }, icon('lock'), t('Set up two-step verification'));
+  authCard(
+    h('h2', { class: 'card-title' }, t('Set up two-step verification')),
+    h('p', { class: 'card-lead' }, t('The administrator of this server asks {name} to sign in with a code from an authenticator app as well as the password. It takes a minute: you need the app on your phone.',
+      { name: ctx.me.displayName || ctx.me.id })),
+    setUp,
+    h('button', { class: 'btn ghost block', type: 'button', onclick: logOut }, icon('logout'), t('Log out')));
 }
 
 /** The server did not answer the first request: the address stays, "Try again" starts the app once more. */

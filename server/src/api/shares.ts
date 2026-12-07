@@ -10,6 +10,8 @@ import { sendThumbnail, thumbnailsAvailable } from '../thumbs.ts';
 import { validTimeZone, zonedToUtc } from '../timezones.ts';
 import { notifyShare } from '../mail.ts';
 import { startUpload } from './files.ts';
+import { checkLinkRules, sharingPolicy } from '../policy.ts';
+import { logEvent } from '../activity.ts';
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
 type Wrap = (h: Authed) => (ctx: Ctx) => Promise<void>;
@@ -116,21 +118,37 @@ export function registerShares(r: Router, authed: Wrap) {
     if (shareWith && (await one(`SELECT 1 FROM shares WHERE node_id = $1 AND type = $2 AND share_with = $3`, [node.id, type, shareWith]))) {
       throw new HttpError(409, 'Already shared');
     }
+    const canEdit = !!b.canEdit && (type !== 'link' || node.is_dir);
+    const expires = type === 'link' ? parseExpiry(b.expiresAt, user.timezone) : null;
+    // Administration → Sharing: links may be off, need a password or an expiry date, or take no uploads.
+    if (type === 'link') checkLinkRules({ hasPassword: typeof b.password === 'string' && !!b.password, expiresAt: expires, canEdit, isNew: true });
     const pw = typeof b.password === 'string' && b.password ? await hashPassword(linkPassword(b.password)) : null;
     const s = await one<Share>(
       `INSERT INTO shares (node_id, owner, type, share_with, can_edit, token, password_hash, expires_at, label)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-      [node.id, user.id, type, shareWith, !!b.canEdit && (type !== 'link' || node.is_dir), token,
+      [node.id, user.id, type, shareWith, canEdit, token,
        // Expiry is a link feature (checked in loadLink); user/group shares never expire, so none is stored for them.
-       type === 'link' ? pw : null, type === 'link' ? parseExpiry(b.expiresAt, user.timezone) : null, String(b.label ?? '').slice(0, 100)],
+       type === 'link' ? pw : null, expires, String(b.label ?? '').slice(0, 100)],
     );
-    if (shareWith) await notifyShare(req, user, node.id, type, shareWith);
+    // `notify: false` = the sharer unticked "Email people when I add them".
+    if (shareWith && b.notify !== false) await notifyShare(req, user, node.id, type, shareWith);
     json(res, shareJson((await one<Share>(`${SHARE_ROW} WHERE s.id = $1`, [s!.id]))!), 201);
   }));
 
   r.patch('/api/shares/:id', authed(async ({ req, res, params }, user) => {
     const s = await ownShare(user, params.id);
     const b = await readJson(req);
+    if (s.type === 'link') {
+      // The sharing rules apply to what this change sets (a label can still be changed on a link made before a rule).
+      const p = sharingPolicy();
+      if (!p.publicLinks) throw new HttpError(403, 'Public links are turned off on this server');
+      if (b.canEdit === true && !p.uploadLinks) throw new HttpError(403, 'Links that take uploads are turned off on this server');
+      if ('password' in b && !b.password && p.requirePassword) throw new HttpError(400, 'Links on this server need a password');
+      if ('expiresAt' in b) {
+        const expires = parseExpiry(b.expiresAt, user.timezone);
+        checkLinkRules({ hasPassword: true, expiresAt: expires, canEdit: false, isNew: false });
+      }
+    }
     if (typeof b.canEdit === 'boolean') {
       // Same rule as when the share is created: a link to a single file is always read-only (nothing to upload into).
       const allowed = s.type !== 'link' || !!(await F.getNode(s.node_id))?.is_dir;
@@ -186,6 +204,9 @@ export function registerShares(r: Router, authed: Wrap) {
     for (const s of rows) {
       const node = (await F.getNode(s.node_id))!;
       const [nj] = await F.toJson([node], user.id);
+      // Its folder's name ("" = the owner's top folder), for the Links list.
+      const parent = node.parent_id ? await F.getNode(node.parent_id) : null;
+      (nj as any).location = parent && parent.parent_id ? parent.name : '';
       out.push({ ...shareJson(s), node: nj });
     }
     json(res, out);
@@ -197,13 +218,24 @@ export function registerShares(r: Router, authed: Wrap) {
   const cookieValue = (s: Share) => sign(`${s.id}:${s.password_hash}`);
 
   async function loadLink(token: string): Promise<Share> {
+    // Administration → Sharing → Public links off: every link stops working until they are on again.
+    if (!sharingPolicy().publicLinks) throw new HttpError(404, 'Links are turned off on this server');
     const s = await one<Share>(
       `SELECT * FROM shares WHERE token = $1 AND type = 'link' AND (expires_at IS NULL OR expires_at > now())
           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = shares.owner AND u.disabled)`,
       [token],
     );
     const node = s && (await F.getNode(s.node_id));
-    if (!s || !node || (await F.ancestors(node.id)).some((n) => n.deleted_at)) throw new HttpError(404, 'This link does not exist or has expired');
+    if (!s || !node || (await F.ancestors(node.id)).some((n) => n.deleted_at)) {
+      // A link that only ran out says so, with the day (the visitor has its address, so this tells them nothing new);
+      // anything else (deleted, wrong address, owner disabled) stays the same answer for all.
+      const old = !s ? await one<{ expires_at: Date }>(
+        `SELECT expires_at FROM shares WHERE token = $1 AND type = 'link' AND expires_at <= now()
+            AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = shares.owner AND u.disabled)`, [token]) : null;
+      throw new HttpError(404, 'This link does not exist or has expired', old ? { expired: true, expiredAt: old.expires_at } : undefined);
+    }
+    // Upload links off: the link still shows its files, it only takes nothing.
+    if (s.can_edit && !sharingPolicy().uploadLinks) s.can_edit = false;
     return s;
   }
 
