@@ -15,9 +15,15 @@ final class Uploads {
         let id = UUID()
         let name: String
         let parentId: Int64
+        /// The file's size on this iPhone (known before anything is sent).
+        var size: Int64 = 0
         var sent: Int64 = 0
         var total: Int64 = 0
         var error: String?
+        /// Waiting for its turn (at most `limit` requests run at once).
+        var waiting = true
+        /// A failed upload whose copy is still here: "Try Again" sends it again.
+        var canRetry = false
         var fraction: Double { total > 0 ? Double(sent) / Double(total) : 0 }
     }
 
@@ -39,7 +45,7 @@ final class Uploads {
         let parentId: Int64
         let size: Int64
         let deleteAfter: Bool
-        let bg: BackgroundTask
+        var bg: BackgroundTask
         var single = false
     }
 
@@ -59,6 +65,8 @@ final class Uploads {
 
     private var queue: [Item] = []
     private var runs: [UUID: Run] = [:]
+    /// Failed uploads, kept with their copy until they are tried again or dismissed (More → Transfers).
+    private var failed: [UUID: Item] = [:]
     private var pumpSoon: Task<Void, Never>?
 
     /// Counts a batch as finished once nothing has been uploading for a moment: the photos of one pick start one
@@ -77,12 +85,22 @@ final class Uploads {
     /// Uploads `file` (a local copy this class may delete afterwards) into `parentId`.
     @MainActor
     func start(_ file: URL, name: String, parentId: Int64, deleteAfter: Bool = true) {
-        let job = Job(name: name, parentId: parentId)
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let job = Job(name: name, parentId: parentId, size: size)
         jobs.append(job)
+        queue.append(Item(id: job.id, file: file, name: name, parentId: parentId, size: size, deleteAfter: deleteAfter,
+                          bg: Self.backgroundTime()))
+        pumpShortly()
+    }
+
+    private static func backgroundTime() -> BackgroundTask {
         let bg = BackgroundTask()
         bg.id = UIApplication.shared.beginBackgroundTask(withName: "upload") { bg.end() }
-        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-        queue.append(Item(id: job.id, file: file, name: name, parentId: parentId, size: size, deleteAfter: deleteAfter, bg: bg))
+        return bg
+    }
+
+    @MainActor
+    private func pumpShortly() {
         // A moment's wait lets the files of one pick or import, which arrive one after the other, travel together.
         guard pumpSoon == nil else { return }
         pumpSoon = Task { @MainActor in
@@ -113,6 +131,8 @@ final class Uploads {
                 }
             }
             running += 1
+            let ids = Set(group.map(\.id))
+            for i in jobs.indices where ids.contains(jobs[i].id) { jobs[i].waiting = false }
             if group.count > 1 { sendBatch(group) } else { sendSingle(first) }
         }
     }
@@ -124,18 +144,20 @@ final class Uploads {
         run.task = Task {
             do {
                 // keepBoth: a file that already has this name stays; the upload used to replace it without a question.
-                try await API.shared.upload(item.parentId, name: item.name, file: item.file, keepBoth: true) { sent, total in
+                let node = try await API.shared.upload(item.parentId, name: item.name, file: item.file, keepBoth: true) { sent, total in
                     DispatchQueue.main.async { self.update(item.id) { $0.sent = sent; $0.total = total } }
                 }
-                stored([item])
+                stored([(item, node)])
+                done(item)
             } catch is CancellationError {
                 jobs.removeAll { $0.id == item.id } // cancelled by the user
+                done(item)
             } catch let e as URLError where e.code == .cancelled {
                 jobs.removeAll { $0.id == item.id }
+                done(item)
             } catch {
-                update(item.id) { $0.error = errorText(error) }
+                fail(item, error)
             }
-            done(item)
             ended(run)
         }
     }
@@ -160,13 +182,13 @@ final class Uploads {
                         }
                     }
                 }
-                var ok: [Item] = []
+                var ok: [(Item, Int64?)] = []
                 var again: [Item] = []
                 for (item, result) in zip(items, results) {
                     switch result {
-                    case .stored: ok.append(item)
+                    case .stored(let node): ok.append((item, node))
                     case .failed(let e):
-                        if !run.dismissed.contains(item.id) { update(item.id) { $0.error = errorText(e) } }
+                        if !run.dismissed.contains(item.id) { fail(item, e); continue }
                     case .resend:
                         // The answer was lost and this file isn't on the server: it goes again, on its own.
                         if !run.dismissed.contains(item.id) { again.append(item); continue }
@@ -183,10 +205,7 @@ final class Uploads {
                     requeue(items.filter { !run.dismissed.contains($0.id) }, single: false)
                 } else if let api, [401, 403, 507].contains(api.status) {
                     // The same for every file of it (signed out, no right to the folder, server full): show it on each.
-                    for item in items where !run.dismissed.contains(item.id) {
-                        update(item.id) { $0.error = errorText(api) }
-                        done(item)
-                    }
+                    for item in items where !run.dismissed.contains(item.id) { fail(item, api) }
                 } else {
                     // Network error, server error, older server (404), refused as a whole: send them one by one,
                     // so nothing is lost.
@@ -198,20 +217,55 @@ final class Uploads {
         }
     }
 
-    /// Files that reached the server: gone from the list, their folders reload.
+    /// Files that reached the server (with their new id when the answer named it): gone from the list, noted in
+    /// Transfers, their folders reload.
     @MainActor
-    private func stored(_ items: [Item]) {
+    private func stored(_ items: [(Item, Int64?)]) {
         guard !items.isEmpty else { return }
-        let ids = Set(items.map(\.id))
+        let ids = Set(items.map(\.0.id))
         jobs.removeAll { ids.contains($0.id) }
+        for (item, node) in items { Transfers.shared.uploaded(name: item.name, bytes: item.size, nodeId: node) }
         batchMayBeDone()
-        NotificationCenter.default.post(name: .cloudyChange, object: ChangeEvent(folders: Array(Set(items.map(\.parentId)))))
+        NotificationCenter.default.post(name: .cloudyChange, object: ChangeEvent(folders: Array(Set(items.map(\.0.parentId)))))
+    }
+
+    /// An upload that failed: it stays in the list with the reason; its copy stays too, for "Try Again".
+    @MainActor
+    private func fail(_ item: Item, _ error: Error) {
+        let canRetry = FileManager.default.fileExists(atPath: item.file.path)
+        update(item.id) { $0.error = errorText(error); $0.waiting = false; $0.canRetry = canRetry }
+        if canRetry { failed[item.id] = item } else { done(item) }
+        item.bg.end()
+    }
+
+    /// Sends a failed upload again (More → Transfers), on its own and at the end of the queue.
+    @MainActor
+    func retry(_ id: UUID) {
+        guard var item = failed.removeValue(forKey: id) else { return }
+        guard FileManager.default.fileExists(atPath: item.file.path) else {
+            update(id) { $0.canRetry = false }
+            return
+        }
+        update(id) { $0.error = nil; $0.canRetry = false; $0.sent = 0; $0.total = 0; $0.waiting = true }
+        item.bg = Self.backgroundTime()
+        item.single = true
+        queue.append(item)
+        pumpShortly()
+    }
+
+    /// Signing out: uploads that failed go with their copies (they belong to the account). Running ones end by
+    /// themselves (the server no longer accepts the token).
+    @MainActor
+    func signedOut() {
+        for item in failed.values { done(item) }
+        failed = [:]
+        jobs.removeAll { $0.error != nil }
     }
 
     /// Puts files back at the front of the queue, in their order, with their progress reset.
     @MainActor
     private func requeue(_ items: [Item], single: Bool) {
-        for item in items { update(item.id) { $0.sent = 0; $0.total = 0 } }
+        for item in items { update(item.id) { $0.sent = 0; $0.total = 0; $0.waiting = true } }
         queue.insert(contentsOf: items.map { var i = $0; if single { i.single = true }; return i }, at: 0)
     }
 
@@ -250,6 +304,8 @@ final class Uploads {
                 if !run.control.everythingSent { run.task?.cancel() }
             }
         } else {
+            // A failed one: its kept copy goes too.
+            if let item = failed.removeValue(forKey: id) { done(item) }
             jobs.removeAll { $0.id == id }
         }
     }

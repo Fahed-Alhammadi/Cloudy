@@ -240,10 +240,11 @@ final class API: @unchecked Sendable {
 
     // MARK: transfer
 
-    /// Downloads a file (folders come as ZIP) to `dest`, replacing it.
-    func download(_ id: Int64, to dest: URL) async throws {
+    /// Downloads a file (folders come as ZIP) to `dest`, replacing it. `began`: handed the request's task as soon as it
+    /// exists (any thread), so Transfers can show how far it got and cancel it.
+    func download(_ id: Int64, to dest: URL, began: (@Sendable (URLSessionTask) -> Void)? = nil) async throws {
         let req = try request("GET", "/api/nodes/\(id)/download")
-        let (tmp, res) = try await http.download(for: req)
+        let (tmp, res) = try await http.download(for: req, delegate: began.map(TaskBegan.init))
         if let h = res as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
             // (What was downloaded is the error's body: small when it is the server's.)
             let size = (try? tmp.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
@@ -507,6 +508,13 @@ final class API: @unchecked Sendable {
             if let match { taken.insert(match.id) }
             return match?.id
         }
+    }
+
+    /// Hands a request's task to `began` when it is created (a download's progress and cancel button in Transfers).
+    private final class TaskBegan: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let began: @Sendable (URLSessionTask) -> Void
+        init(_ began: @escaping @Sendable (URLSessionTask) -> Void) { self.began = began }
+        func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { began(task) }
     }
 
     /// Reports how much of a request body went out (the batch upload's progress).

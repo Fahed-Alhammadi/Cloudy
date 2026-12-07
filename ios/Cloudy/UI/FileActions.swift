@@ -351,7 +351,7 @@ private struct SelectionModifier: ViewModifier {
             .toolbar {
                 if actions.selecting {
                     ToolbarItem(placement: .principal) {
-                        Text("\(actions.selection.count) selected").font(.headline)
+                        Text("\(actions.selection.count) Selected").font(.headline)
                             .contentTransition(.numericText())
                             .animation(.snappy(duration: 0.2), value: actions.selection.count)
                     }
@@ -365,22 +365,13 @@ private struct SelectionModifier: ViewModifier {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { actions.endSelection() }
                     }
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button { actions.exportMany(chosen) } label: { Label("Send to…", systemImage: "square.and.arrow.up") }
-                        Spacer()
-                        Button { actions.transferring = FileActions.Transfer(nodes: modifiable, copy: false) } label: { Label("Move", systemImage: "folder") }
-                            .disabled(modifiable.isEmpty)
-                        Spacer()
-                        Button { actions.transferring = FileActions.Transfer(nodes: chosen, copy: true) } label: { Label("Copy", systemImage: "doc.on.doc") }
-                        Spacer()
-                        Button {
-                            actions.runEach(chosen.filter { !$0.isFavorite }, counting: \.starred) { try await API.shared.setFavorite($0.id, true) }
-                        } label: { Label("Add to favorites", systemImage: "star") }
-                        Spacer()
-                        Button(role: .destructive) { actions.trash(modifiable) } label: { Label("Delete", systemImage: "trash") }
-                            .tint(.red)
-                            .disabled(modifiable.isEmpty)
-                    }
+                }
+            }
+            // The actions for the ticked files (board 04), where the tab bar was.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if actions.selecting {
+                    SelectionBar(actions: actions, chosen: chosen, modifiable: modifiable)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .toolbar(actions.selecting ? .hidden : .automatic, for: .tabBar)
@@ -392,6 +383,58 @@ private struct SelectionModifier: ViewModifier {
             .onDisappear { if actions.selecting { actions.endSelection() } }
             // A tick per file while selecting; ending the selection (which clears it) stays silent.
             .sensoryFeedback(trigger: actions.selection) { _, _ in actions.selecting ? .selection : nil }
+    }
+}
+
+/// The bar at the bottom while selecting: Send, Move, Copy, Favorite and Delete, each an icon over its name. Move and
+/// Delete only take the files the user may change here; a button with nothing to act on is dimmed.
+private struct SelectionBar: View {
+    let actions: FileActions
+    let chosen: [FileNode]
+    let modifiable: [FileNode]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 0) {
+            item("Send", "square.and.arrow.up", enabled: chosen.contains { !$0.isDir }) { actions.exportMany(chosen) }
+            item("Move", "folder", enabled: !modifiable.isEmpty) {
+                actions.transferring = FileActions.Transfer(nodes: modifiable, copy: false)
+            }
+            item("Copy", "doc.on.doc", enabled: !chosen.isEmpty) {
+                actions.transferring = FileActions.Transfer(nodes: chosen, copy: true)
+            }
+            item("Favorite", "star", enabled: chosen.contains { !$0.isFavorite }) {
+                actions.runEach(chosen.filter { !$0.isFavorite }, counting: \.starred) { try await API.shared.setFavorite($0.id, true) }
+            }
+            item("Delete", "trash", tint: CloudyColor.dangerText, enabled: !modifiable.isEmpty) { actions.trash(modifiable) }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
+        .background {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Theme.cell)
+                .shadow(color: .black.opacity(0.10), radius: 16, y: 4)
+        }
+        .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Theme.separator.opacity(0.6), lineWidth: 0.5) }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // five buttons side by side; VoiceOver reads their names anyway
+    }
+
+    private func item(_ title: LocalizedStringKey, _ symbol: String, tint: Color = Theme.text, enabled: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.title3).frame(height: 26)
+                Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
     }
 }
 
@@ -468,59 +511,45 @@ struct FileRow: View {
     }
 }
 
-/// A grid tile with an image thumbnail (or the file's icon on its type's tint), like Android's NodeGrid.
+/// A grid tile (board 04): the picture's thumbnail or the file's type icon, the name under it and its size (a folder:
+/// how many items when the server says, else its day). While selecting, a round check sits at the icon's corner and a
+/// ticked tile gets a light blue ground; otherwise the same corner holds the "⋯" button.
 struct FileTile: View {
     let node: FileNode
     let actions: FileActions
     @State private var image: UIImage?
-    @ScaledMetric(relativeTo: .caption) private var glyph: CGFloat = 40 // tiles widen with the text size, the icon follows
+    @ScaledMetric(relativeTo: .caption) private var box: CGFloat = 72 // the icon's room; grows with the text under it
     /// The server makes thumbnails of pictures and PDFs (1.19+): read from the account, so tiles follow when it loads.
     private var serverThumbs: Bool { Session.shared.user?.thumbnails == true }
 
     var body: some View {
-        let pinned = Offline.shared.isPinned(node.id)
-        let tile = VStack(spacing: 6) {
-            Theme.tile
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    if let image {
-                        Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
-                    } else {
-                        Image(fileKind(node).asset).resizable().scaledToFit().frame(width: min(glyph * 1.3, 72))
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(alignment: .topLeading) {
-                    HStack(spacing: 3) {
-                        if node.isFavorite {
-                            Image(systemName: "star.fill").foregroundStyle(TypeColor.favorite)
-                                .transition(.scale(scale: 0.2).combined(with: .opacity))
-                        }
-                        if pinned { OfflineMark().transition(.scale(scale: 0.2).combined(with: .opacity)) }
-                        if node.shared == true { Image(systemName: "person.2.fill").foregroundStyle(.secondary) }
-                    }
-                    .font(.caption2)
-                    .padding(5)
-                    // On a photo the marks need their own ground to stay readable.
-                    .background { if image != nil && (node.isFavorite || pinned || node.shared == true) { Capsule().fill(.regularMaterial) } }
-                    .padding(4)
-                    .animation(.spring(duration: 0.35, bounce: 0.45), value: node.isFavorite)
-                    .animation(.spring(duration: 0.35, bounce: 0.45), value: pinned)
-                }
-            Text(node.name)
-                .font(.caption)
-                .foregroundStyle(Theme.text)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-        }
-        .contentShape(Rectangle())
         let isSelected = actions.selection.contains(node.id)
+        let tile = VStack(spacing: 8) {
+            art(isSelected: isSelected)
+            VStack(spacing: 2) {
+                (Text(node.name)
+                 + (node.isFavorite ? Text(verbatim: " ") + Text(Image(systemName: "star.fill")).foregroundStyle(TypeColor.favorite) : Text(verbatim: ""))
+                 + (Offline.shared.isPinned(node.id) ? Text(verbatim: " ") + Text(Image(systemName: "arrow.down.circle.fill")).foregroundStyle(Color.accentColor) : Text(verbatim: "")))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                Text(detail).font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 10)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(isSelected ? CloudyColor.selected : Color.clear)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         Group {
             if actions.selecting {
                 Button {
                     if isSelected { actions.selection.remove(node.id) } else { actions.selection.insert(node.id) }
-                } label: { tile.opacity(isSelected ? 1 : 0.7).scaleEffect(isSelected ? 0.94 : 1) }
+                } label: { tile }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             } else if let route = node.route(canEdit: actions.canEditContent(node)) {
                 NavigationLink(value: route) { tile }
@@ -530,26 +559,63 @@ struct FileTile: View {
         }
         .buttonStyle(.plain)
         .contextMenu { if !actions.selecting { actions.menu(for: node) } }
-        .overlay(alignment: .topTrailing) {
-            if actions.selecting {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(isSelected ? Color.white : Color.secondary, isSelected ? Color.solidAccent : Color.clear)
-                    .background(Circle().fill(.regularMaterial).opacity(isSelected ? 0 : 1))
-                    .contentTransition(.symbolEffect(.replace))
-                    .padding(6)
-                    .allowsHitTesting(false)
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
-            } else {
-                ActionsButton(node: node, actions: actions, circle: true)
-                    .transition(.opacity)
-            }
-        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: [node.name, detail].filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityValue(node.isFavorite ? Text("Favorite") : Text(verbatim: ""))
+        .accessibilityActions { if !actions.selecting { actions.menu(for: node) } }
         .animation(.snappy(duration: 0.2), value: isSelected)
         .task(id: "\(node.etag ?? "")|\(serverThumbs)") {
             guard Thumbnails.supports(node, server: serverThumbs) else { return }
             let loaded = await Thumbnails.shared.image(for: node, server: serverThumbs)
             withAnimation(.easeOut(duration: 0.2)) { image = loaded } // fades in over the icon instead of popping
         }
+    }
+
+    /// The thumbnail (a rounded picture, as wide as the tile) or the type icon, with the corner control.
+    @ViewBuilder
+    private func art(isSelected: Bool) -> some View {
+        if let image {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: box)
+                .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(alignment: .bottomTrailing) { corner(isSelected: isSelected).padding(4) }
+                .transition(.opacity)
+        } else {
+            Image(fileKind(node).asset).resizable().scaledToFit()
+                .frame(width: box * 0.85, height: box * 0.85)
+                .frame(height: box)
+                .overlay(alignment: .bottomTrailing) { corner(isSelected: isSelected).offset(x: 12, y: 2) }
+        }
+    }
+
+    @ViewBuilder
+    private func corner(isSelected: Bool) -> some View {
+        if actions.selecting {
+            ZStack {
+                Circle().fill(isSelected ? CloudyColor.primaryButton : Theme.cell)
+                Circle().strokeBorder(isSelected ? Color.white : CloudyColor.controlBorder, lineWidth: isSelected ? 2 : 1.5)
+                if isSelected {
+                    Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
+            .frame(width: 26, height: 26)
+            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.scale(scale: 0.5).combined(with: .opacity))
+        } else {
+            ActionsButton(node: node, actions: actions, circle: true)
+                .frame(width: 30, height: 30) // the button's 44 pt touch area reaches past the corner
+                .transition(.opacity)
+        }
+    }
+
+    /// "2.4 MB"; a folder: "12 items" when the server says how many, else its day.
+    private var detail: String {
+        if node.isDir { return node.items.map(formatItems) ?? node.modified.map { formatDay($0) } ?? "" }
+        return formatSize(node.bytes)
     }
 }

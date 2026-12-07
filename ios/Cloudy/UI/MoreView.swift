@@ -52,6 +52,13 @@ private struct MoreView: View {
                         SettingsLabel("Camera Backup", icon: "camera.fill", color: Theme.TileColor.blue)
                     }
                 }
+                NavigationLink(value: Route.transfers) {
+                    LabeledContent {
+                        Text(TransferSummary.current().text)
+                    } label: {
+                        SettingsLabel("Transfers", icon: "arrow.up.arrow.down", color: Theme.TileColor.green)
+                    }
+                }
                 NavigationLink(value: Route.offline) {
                     LabeledContent {
                         // Shown once copies take space; nothing while there are none.

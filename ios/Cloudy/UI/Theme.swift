@@ -130,23 +130,70 @@ extension View {
     /// Shows the screen's large title when it first appears. With the search field always shown (Home, Files), iOS 26+
     /// opens the tab the app starts on, and a tab's first visit, with the title already folded into the bar, as if the
     /// list had been scrolled; asking the bar to size itself once brings the large title back.
-    func largeTitleAtStart() -> some View {
-        background(LargeTitleFix().frame(width: 0, height: 0).accessibilityHidden(true))
+    /// `following`: a screen that swaps its scroll view (Files: list ↔ grid) passes what decides which one shows; the
+    /// navigation bar is pointed at the new one each time. Otherwise it kept following the scroll view that was gone:
+    /// the large title stayed over the files while they scrolled under it.
+    func largeTitleAtStart<Token: Equatable>(following token: Token) -> some View {
+        background(LargeTitleFix(token: AnyHashable(String(describing: token))).frame(width: 0, height: 0).accessibilityHidden(true))
     }
+
+    func largeTitleAtStart() -> some View { largeTitleAtStart(following: 0) }
 }
 
 private struct LargeTitleFix: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
+    let token: AnyHashable
+
+    func makeUIViewController(context: Context) -> Controller { Controller(token) }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.follow(token) }
 
     final class Controller: UIViewController {
         private var done = false
+        private var token: AnyHashable
+
+        init(_ token: AnyHashable) {
+            self.token = token
+            super.init(nibName: nil, bundle: nil)
+        }
+        required init?(coder: NSCoder) { fatalError("not used") }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            guard !done else { return }
-            done = true
-            navigationController?.navigationBar.sizeToFit()
+            if !done {
+                done = true
+                navigationController?.navigationBar.sizeToFit()
+            }
+            later()
+        }
+
+        func follow(_ new: AnyHashable) {
+            guard new != token else { return }
+            token = new
+            later()
+        }
+
+        /// SwiftUI sometimes builds a new controller when the scroll view is swapped (List ↔ ScrollView), so a new
+        /// one points the bar at the scroll view too, not only `follow`.
+        private func later() {
+            // Once the new scroll view is on screen (the old one has gone by then).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.attach() }
+        }
+
+        /// Points the bar (large title, and on iOS 26+ the edge effect) at the biggest scroll view of this screen.
+        private func attach() {
+            guard let page = navigationController?.topViewController, let root = page.view, root.window != nil else { return }
+            var best: UIScrollView?
+            var queue: [UIView] = [root]
+            while !queue.isEmpty {
+                let v = queue.removeFirst()
+                if let sv = v as? UIScrollView, !sv.isHidden, sv.bounds.width * sv.bounds.height > (best.map { $0.bounds.width * $0.bounds.height } ?? 0) {
+                    best = sv
+                    continue // a scroll view's own subviews are its content
+                }
+                queue.append(contentsOf: v.subviews)
+            }
+            guard let best else { return }
+            page.setContentScrollView(best, for: .top)
+            page.setContentScrollView(best, for: .bottom)
         }
     }
 }

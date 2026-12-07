@@ -143,6 +143,11 @@ final class Session {
         Task { await Thumbnails.shared.clear() }
         Task { await Avatars.shared.clear() }
         // Nothing is uploaded while signed out; the user's own sign-out also switches photo backup off.
-        MainActor.assumeIsolated { Backup.shared.signedOut(byUser: revoke) }
+        MainActor.assumeIsolated {
+            Backup.shared.signedOut(byUser: revoke)
+            // More → Transfers: the account's finished and failed transfers go.
+            Transfers.shared.clearAll()
+            Uploads.shared.signedOut()
+        }
     }
 }

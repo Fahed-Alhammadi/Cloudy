@@ -87,13 +87,24 @@ enum FileCache {
             try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.deletingLastPathComponent().path)
             return dest
         }
+        // Listed in More → Transfers while it runs (with its progress and a cancel button), and after it.
+        let shown = await Transfers.shared.downloadStarted(node)
         do {
-            try await API.shared.download(node.id, to: dest)
+            try await API.shared.download(node.id, to: dest) { task in
+                Task { @MainActor in Transfers.shared.downloadBegan(shown, task: task) }
+            }
+            await Transfers.shared.downloadEnded(shown, error: nil)
         } catch {
-            guard !node.isDir, serverUnreachable(error) else { throw error }
-            await Offline.shared.ready()
-            guard let kept = Offline.shared.savedCopy(node.id) else { throw error }
-            return kept
+            if !node.isDir, serverUnreachable(error) {
+                await Offline.shared.ready()
+                if let kept = Offline.shared.savedCopy(node.id) {
+                    // It opens from the copy kept offline: nothing failed as far as the user can tell.
+                    await Transfers.shared.downloadEnded(shown, error: CancellationError())
+                    return kept
+                }
+            }
+            await Transfers.shared.downloadEnded(shown, error: error)
+            throw error
         }
         // Older versions of this file (other etags) are not needed any more.
         let keep = dest.deletingLastPathComponent().lastPathComponent
