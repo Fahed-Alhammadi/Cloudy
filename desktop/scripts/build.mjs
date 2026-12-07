@@ -23,5 +23,4 @@ await build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'out/main.c
 await build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'out/preload.cjs' });
 cpSync('src/ui', 'out/ui', { recursive: true });
 cpSync('assets/icons', 'out/icons', { recursive: true });
-cpSync('../Website/logo.svg', 'out/ui/logo.svg');
 console.log('Built to out/');

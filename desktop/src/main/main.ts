@@ -1,16 +1,19 @@
 // Cloudy desktop: a tray (menu bar) app that keeps a local folder in sync with the user's Cloudy files, for one or
 // several accounts (each its own folder, by default ~/Cloudy/<username>, and its own sync engine).
 // The settings window (src/ui) talks to this process through the `cloudy` IPC channel (src/preload/preload.ts).
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, dialog, Notification, powerMonitor, net } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, ipcMain, shell, dialog, Notification, powerMonitor, net, screen } from 'electron';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { constants as fsc } from 'node:fs';
+import { copyFile, lstat, mkdir, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import { Api, ApiError, normalizeServer } from './api.ts';
 import { SyncEngine, stateFitsServer, type Status, type Activity, type Problem } from './sync.ts';
-import { loadSettings, saveSettings, encodeToken, decodeToken, loadState, saveState, clearState, weakTokenStorage, type Account, type Settings } from './store.ts';
-import { canonical, defaultFolder, folderIn, folderName, inside, needsMove, overlaps, runMove } from './accounts.ts';
+import { loadSettings, saveSettings, encodeToken, decodeToken, loadState, saveState, clearState, loadActivity, saveActivity, clearActivity, loadConflicts, saveConflicts, clearConflicts, weakTokenStorage, type Conflict, type Account, type Settings } from './store.ts';
+import { canonical, defaultFolder, folderIn, folderName, inside, needsMove, overlaps, runMove, speedOf, NOTIFY_DEFAULTS, type NotifyKind } from './accounts.ts';
+import { cleanRule } from './ignore.ts';
+import { uploadLimit, downloadLimit } from './throttle.ts';
 import { t } from './i18n.ts';
 import { Updater, type UpdateState } from './updater.ts';
 import { FinderBadges } from './finder.ts';
@@ -35,7 +38,22 @@ interface Run {
   meAt?: number;
   /** What the window already has of the large parts (sent again only when they changed). */
   sent: { problems?: Problem[]; engine?: SyncEngine | null; avatar?: string | null };
+  /** What happened, newest first (kept across restarts: activity-<id>.json); `ACTIVITY_MAX` at most. */
+  activity: Activity[];
+  /** Pairs kept after an edit in two places, newest first (conflicts-<id>.json), until the user decides. */
+  conflicts: Conflict[];
+  /** From /api/me: bytes in the account and its quota (null: none). */
+  storage?: { used: number; quota: number | null };
+  /** The server's version (GET /status), when known. */
+  serverVersion?: string;
+  /** Since when the engine has been offline (a "syncing stopped" notification after `OFFLINE_NOTIFY`). */
+  offlineSince?: number;
+  offlineTold?: boolean;
 }
+
+const ACTIVITY_MAX = 500;
+/** Offline this long: "syncing stopped" (once until it is back). */
+const OFFLINE_NOTIFY = 30 * 60_000;
 
 let settings: Settings;
 const runs = new Map<string, Run>();
@@ -85,7 +103,7 @@ const signedIn = (a: Account) => !!(a.server && decodeToken(a) && a.rootId);
 const configured = (a: Account) => signedIn(a) && !!a.folder;
 const run = (a: Account): Run => {
   let r = runs.get(a.id);
-  if (!r) runs.set(a.id, (r = { engine: null, problems: [], activityChanged: false, sent: {} }));
+  if (!r) runs.set(a.id, (r = { engine: null, problems: [], activityChanged: false, sent: {}, activity: [], conflicts: [] }));
   return r;
 };
 const account = (id: unknown): Account => {
@@ -143,26 +161,10 @@ async function startEngine(a: Account): Promise<void> {
     root: a.folder!,
     rootId: a.rootId!,
     excluded: a.excluded,
+    ignore: settings.ignore ?? [],
     state,
     saveState: (s) => saveState(a.id, s),
-    trash: async (file) => {
-      try {
-        await shell.trashItem(file);
-      } catch {
-        // No trash here (some Linux desktops, network drives, a disk without a recycle bin), or the item is in use
-        // or protected. A rename tells the two apart: what cannot be renamed is in use. It stays, the engine lists
-        // it as a problem and tries again in the next pass. What can be renamed is removed: it is in the server's
-        // trash. Removing without that check used to delete the rest of a folder for good because one file in it
-        // was open in a program. (The name is one the engine ignores and clears away after a crash.)
-        const aside = path.join(path.dirname(file), `.cloudy-tmp-${randomBytes(6).toString('hex')}`);
-        try {
-          await rename(file, aside);
-        } catch {
-          throw Object.assign(new Error('Could not move to the trash'), { code: 'EBUSY' });
-        }
-        await rm(aside, { recursive: true, force: true });
-      }
-    },
+    trash: moveToTrash,
     confirmDeletes: async (count, where) => {
       if (process.platform === 'darwin') app.focus({ steal: true }); // a menu bar app: the question must not hide behind other windows
       const { response } = await dialog.showMessageBox({
@@ -183,9 +185,23 @@ async function startEngine(a: Account): Promise<void> {
   r.engine = engine;
   // UI failures (a window closing mid-send) must never reach the engine's cycle: the handlers swallow them.
   let lastPhase = '';
+  let lastCode = '';
   engine.on('status', (s: Status) => {
     try {
-      if (s.phase === 'auth' && lastPhase !== 'auth') notify(who(t('Cloudy signed you out')), t('Sign in again to keep your files in sync.'));
+      if (s.phase === 'auth' && lastPhase !== 'auth') notify('stopped', who(t('Cloudy signed you out')), t('Sign in again to keep your files in sync.'));
+      if (s.phase === 'error' && s.code && s.code !== lastCode) {
+        if (s.code === 'missing-folder') notify('stopped', who(t('Sync folder not found')), t('Connect the disk it is on, or choose the folder again in Cloudy.'));
+        if (s.code === 'remote-missing') notify('stopped', who(t('The Cloudy folder no longer exists on the server')), t('Syncing has stopped. Open Cloudy to see what to do.'));
+      }
+      lastCode = s.phase === 'error' ? s.code ?? '' : '';
+      // Offline for a while (not a short gap in the Wi-Fi): told once, until it is back.
+      if (s.phase === 'offline') {
+        r.offlineSince ??= Date.now();
+        if (!r.offlineTold && Date.now() - r.offlineSince >= OFFLINE_NOTIFY) {
+          r.offlineTold = true;
+          notify('stopped', who(t('Cloudy can’t reach the server')), t('Syncing has stopped for now. Cloudy keeps trying.'));
+        }
+      } else if (s.phase !== 'syncing') { r.offlineSince = undefined; r.offlineTold = false; }
       if (s.phase !== lastPhase) finder?.changed([a.folder!]); // the folder's own badge follows signed out / missing
       lastPhase = s.phase;
       refresh();
@@ -193,7 +209,15 @@ async function startEngine(a: Account): Promise<void> {
   });
   engine.on('activity', (act: Activity) => {
     try {
-      if (act.kind === 'conflict') notify(who(t('Edited in two places')), t('Kept both versions of {name}.', { name: path.basename(act.path) }));
+      if (act.kind === 'conflict') {
+        notify('conflict', who(t('Edited in two places')), t('Kept both versions of {name}. Open Cloudy to choose one.', { name: path.basename(act.path) }), () => openPage('conflicts', a));
+        if (act.copy) {
+          r.conflicts = [{ path: act.path, copy: act.copy, time: act.time }, ...r.conflicts.filter((c) => c.copy !== act.copy)].slice(0, 500);
+          keepConflicts(a);
+        }
+      }
+      r.activity = [act, ...r.activity].slice(0, ACTIVITY_MAX);
+      keepActivity(a);
       r.activityChanged = true;
       scheduleSend();
     } catch {}
@@ -208,7 +232,7 @@ async function startEngine(a: Account): Promise<void> {
   });
   engine.on('kept', (folder: string) => {
     try {
-      notify(who(t('"{name}" was kept on this computer', { name: folder })),
+      notify(null, who(t('"{name}" was kept on this computer', { name: folder })),
         t('It has changes that are not on the server yet. It is no longer synced; move what you need elsewhere.'));
     } catch {}
   });
@@ -216,8 +240,60 @@ async function startEngine(a: Account): Promise<void> {
   if (a.paused) engine.pause();
 }
 
-function notify(title: string, body: string): void {
-  if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
+/** A system notification; `kind`: one the user can switch off in Settings (null: always shown). */
+function notify(kind: NotifyKind | null, title: string, body: string, onClick?: () => void): void {
+  if (kind && !(settings.notify?.[kind] ?? NOTIFY_DEFAULTS[kind])) return;
+  if (!Notification.isSupported()) return;
+  // Linux shows no icon unless given one (macOS and Windows take the app's own).
+  const n = new Notification({ title, body, silent: true, icon: process.platform === 'linux' ? path.join(OUT, 'icons', 'icon.png') : undefined });
+  if (onClick) n.on('click', onClick);
+  n.show();
+}
+
+/**
+ * Puts a file or folder in the system's trash. No trash here (some Linux desktops, network drives, a disk without a
+ * recycle bin), or the item is in use or protected: a rename tells the two apart. What cannot be renamed is in use: it
+ * stays (EBUSY; the engine lists it as a problem and tries again in the next pass). What can be renamed is removed: it
+ * is in the server's trash. Removing without that check used to delete the rest of a folder for good because one file
+ * in it was open in a program. (The name is one the engine ignores and clears away after a crash.)
+ */
+async function moveToTrash(file: string): Promise<void> {
+  try {
+    await shell.trashItem(file);
+  } catch {
+    const aside = path.join(path.dirname(file), `.cloudy-tmp-${randomBytes(6).toString('hex')}`);
+    try {
+      await rename(file, aside);
+    } catch {
+      throw Object.assign(new Error('Could not move to the trash'), { code: 'EBUSY' });
+    }
+    await rm(aside, { recursive: true, force: true });
+  }
+}
+
+/** Opens the window on one of its pages (a notification clicked). */
+let goTo: { page: string; id: string; seq: number } | null = null;
+function openPage(page: string, a?: Account): void {
+  if (!a) { showWindow(); return; }
+  goTo = { page, id: a.id, seq: (goTo?.seq ?? 0) + 1 };
+  showWindow();
+  refresh();
+}
+
+/** Saves an account's conflicts list (small; written at once). */
+function keepConflicts(a: Account): void {
+  if (settings.accounts.includes(a)) void saveConflicts(a.id, run(a).conflicts).catch(() => {});
+  refresh();
+}
+
+/** Saves an account's activity a few seconds after it changed (a pass can log thousands of items). */
+const activityTimers = new Map<string, NodeJS.Timeout>();
+function keepActivity(a: Account): void {
+  if (activityTimers.has(a.id)) return;
+  activityTimers.set(a.id, setTimeout(() => {
+    activityTimers.delete(a.id);
+    if (settings.accounts.includes(a)) void saveActivity(a.id, run(a).activity).catch(() => {});
+  }, 5000));
 }
 
 /** A second line under the status: what to do about it, or the error behind "Offline". */
@@ -267,9 +343,13 @@ function overallText(): string {
 // ---------------------------------------------------------------- tray
 
 // Just the cloud, monochrome like the system's own icons. macOS: an 18 pt template image (the "Template" suffix
-// makes it one), which the menu bar tints white or black to match itself. Windows/Linux: a white cloud.
+// makes it one), which the menu bar tints white or black to match itself. Windows: a white cloud on a dark taskbar, a
+// black one on a light taskbar (the system's own light/dark setting, not the apps' one nor Cloudy's Appearance);
+// both .ico files carry 16–48 px for every display scale. Linux: a white cloud (22 px + @2x; panels are mostly dark).
 function trayIcon() {
-  const name = process.platform === 'darwin' ? 'trayMacTemplate.png' : 'tray.png';
+  const name = process.platform === 'darwin' ? 'trayMacTemplate.png'
+    : process.platform === 'win32' ? (nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'tray-white.ico' : 'tray-black.ico')
+      : 'tray.png';
   return nativeImage.createFromPath(path.join(OUT, 'icons', name));
 }
 
@@ -292,18 +372,59 @@ function refresh(): void {
 let menuKey = '';
 let tooltip = '';
 
-/** One account's entries: open its folder and web page, sync now, pause or resume. */
-function accountItems(a: Account): Electron.MenuItemConstructorOptions[] {
+/** "11:20" today, "Yesterday" / "5 Dec" before (menus, the tray panel). */
+const clockOf = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+function shortWhen(ms: number): string {
+  const d = new Date(ms);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return clockOf(ms);
+  const y = new Date(today);
+  y.setDate(today.getDate() - 1);
+  return d.toDateString() === y.toDateString() ? t('Yesterday') : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+/** The line under an account's status: when it last synced, and where. */
+function statusSub(a: Account): string {
+  const s = run(a).engine?.status;
+  const detail = statusDetail(a);
+  if (detail) return detail;
+  const last = s?.lastSync && s.phase !== 'syncing' ? t('Last synced {time}', { time: `${new Date(s.lastSync).toDateString() === new Date().toDateString() ? t('Today') : shortWhen(s.lastSync)}, ${clockOf(s.lastSync)}` }) : null;
+  return [last, host(a.server)].filter(Boolean).join(' · ');
+}
+
+/** The last few things that happened, newest first (menus, the tray panel). */
+const ARROWS: Record<string, string> = { uploaded: '↑', downloaded: '↓', 'deleted-local': '×', 'deleted-remote': '×', moved: '→', conflict: '⚠', folder: '+' };
+function recentOf(a: Account, n: number) {
+  return run(a).activity.filter((x) => x.kind !== 'folder').slice(0, n);
+}
+
+/** One account's entries: its status, what happened lately, open its folder and web page, sync now, pause or resume. */
+function accountItems(a: Account, withStatus: boolean): Electron.MenuItemConstructorOptions[] {
   const e = run(a).engine;
-  return [
+  const items: Electron.MenuItemConstructorOptions[] = [];
+  if (withStatus) items.push({ label: statusText(a), sublabel: statusSub(a) || undefined, enabled: false }, { type: 'separator' });
+  const recent = recentOf(a, 3);
+  if (recent.length) {
+    items.push({ label: t('Recent'), enabled: false });
+    for (const x of recent) {
+      const name = x.path.slice(x.path.lastIndexOf('/') + 1);
+      items.push({
+        label: `${ARROWS[x.kind] ?? '•'}  ${name}${x.kind === 'conflict' ? ` · ${t('kept both')}` : ''}    ${shortWhen(x.time)}`,
+        enabled: !!a.folder && !x.kind.startsWith('deleted'),
+        click: () => shell.showItemInFolder(path.join(a.folder!, ...(x.kind === 'conflict' && x.copy ? x.copy : x.path).split('/'))),
+      });
+    }
+    items.push({ label: t('Show all activity…'), click: () => openPage('activity', a) }, { type: 'separator' });
+  }
+  items.push(
     { label: t('Open Cloudy folder'), enabled: !!a.folder, click: () => void shell.openPath(a.folder!) },
-    { label: t('Open Cloudy in the browser'), click: () => void shell.openExternal(a.server) },
-    { type: 'separator' },
+    { label: t('Open on the web'), click: () => void shell.openExternal(a.server) },
     { label: t('Sync now'), enabled: !!e && !e.isPaused, click: () => run(a).engine?.rescan() },
     e?.isPaused
       ? { label: t('Resume syncing'), click: () => void setPaused(a, false) }
       : { label: t('Pause syncing'), enabled: !!e, click: () => void setPaused(a, true) },
-  ];
+  );
+  return items;
 }
 
 function buildMenu(): void {
@@ -312,24 +433,41 @@ function buildMenu(): void {
   if (text !== tooltip) tray.setToolTip(`Cloudy: ${(tooltip = text)}`);
   const u = updater?.state;
   // Rebuilding a native menu is not free: only when something it shows changed.
-  const key = JSON.stringify([text, settings.accounts.map((a) => [label(a), statusText(a), !!a.folder, !!run(a).engine, run(a).engine?.isPaused]),
-    u?.state, u && 'version' in u ? u.version : null, u && 'url' in u ? u.url : null]);
+  const key = JSON.stringify([text, settings.accounts.map((a) => [label(a), statusText(a), statusSub(a), !!a.folder, !!run(a).engine, run(a).engine?.isPaused,
+    recentOf(a, 3).map((x) => [x.time, x.path, x.kind])]), u?.state, u && 'version' in u ? u.version : null, u && 'url' in u ? u.url : null]);
   if (key === menuKey) return;
   menuKey = key;
-  const items: Electron.MenuItemConstructorOptions[] = [{ label: text, enabled: false }, { type: 'separator' }];
-  if (settings.accounts.length === 1) {
-    items.push(...accountItems(settings.accounts[0]));
-  } else {
-    // Several accounts: each in its own submenu, its status first.
-    for (const a of settings.accounts) {
-      items.push({ label: label(a), submenu: [{ label: statusText(a), enabled: false }, { type: 'separator' }, ...accountItems(a)] });
+  const [first, ...others] = settings.accounts;
+  const items: Electron.MenuItemConstructorOptions[] = [];
+  if (!first) items.push({ label: t('Not signed in'), enabled: false });
+  else {
+    // The first account as the board draws it; the others in submenus, each with its own status.
+    items.push(...accountItems(first, true));
+    if (others.length) {
+      items.push({ type: 'separator' });
+      for (const a of others) items.push({ label: `${label(a)} · ${host(a.server)}`, sublabel: statusText(a), submenu: accountItems(a, true) });
     }
   }
-  items.push({ type: 'separator' }, { label: t('Settings…'), click: () => showWindow() });
+  items.push({ type: 'separator' }, { label: t('Settings…'), accelerator: 'CmdOrCtrl+,', click: () => openPage('settings', first) });
   if (u?.state === 'ready') items.push({ label: t('Restart to update to {version}', { version: u.version }), click: () => void installUpdate() });
   else if (u?.state === 'available' && /^https:\/\/github\.com\//.test(u.url)) items.push({ label: t('Download Cloudy {version}…', { version: u.version }), click: () => void shell.openExternal(u.url) });
-  items.push({ type: 'separator' }, { label: t('Quit Cloudy'), role: 'quit' });
+  items.push({ label: t('Quit Cloudy'), accelerator: 'CmdOrCtrl+Q', role: 'quit' });
   tray.setContextMenu(Menu.buildFromTemplate(items));
+  if (!app.isPackaged) (globalThis as any).__cloudyMenu = items; // development: lets a test read the menu
+}
+
+/** The speed limits in force (settings in MB/s, as the window shows sizes: 1 MB = 1024 × 1024 bytes). */
+function applySpeed(): void {
+  const rate = (l?: { on: boolean; mbps: number }) => (l?.on ? l.mbps * 1024 * 1024 : 0);
+  uploadLimit.set(rate(settings.speed?.up));
+  downloadLimit.set(rate(settings.speed?.down));
+}
+
+function setIgnore(list: string[]): void {
+  if (list.length) settings.ignore = list;
+  else delete settings.ignore;
+  for (const e of engines()) e.setIgnore(list);
+  refresh();
 }
 
 async function setPaused(a: Account, paused: boolean): Promise<void> {
@@ -499,10 +637,10 @@ function startBadges(): Promise<void> {
 function showWindow(): void {
   if (win) { win.show(); win.focus(); return; }
   win = new BrowserWindow({
-    width: 820,
-    height: 680,
-    minWidth: 520,
-    minHeight: 540,
+    width: 1100,
+    height: 720,
+    minWidth: 760,
+    minHeight: 560,
     title: 'Cloudy',
     show: false,
     autoHideMenuBar: true,
@@ -527,6 +665,159 @@ function showWindow(): void {
   if (process.platform === 'darwin') void app.dock?.show();
   void win.loadFile(path.join(OUT, 'ui', 'index.html'));
 }
+
+// ---------------------------------------------------------------- tray panel (Windows)
+
+// Windows: a left click on the tray icon opens a small panel above it (status, what is going up or down, the last few
+// things done, buttons); a right click still opens the menu. macOS and Linux keep the native menu. The panel asks for
+// its data once a second while it is shown and may only use the FLYOUT_CALLS handlers.
+const FLYOUT_W = 380;
+let flyout: BrowserWindow | null = null;
+let flyoutShown = false; // waiting for the page's first height before showing
+let flyoutHiddenAt = 0;
+let flyoutH = 420;
+
+function toggleFlyout(): void {
+  if (flyout?.isVisible()) { flyout.hide(); return; }
+  if (Date.now() - flyoutHiddenAt < 250) return; // the click on the icon that took the focus away and hid it
+  showFlyout();
+}
+
+function showFlyout(): void {
+  if (flyout && !flyout.isDestroyed()) {
+    flyout.webContents.send('cloudy:update', {}); // fresh data before it is seen
+    placeFlyout();
+    flyout.show();
+    flyout.focus();
+    return;
+  }
+  flyoutShown = false;
+  flyout = new BrowserWindow({
+    width: FLYOUT_W,
+    height: flyoutH,
+    show: false,
+    frame: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    title: 'Cloudy',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16181d' : '#ffffff',
+    webPreferences: { preload: path.join(OUT, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
+  });
+  flyout.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  flyout.webContents.on('will-attach-webview', (e) => e.preventDefault());
+  flyout.webContents.on('will-navigate', (e) => e.preventDefault());
+  flyout.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  flyout.removeMenu();
+  flyout.on('blur', () => { if (flyout?.isVisible() && !process.env.CLOUDY_FLYOUT_STAY) { flyout.hide(); flyoutHiddenAt = Date.now(); } });
+  flyout.on('closed', () => { flyout = null; });
+  void flyout.loadFile(path.join(OUT, 'ui', 'flyout.html'));
+}
+
+/** Above the tray icon, inside the screen's work area (the taskbar may be at any edge). */
+function placeFlyout(): void {
+  if (!flyout || !tray) return;
+  const b = tray.getBounds();
+  const known = b.width > 0 && b.height > 0;
+  const wa = (known ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay()).workArea;
+  const h = Math.min(flyoutH, wa.height - 16);
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  let x = known ? b.x + b.width / 2 - FLYOUT_W / 2 : wa.x + wa.width - FLYOUT_W - 12;
+  let y = wa.y + wa.height - h - 12; // taskbar at the bottom (or unknown)
+  if (known) {
+    if (b.y + b.height <= wa.y + 1) y = wa.y + 12; // at the top
+    else if (b.x + b.width <= wa.x + 1) { x = wa.x + 12; y = b.y + b.height - h; } // on the left
+    else if (b.x >= wa.x + wa.width - 1) { x = wa.x + wa.width - FLYOUT_W - 12; y = b.y + b.height - h; } // on the right
+  }
+  x = clamp(x, wa.x + 8, wa.x + wa.width - FLYOUT_W - 8);
+  y = clamp(y, wa.y + 8, wa.y + wa.height - h - 8);
+  flyout.setBounds({ x: Math.round(x), y: Math.round(y), width: FLYOUT_W, height: Math.round(h) });
+}
+
+/** What the panel shows: every account's status, what is moving, the last few things done, and the version. */
+function flyoutData() {
+  const accounts = settings.accounts.map((a) => {
+    const r = run(a);
+    const e = r.engine;
+    const s = e?.status;
+    const x = e?.transfers(3);
+    const moving = x ? x.active.length + x.waiting.count : 0;
+    const left = x ? x.active.reduce((n, f) => n + Math.max(0, f.size - f.done), 0) + x.waiting.bytes : 0;
+    const icon = !configured(a) || !e ? 'paused'
+      : s?.phase === 'syncing' ? 'syncing' : e.isPaused ? 'paused'
+        : s?.phase === 'auth' || s?.phase === 'error' || s?.phase === 'offline' || r.problems.length ? 'failed'
+          : r.conflicts.length ? 'conflict' : 'synced';
+    return {
+      id: a.id,
+      label: label(a),
+      user: a.user,
+      displayName: a.displayName,
+      host: host(a.server),
+      avatar: (a.avatar && r.avatar?.version === a.avatar ? r.avatar.data : null) as string | null,
+      icon,
+      status: statusText(a),
+      // While syncing, the panel says "Syncing 3 files · 418 MB left" from these (it formats sizes itself).
+      moving: s?.phase === 'syncing' ? moving : 0,
+      left,
+      detail: statusDetail(a),
+      // By bytes while files move (a file count stays at 0 of 2 during two big files), else by files.
+      progress: s?.phase !== 'syncing' ? null : moving && x ? (() => {
+        const all = x.active.reduce((n, f) => n + f.size, 0) + x.waiting.bytes;
+        return all ? (all - left) / all : 0;
+      })() : s.total ? s.done / s.total : null,
+      paused: !!e?.isPaused,
+      folder: !!a.folder,
+      active: (x?.active ?? []).map((f) => ({ ...f, account: a.id })),
+      recent: r.activity.filter((y) => ['uploaded', 'downloaded', 'moved', 'conflict'].includes(y.kind)).slice(0, 4).map((y) => ({ ...y, account: a.id })),
+    };
+  });
+  const u = updater?.state;
+  return {
+    accounts,
+    version: app.getVersion(),
+    update: u?.state === 'ready' ? u.version : null,
+    allPaused: accounts.length > 0 && accounts.every((a) => a.paused || !a.folder),
+  };
+}
+
+const FLYOUT_CALLS: Record<string, (...args: any[]) => unknown> = {
+  flyout: () => flyoutData(),
+  /** The page's height: the panel takes it (within the screen) and is shown the first time. */
+  flyoutHeight: (px: unknown) => {
+    if (typeof px !== 'number' || !Number.isFinite(px)) return;
+    flyoutH = Math.max(200, Math.min(640, Math.ceil(px)));
+    placeFlyout();
+    if (!flyoutShown && flyout) { flyoutShown = true; flyout.show(); flyout.focus(); }
+  },
+  flyoutDo: (what: unknown, id?: unknown, rel?: unknown) => {
+    const first = settings.accounts[0];
+    const a = typeof id === 'string' ? settings.accounts.find((y) => y.id === id) : first;
+    const hide = () => { flyout?.hide(); flyoutHiddenAt = Date.now(); };
+    switch (what) {
+      case 'folder': hide(); if (a?.folder) void shell.openPath(a.folder); else showWindow(); return;
+      case 'web': hide(); if (a) void shell.openExternal(a.server); return;
+      case 'pause': {
+        const resume = settings.accounts.every((y) => y.paused || !y.folder);
+        for (const y of settings.accounts) if (y.folder) void setPaused(y, !resume);
+        return;
+      }
+      case 'settings': hide(); openPage('settings', first); return;
+      case 'account': hide(); openPage('overview', a); return;
+      case 'activity': hide(); openPage('activity', a); return;
+      case 'show':
+        if (a?.folder && typeof rel === 'string' && rel && !rel.split('/').includes('..')) { hide(); shell.showItemInFolder(path.join(a.folder, ...rel.split('/'))); }
+        return;
+      case 'update': hide(); void installUpdate(); return;
+      case 'hide': hide(); return;
+      case 'quit': app.quit(); return;
+    }
+  },
+};
+if (!app.isPackaged) (globalThis as any).__cloudyFlyout = showFlyout; // development: lets a test open the panel on any system
 
 const hasWindow = () => !!win && !win.isDestroyed();
 
@@ -562,8 +853,12 @@ function accountSnapshot(a: Account) {
     status: r.engine?.status ?? null,
     statusText: statusText(a),
     statusDetail: statusDetail(a),
-    activity: r.engine?.activity ?? [],
+    activity: r.activity,
     problems: r.problems,
+    conflicts: r.conflicts.length,
+    storage: r.storage ?? null,
+    serverVersion: r.serverVersion ?? null,
+    secure: a.server.startsWith('https://'),
   };
 }
 
@@ -580,6 +875,14 @@ function snapshot() {
     update: updater?.state,
     weakStore,
     version: app.getVersion(),
+    theme: settings.theme ?? 'system',
+    notify: { ...NOTIFY_DEFAULTS, ...settings.notify },
+    speed: settings.speed ?? {},
+    ignore: settings.ignore ?? [],
+    computer: computerName(),
+    platform: process.platform,
+    proxySettings: process.platform === 'darwin' || process.platform === 'win32',
+    goTo,
   };
 }
 
@@ -594,7 +897,7 @@ function update() {
       const out: Partial<ReturnType<typeof accountSnapshot>> = rest;
       if (avatar !== r.sent.avatar) out.avatar = r.sent.avatar = avatar;
       if (problems !== r.sent.problems) out.problems = r.sent.problems = problems;
-      if (r.activityChanged || r.engine !== r.sent.engine) out.activity = activity;
+      if (r.activityChanged || r.engine !== r.sent.engine) out.activity = activity.slice(0, 200);
       r.activityChanged = false;
       r.sent.engine = r.engine;
       return out;
@@ -645,13 +948,18 @@ const absPath = (v: unknown): string => {
   return path.resolve(p);
 };
 /** Top-level folder names for selective sync: plain names only (they become paths under the sync folder). */
+/** A folder inside the sync folder, as the window names it: "Projects" or "Projects/Archive 2024" ('' = the top). */
+const relPath = (v: unknown, top = false): string => {
+  const s = str(v, 4096);
+  if (top && s === '') return s;
+  const parts = s.split('/');
+  if (parts.length > 64 || parts.some((n) => !n || n === '.' || n === '..' || /[\\\0]/.test(n))) throw new Error('bad argument');
+  return s;
+};
+/** The folders not synced: top-level folders, or folders deeper down (an older app wrote names only, still valid). */
 const folderNames = (v: unknown): string[] => {
   if (!Array.isArray(v) || v.length > 10_000) throw new Error('bad argument');
-  return [...new Set(v.map((n) => {
-    const s = str(n, 1024);
-    if (!s || s === '.' || s === '..' || /[\/\\\0]/.test(s)) throw new Error('bad argument');
-    return s;
-  }))];
+  return [...new Set(v.map((n) => relPath(n)))];
 };
 
 /**
@@ -691,12 +999,20 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
   setExcluded: (...args: unknown[]) => exclusive(() => setExcluded(...(args as [unknown, unknown]))),
   signInAgain: (id: unknown) => exclusive(() => signInAgain(id)),
   logout: (id: unknown) => exclusive(() => logout(id)),
+  stopSyncing: (id: unknown, removeLocal: unknown) => exclusive(() => stopSyncing(id, removeLocal)),
 
-  /** Top-level server folders of an account, for choosing what to sync. */
-  async folders(id: unknown) {
+  /** The server folders inside `rel` (default: the top of My files), for choosing what to sync. */
+  async folders(id: unknown, rel?: unknown) {
     const a = account(id);
-    const r = await api(a).node(a.rootId!);
-    return (r.children ?? []).filter((c) => c.isDir).map((c) => c.name).sort((x, y) => x.localeCompare(y));
+    const where = rel === undefined ? '' : relPath(rel, true);
+    const c = api(a);
+    let node = await c.node(a.rootId!);
+    for (const name of where ? where.split('/') : []) {
+      const next = (node.children ?? []).find((x) => x.isDir && x.name === name);
+      if (!next) throw new Error(t('This folder is no longer on the server.'));
+      node = await c.node(next.id);
+    }
+    return (node.children ?? []).filter((x) => x.isDir).map((x) => ({ name: x.name, size: x.size ?? 0 })).sort((x, y) => x.name.localeCompare(y.name));
   },
 
   /** Asks where the account's files go; the answer is the place's Cloudy/<username> folder (see `folderIn`). */
@@ -776,6 +1092,10 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
   pause: (id: unknown) => setPaused(account(id), true),
   resume: (id: unknown) => setPaused(account(id), false),
   syncNow: (id: unknown) => run(account(id)).engine?.rescan(),
+  transfers: (id: unknown) => run(account(id)).engine?.transfers() ?? null,
+  cancelTransfer: (id: unknown, rel: unknown) => run(account(id)).engine?.cancelTransfer(str(rel, 4096)) ?? false,
+  retryTransfers: (id: unknown, rel?: unknown) => run(account(id)).engine?.retryTransfers(rel == null ? undefined : str(rel, 4096)),
+  clearCompleted: (id: unknown) => run(account(id)).engine?.clearCompleted(),
   openFolder: (id: unknown) => { const a = account(id); return a.folder && shell.openPath(a.folder); },
   openWeb: (id: unknown) => shell.openExternal(account(id).server),
   openRelease: () => updater.state.state === 'available' && /^https:\/\/github\.com\//.test(updater.state.url) && shell.openExternal(updater.state.url),
@@ -786,13 +1106,213 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
     return badgeState; // the window shows this (also when the switch did not change: e.g. permission declined)
   },
   installUpdate: () => installUpdate(),
+
+  /** The numbers on the Overview, Sync folders and Accounts pages (counted when the window asks, not with every update). */
+  async overview(id: unknown, open?: unknown) {
+    const a = account(id);
+    const e = run(a).engine;
+    const summary = e?.summary(open === undefined ? [] : folderNames(open).slice(0, 200)) ?? null;
+    let free: number | null = null;
+    if (a.folder) {
+      const st = await statfs(a.folder).catch(() => null);
+      if (st && st.blocks > 0) free = st.bavail * st.bsize;
+    }
+    return { summary, free };
+  },
+
+  /** Sign-in, step one: is there a Cloudy server at this address? */
+  async checkServer(raw: unknown) {
+    let url: string;
+    try {
+      url = normalizeServer(str(raw, 2048));
+    } catch (e: any) {
+      if (e?.message === 'HTTPS_REQUIRED') return { error: t('Use an https:// address. Plain http:// only works for a server on your local network.') };
+      return { error: t('This is not a web address.') };
+    }
+    try {
+      const version = await Api.serverVersion(url, userAgent, net.fetch, AbortSignal.timeout(15_000));
+      return { server: url, version, secure: url.startsWith('https://') };
+    } catch (e: any) {
+      if (e?.message === 'NOT_CLOUDY') return { error: t('There is a website at this address, but not a Cloudy server.') };
+      return { error: t('Could not reach the server: {message}', { message: e?.cause?.message ?? e?.message ?? String(e) }) };
+    }
+  },
+
+  async setTheme(theme: unknown) {
+    if (theme !== 'system' && theme !== 'light' && theme !== 'dark') throw new Error('bad argument');
+    if (theme === 'system') delete settings.theme;
+    else settings.theme = theme;
+    nativeTheme.themeSource = theme;
+    await saveSettings(settings);
+    refresh();
+  },
+
+  /** Settings → Sync: a speed limit (`which`: up or down) switched on or off, or its number changed. */
+  async setSpeed(which: unknown, raw: unknown) {
+    if (which !== 'up' && which !== 'down') throw new Error('bad argument');
+    const v = speedOf(raw);
+    if (!v) throw new Error('bad argument');
+    settings.speed = { ...settings.speed, [which]: v };
+    applySpeed();
+    await saveSettings(settings);
+    refresh();
+  },
+
+  /** Settings → Sync: adds an ignore rule for every account (answers why not, in words). */
+  async addIgnore(raw: unknown) {
+    const rule = cleanRule(str(raw, 400));
+    if (!rule) return { error: t('Use a name or a pattern such as *.log or build/ — not a path, and not one that matches everything.') };
+    const list = settings.ignore ?? [];
+    if (list.some((r) => r.toLowerCase() === rule.toLowerCase())) return { error: t('That rule is already there.') };
+    if (list.length >= 200) return { error: t('There are already 200 rules.') };
+    setIgnore([...list, rule]);
+    await saveSettings(settings);
+    return { ok: true };
+  },
+
+  async removeIgnore(raw: unknown) {
+    const rule = str(raw, 400);
+    setIgnore((settings.ignore ?? []).filter((r) => r !== rule));
+    await saveSettings(settings);
+  },
+
+  /** Per rule, what it leaves out on this computer right now (every account's last full look at its folder). */
+  ignoreCounts() {
+    const out: Record<string, { items: number; dirs: number }> = {};
+    for (const e of engines()) for (const [r, n] of e.ignoredHere) {
+      const o = (out[r] ??= { items: 0, dirs: 0 });
+      o.items += n.items;
+      o.dirs += n.dirs;
+    }
+    return out;
+  },
+
+  async setNotify(kind: unknown, on: unknown) {
+    if (typeof kind !== 'string' || !Object.hasOwn(NOTIFY_DEFAULTS, kind) || typeof on !== 'boolean') throw new Error('bad argument');
+    const k = kind as NotifyKind;
+    const rest = { ...settings.notify };
+    if (on === NOTIFY_DEFAULTS[k]) delete rest[k];
+    else rest[k] = on;
+    if (Object.keys(rest).length) settings.notify = rest;
+    else delete settings.notify;
+    await saveSettings(settings);
+    refresh();
+  },
+
+  /** Shows an item of the account's folder in Finder / File Explorer (Activity). */
+  showItem: (id: unknown, rel: unknown) => {
+    const p = itemPath(account(id), rel);
+    return p ? shell.showItemInFolder(p) : undefined;
+  },
+  openItem: async (id: unknown, rel: unknown) => {
+    const p = itemPath(account(id), rel);
+    if (p && (await lstat(p).catch(() => null))) await shell.openPath(p);
+  },
+  /** The system's proxy settings (Settings › Sync): Cloudy uses them. */
+  /** The account's conflicts with both files' sizes and dates; pairs whose copy is gone (handled by hand) leave the list. */
+  async conflicts(id: unknown) {
+    const a = account(id);
+    const r = run(a);
+    const out = [];
+    const keep: Conflict[] = [];
+    for (const c of r.conflicts) {
+      const mine = itemPath(a, c.copy);
+      const theirs = itemPath(a, c.path);
+      const m = mine ? await lstat(mine).catch(() => null) : null;
+      if (!m?.isFile()) continue;
+      keep.push(c);
+      const s = theirs ? await lstat(theirs).catch(() => null) : null;
+      out.push({
+        ...c,
+        local: { size: m.size, mtime: m.mtimeMs },
+        server: s?.isFile() ? { size: s.size, mtime: s.mtimeMs } : null,
+      });
+    }
+    if (keep.length !== r.conflicts.length) { r.conflicts = keep; keepConflicts(a); }
+    return out;
+  },
+
+  /**
+   * "both": keep both files (the pair leaves the list). "server": your copy goes to this computer's Trash (and from the
+   * server, as a deletion here). "local": the server's version on this computer goes to the Trash and your copy takes its
+   * name, so it is uploaded as a new version (the server keeps the old one in its history); the copy then goes.
+   */
+  async resolveConflict(id: unknown, rel: unknown, choice: unknown) {
+    const a = account(id);
+    const r = run(a);
+    const c = r.conflicts.find((x) => x.path === rel);
+    if (!c || !['both', 'server', 'local'].includes(choice as string)) throw new Error('bad argument');
+    const mine = itemPath(a, c.copy);
+    const theirs = itemPath(a, c.path);
+    if (!mine || !theirs) throw new Error('bad argument');
+    try {
+      if (choice === 'server') await moveToTrash(mine);
+      if (choice === 'local') {
+        // Copied first under a name the engine ignores, then put in place right after the old one went: a pass that
+        // ran in between would see the file deleted here and delete it on the server (losing its version history).
+        const tmp = path.join(path.dirname(theirs), `.cloudy-tmp-${randomBytes(6).toString('hex')}`);
+        await copyFile(mine, tmp, fsc.COPYFILE_EXCL);
+        try {
+          if (await lstat(theirs).catch(() => null)) await moveToTrash(theirs);
+          await rename(tmp, theirs);
+        } finally {
+          await rm(tmp, { force: true });
+        }
+        await moveToTrash(mine);
+      }
+    } catch (e: any) {
+      return { error: e?.code === 'EBUSY' ? t('The file is open in another program. Close it and try again.') : e?.message ?? String(e) };
+    } finally {
+      r.engine?.rescan(500);
+    }
+    r.conflicts = r.conflicts.filter((x) => x !== c);
+    keepConflicts(a);
+    return { ok: true };
+  },
+
+  /** The file's folder in the web app, where its version history is (⋯ → Versions). */
+  openOnWeb(id: unknown, rel: unknown) {
+    const a = account(id);
+    const r = str(rel, 4096);
+    const parent = r.includes('/') ? r.slice(0, r.lastIndexOf('/')) : '';
+    const folder = run(a).engine?.nodeId(parent);
+    return shell.openExternal(folder && parent ? `${a.server}/files/${folder}` : a.server);
+  },
+
+  openNetworkSettings: () => {
+    if (process.platform === 'darwin') return shell.openExternal('x-apple.systempreferences:com.apple.Network-Settings.extension');
+    if (process.platform === 'win32') return shell.openExternal('ms-settings:network-proxy');
+  },
 };
+
+/** An item inside the account's sync folder, from a "/"-separated relative path (null: not a plain path in it). */
+function itemPath(a: Account, rel: unknown): string | null {
+  const r = str(rel, 4096);
+  if (!a.folder || !r || r.includes('\0') || r.split('/').some((n) => !n || n === '.' || n === '..')) return null;
+  const p = path.join(a.folder, ...r.split('/'));
+  return inside(p, a.folder) ? p : null;
+}
+
+/** This computer's name as people know it ("Fahed's MacBook Pro" on a Mac), for the Accounts page. */
+let computer: string | null = null;
+function computerName(): string {
+  if (computer) return computer;
+  computer = hostname().replace(/\.local$/i, '');
+  if (process.platform === 'darwin') {
+    execFile('/usr/sbin/scutil', ['--get', 'ComputerName'], { timeout: 5000 }, (e, out) => {
+      const name = String(out ?? '').trim();
+      if (!e && name && name !== computer) { computer = name; refresh(); }
+    });
+  }
+  return computer;
+}
 
 const LINKS = {
   website: 'https://fahed-alhammadi.github.io/Cloudy/',
   help: 'https://fahed-alhammadi.github.io/Cloudy/support.html',
   feedback: 'https://github.com/Fahed-Alhammadi/Cloudy/issues',
   privacy: 'https://fahed-alhammadi.github.io/Cloudy/privacy-policy.html',
+  install: 'https://github.com/Fahed-Alhammadi/Cloudy#install',
 };
 
 const pictureError = (e: any): string => {
@@ -823,14 +1343,16 @@ async function refreshMe(a: Account): Promise<void> {
   try {
     const me = await api(a).me();
     if (me.id !== a.user) return;
+    if (typeof me.used === 'number') r.storage = { used: me.used, quota: typeof me.quotaBytes === 'number' ? me.quotaBytes : null };
+    void Api.serverVersion(a.server, userAgent, net.fetch, AbortSignal.timeout(10_000)).then((v) => { if (v !== r.serverVersion) { r.serverVersion = v; refresh(); } }, () => {});
     const avatar = me.avatar ?? null;
     if (me.displayName !== a.displayName || avatar !== (a.avatar ?? null)) {
       a.displayName = me.displayName;
       a.avatar = avatar;
       if (!avatar) r.avatar = undefined;
       await saveSettings(settings);
-      refresh();
     }
+    refresh();
   } catch {
     // offline or signed out: the engine reports that
   }
@@ -875,8 +1397,6 @@ async function login(server: unknown, user: unknown, password: unknown, code?: u
     a.avatar = r.user.avatar ?? null;
     a.rootId = r.user.rootId;
     encodeToken(a, r.token);
-    run(a).meAt = Date.now();
-    void loadAvatar(a);
     if (!a.folder) {
       const suggested = run(a).defaultFolder = await defaultFolder(home, a.user, otherFolders(a));
       // The window may still show an earlier suggestion (signing in again while its setup page is open): that one
@@ -886,6 +1406,7 @@ async function login(server: unknown, user: unknown, password: unknown, code?: u
     await saveSettings(settings);
     if (a.folder) await startEngine(a);
     refresh();
+    void refreshMe(a); // storage, server version and picture (the sign-in answer has no storage numbers)
     return { ok: true, id: a.id };
   } catch (e: any) {
     if (e instanceof ApiError) return { error: e.message, twoFactor: !!e.body?.twoFactor };
@@ -932,6 +1453,36 @@ async function setExcluded(id: unknown, raw: unknown) {
   refresh();
 }
 
+/**
+ * "Stop syncing this account…": the account stays signed in without a folder, so its page asks for one again (the
+ * old folder is offered). Nothing changes on the server. `removeLocal`: what is exactly as last synced goes to the
+ * Trash; files that are not on the server yet stay (see removeLocalCopies).
+ */
+async function stopSyncing(id: unknown, removeLocal: unknown) {
+  const a = account(id);
+  if (!configured(a)) return { error: t('This account is not syncing.') };
+  const r = run(a);
+  const folder = a.folder!;
+  let engine = r.engine;
+  await stopEngine(a); // the stopped engine still holds what was last synced
+  let kept = 0;
+  if (removeLocal === true) {
+    engine ??= new SyncEngine({ api: api(a), root: folder, rootId: a.rootId!, excluded: a.excluded, state: await loadState(a.id), saveState: async () => {}, trash: moveToTrash });
+    ({ kept } = await engine.removeLocalCopies());
+  }
+  await clearState(a.id);
+  r.conflicts = [];
+  await saveConflicts(a.id, []); // an empty list, not none: none means "older app, rebuild it from Activity"
+  r.problems = [];
+  a.folder = undefined;
+  r.defaultFolder = folder;
+  (r.offered ??= new Set()).add(folder);
+  await saveSettings(settings);
+  await applyOpenAtLogin();
+  refresh();
+  return { ok: true, kept };
+}
+
 /** Signed out by the server (token revoked or expired): sign in again, keeping the folder and what was synced. */
 async function signInAgain(id: unknown) {
   const a = account(id);
@@ -961,10 +1512,13 @@ async function logout(id: unknown) {
   runs.delete(a.id);
   await saveSettings(settings);
   await clearState(a.id);
+  await clearActivity(a.id);
+  await clearConflicts(a.id);
   refresh();
 }
 
 ipcMain.handle('cloudy', (e, name: unknown, ...args: unknown[]) => {
+  if (typeof name === 'string' && flyout && e.sender === flyout.webContents && Object.hasOwn(FLYOUT_CALLS, name)) return FLYOUT_CALLS[name](...args);
   if (e.sender !== win?.webContents || typeof name !== 'string' || !Object.hasOwn(handlers, name)) throw new Error('unknown call');
   return handlers[name](...args);
 });
@@ -976,6 +1530,12 @@ ipcMain.handle('cloudy', (e, name: unknown, ...args: unknown[]) => {
 let quitting = false;
 async function flush(): Promise<void> {
   void finder?.close(); // its finder.json goes: the extension stops badging until Cloudy runs again
+  for (const [id, timer] of activityTimers) {
+    clearTimeout(timer);
+    activityTimers.delete(id);
+    const a = settings.accounts.find((x) => x.id === id);
+    if (a) void saveActivity(id, run(a).activity).catch(() => {});
+  }
   await Promise.race([Promise.all(settings.accounts.map((a) => stopEngine(a, true))), new Promise((r) => setTimeout(r, 4000))]);
 }
 app.on('before-quit', (e) => {
@@ -1016,7 +1576,7 @@ async function moveOldFolders(): Promise<void> {
       if (!a.movingFrom) continue;
       const result = await runMove(home, a);
       if (result === 'stuck') {
-        notify(t('Your Cloudy files could not be moved'), t('They are in {path}. Cloudy tries again when it starts next time.', { path: path.join(home, `.Cloudy-moving-${a.id}`) }));
+        notify(null, t('Your Cloudy files could not be moved'), t('They are in {path}. Cloudy tries again when it starts next time.', { path: path.join(home, `.Cloudy-moving-${a.id}`) }));
         continue; // `movingFrom` stays: this account's engine is not started until the move is finished
       }
       if (result === 'undone') {
@@ -1025,7 +1585,7 @@ async function moveOldFolders(): Promise<void> {
         const state = await loadState(a.id);
         if (state) await saveState(a.id, { ...state, root: result });
         a.folder = result;
-        notify(t('Your Cloudy files have a new place'), t('They are now in {path}, so that more accounts can be added next to them.', { path: result }));
+        notify(null, t('Your Cloudy files have a new place'), t('They are now in {path}, so that more accounts can be added next to them.', { path: result }));
       }
       delete a.movingFrom;
       await saveSettings(settings);
@@ -1041,6 +1601,19 @@ app.whenReady().then(async () => {
   const atLogin = process.argv.includes('--hidden') || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
   if (process.platform === 'darwin') app.dock?.hide();
   settings = await loadSettings();
+  nativeTheme.themeSource = settings.theme ?? 'system';
+  applySpeed();
+  for (const a of settings.accounts) {
+    const r = run(a);
+    r.activity = await loadActivity(a.id);
+    // Accounts from before the Conflicts page: the pairs still in the activity list (their copies are checked when listed).
+    r.conflicts = (await loadConflicts(a.id)) ?? r.activity.filter((x) => x.kind === 'conflict' && x.copy).map((x) => ({ path: x.path, copy: x.copy!, time: x.time }));
+    // only pairs whose copy is still there (the sidebar count must not wait for the Conflicts page to look)
+    if (a.folder) {
+      const there = await Promise.all(r.conflicts.map((c) => lstat(path.join(a.folder!, ...c.copy.split('/'))).then(() => true, () => false)));
+      r.conflicts = r.conflicts.filter((_, i) => there[i]);
+    }
+  }
   weakStore = weakTokenStorage();
   if (weakStore) console.warn('Cloudy: no system keyring: the sign-in is stored without real encryption');
   await moveOldFolders();
@@ -1051,12 +1624,15 @@ app.whenReady().then(async () => {
     }
   }
   updater = new Updater((s: UpdateState) => {
-    if (s.state === 'ready') notify(t('Cloudy {version} is ready', { version: s.version }),
+    if (s.state === 'ready') notify('update', t('Cloudy {version} is ready', { version: s.version }),
       process.platform === 'darwin' ? t('It is installed when you restart or quit Cloudy.') : t('Choose "Restart to update" in the menu to install it.'));
     refresh();
   }, () => settings.autoUpdate !== false);
   tray = new Tray(trayIcon());
-  tray.on('click', () => { if (process.platform !== 'darwin') showWindow(); });
+  if (process.platform === 'win32') nativeTheme.on('updated', () => tray?.setImage(trayIcon())); // taskbar switched light/dark
+  // Windows: the panel on a left click (the menu on a right click). Linux: a click opens the window where the tray
+  // reports clicks at all (most show the menu instead). macOS: the menu.
+  tray.on('click', () => { if (process.platform === 'win32') toggleFlyout(); else if (process.platform !== 'darwin') showWindow(); });
   buildMenu();
   powerMonitor.on('resume', () => { for (const e of engines()) e.rescan(5000); }); // a full scan: nothing the watcher missed while asleep stays unseen
   // One at a time with sign-in, setup and sign-out (which start engines themselves; this one then has nothing to do).

@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, symlink, chmo
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Api, ApiError } from '../src/main/api.ts';
+import { uploadLimit, downloadLimit } from '../src/main/throttle.ts';
 import { SyncEngine, stateFitsServer, packState, unpackState, type SyncState } from '../src/main/sync.ts';
 
 const URL = process.env.CLOUDY_TEST_URL;
@@ -1283,4 +1284,163 @@ test('touched files are not uploaded again in a batch either (no new versions)',
   assert.deepEqual(await a.sync(), []);
   assert.deepEqual(n, { single: 0, batches: 0, batched: 0 }, 'nothing sent');
   await a.engine.stop();
+});
+
+test('Transfers: progress while a download runs; cancel keeps the file off this computer until Retry', { skip }, async () => {
+  const { a, b } = await setup('cancel');
+  await writeFile(path.join(a.dir, 'big.bin'), Buffer.alloc(300_000, 7));
+  await writeFile(path.join(a.dir, 'small.txt'), 'small');
+  await a.sync();
+  const bigId = (await api.node(a.engine.rootId)).children!.find((n) => n.name === 'big.bin')!.id;
+  const real = b.engine.api.download.bind(b.engine.api);
+  let started!: () => void;
+  const begun = new Promise<void>((r) => { started = r; });
+  b.engine.api.download = (id, dest, signal, progress) => {
+    if (id !== bigId) return real(id, dest, signal, progress);
+    progress?.(100_000);
+    started();
+    return new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)));
+  };
+  const running = b.engine.sync();
+  await begun;
+  const during = b.engine.transfers();
+  const big = during.active.find((t) => t.path === 'big.bin');
+  assert.ok(big, 'big.bin is active');
+  assert.equal(big!.up, false);
+  assert.equal(big!.size, 300_000);
+  assert.equal(big!.done, 100_000);
+  assert.equal(b.engine.cancelTransfer('big.bin'), true);
+  await running;
+  assert.equal(b.engine.status.phase, 'idle');
+  assert.deepEqual(b.engine.problems.map((x) => x.path), ['big.bin'], 'listed as not synced');
+  const after = b.engine.transfers();
+  assert.deepEqual(after.failed.map((t) => [t.path, t.state]), [['big.bin', 'cancelled']]);
+  assert.deepEqual(after.done.list.map((t) => t.path), ['small.txt']);
+  assert.equal(await lstat(path.join(b.dir, 'big.bin')).catch(() => null), null, 'nothing half-written');
+  assert.deepEqual((await readdir(b.dir)).filter((n) => n.startsWith('.cloudy-tmp')), [], 'no temp file left');
+
+  // Another pass leaves it alone; Retry fetches it.
+  await b.sync();
+  assert.equal(await lstat(path.join(b.dir, 'big.bin')).catch(() => null), null);
+  b.engine.api.download = real;
+  b.engine.retryTransfers('big.bin');
+  await b.sync();
+  assert.equal((await lstat(path.join(b.dir, 'big.bin'))).size, 300_000);
+  const end = b.engine.transfers();
+  assert.deepEqual(end.failed, []);
+  assert.deepEqual(end.done.list.map((t) => t.path).sort(), ['big.bin', 'small.txt']);
+  b.engine.clearCompleted();
+  assert.equal(b.engine.transfers().done.count, 0);
+});
+
+test('a folder inside a synced folder can be turned off: it leaves this computer only, the rest keeps syncing', { skip }, async () => {
+  const { a, b } = await setup('sub-exclude');
+  await mkdir(path.join(a.dir, 'Projects/App'), { recursive: true });
+  await mkdir(path.join(a.dir, 'Projects/Archive 2024'), { recursive: true });
+  await writeFile(path.join(a.dir, 'Projects/readme.txt'), 'r');
+  await writeFile(path.join(a.dir, 'Projects/App/main.ts'), 'm');
+  await writeFile(path.join(a.dir, 'Projects/Archive 2024/old.txt'), 'o');
+  await a.sync();
+  await b.sync();
+  await b.engine.setExcluded(['Projects/Archive 2024']);
+  await b.sync();
+  assert.deepEqual(b.trashed, ['Projects/Archive 2024'], 'only the subfolder left this computer');
+  assert.deepEqual(await tree(b.dir), { 'Projects/': '', 'Projects/App/': '', 'Projects/App/main.ts': 'm', 'Projects/readme.txt': 'r' });
+  const s = b.engine.summary(['Projects']);
+  assert.equal(s.sub['Projects'].App.items, 1, 'numbers for an opened folder');
+  assert.equal(s.sub['Projects']['readme.txt'].dir, false);
+  assert.equal(s.sub['Projects']['Archive 2024'], undefined);
+  // the rest keeps syncing both ways, the turned-off folder is left alone on the server
+  await writeFile(path.join(a.dir, 'Projects/Archive 2024/older.txt'), 'x');
+  await writeFile(path.join(a.dir, 'Projects/App/more.ts'), 'y');
+  await a.sync();
+  await b.sync();
+  assert.equal(await readFile(path.join(b.dir, 'Projects/App/more.ts'), 'utf8'), 'y');
+  assert.equal(await lstat(path.join(b.dir, 'Projects/Archive 2024')).catch(() => null), null);
+  await a.sync();
+  assert.equal(await readFile(path.join(a.dir, 'Projects/Archive 2024/old.txt'), 'utf8'), 'o', 'nothing deleted on the server');
+  // turned on again: it comes back
+  await b.engine.setExcluded([]);
+  await b.sync();
+  assert.equal(await readFile(path.join(b.dir, 'Projects/Archive 2024/older.txt'), 'utf8'), 'x');
+});
+
+test('stop syncing with "remove the files": synced files go to the Trash, files not on the server stay', { skip }, async () => {
+  const { a, folder } = await setup('stop-remove');
+  await mkdir(path.join(a.dir, 'Docs/Deep'), { recursive: true });
+  await mkdir(path.join(a.dir, 'Photos'));
+  await writeFile(path.join(a.dir, 'Docs/a.txt'), 'a');
+  await writeFile(path.join(a.dir, 'Docs/Deep/b.txt'), 'b');
+  await writeFile(path.join(a.dir, 'Photos/p.jpg'), 'p');
+  await writeFile(path.join(a.dir, 'top.txt'), 't');
+  await a.sync();
+  await later();
+  await writeFile(path.join(a.dir, 'Docs/a.txt'), 'edited, not uploaded');
+  await writeFile(path.join(a.dir, 'Docs/Deep/new.txt'), 'new');
+  await a.engine.stop();
+  const r = await a.engine.removeLocalCopies();
+  assert.equal(r.kept, 2);
+  assert.deepEqual(await tree(a.dir), { 'Docs/': '', 'Docs/a.txt': 'edited, not uploaded', 'Docs/Deep/': '', 'Docs/Deep/new.txt': 'new' });
+  assert.deepEqual(a.trashed.sort(), ['Docs/Deep/b.txt', 'Photos', 'top.txt']);
+  assert.deepEqual(await names(folder.id), ['Docs', 'Photos', 'top.txt'], 'nothing changed on the server');
+});
+
+test('ignore rules: left out both ways, nothing deleted when a rule is added, compared when it is removed', { skip }, async () => {
+  const { a, b, folder } = await setup('ignore');
+  await mkdir(path.join(a.dir, 'web/node_modules/react'), { recursive: true });
+  await writeFile(path.join(a.dir, 'web/node_modules/react/index.js'), 'r');
+  await writeFile(path.join(a.dir, 'web/app.js'), 'app');
+  await writeFile(path.join(a.dir, 'notes.tmp'), 'tmp');
+  await writeFile(path.join(a.dir, 'keep.txt'), 'k');
+  await a.sync();
+  await b.sync(); // b has no rules: gets everything
+  assert.equal(await readFile(path.join(b.dir, 'web/node_modules/react/index.js'), 'utf8'), 'r');
+  // a adds rules for things already synced: they stay on both sides, and are no longer synced
+  a.engine.setIgnore(['node_modules/', '*.tmp']);
+  await a.sync();
+  assert.deepEqual(a.trashed, []);
+  assert.equal(await readFile(path.join(a.dir, 'notes.tmp'), 'utf8'), 'tmp');
+  assert.deepEqual(await names(folder.id), ['keep.txt', 'notes.tmp', 'web'], 'nothing deleted on the server');
+  assert.equal(a.engine.ignoredHere.get('node_modules/')?.dirs, 1);
+  assert.equal(a.engine.ignoredHere.get('*.tmp')?.items, 1);
+  // new ignored items are not uploaded; ignored items on the server are not downloaded
+  await writeFile(path.join(a.dir, 'more.tmp'), 'm');
+  await writeFile(path.join(b.dir, 'from-b.tmp'), 'b');
+  await later();
+  await writeFile(path.join(a.dir, 'notes.tmp'), 'edited here, not uploaded');
+  await b.sync();
+  await a.sync();
+  assert.deepEqual(await names(folder.id), ['from-b.tmp', 'keep.txt', 'notes.tmp', 'web']);
+  assert.equal(await lstat(path.join(a.dir, 'from-b.tmp')).catch(() => null), null, 'not downloaded');
+  assert.equal(a.engine.ignoredHere.get('*.tmp')?.items, 2);
+  // the rule goes: compared like a first sync (same content → nothing; different → both kept)
+  a.engine.setIgnore([]);
+  await a.sync();
+  assert.equal(await readFile(path.join(a.dir, 'from-b.tmp'), 'utf8'), 'b');
+  assert.equal(await readFile(path.join(a.dir, 'web/node_modules/react/index.js'), 'utf8'), 'r');
+  const top = await readdir(a.dir);
+  assert.ok(top.includes('more.tmp') && top.includes('notes.tmp') && top.some((n) => n.startsWith('notes (conflicted copy')), top.join(', '));
+  assert.deepEqual(a.trashed, []);
+});
+
+test('speed limits hold real uploads and downloads to the limit', { skip }, async () => {
+  const { a, b } = await setup('speed');
+  const data = Buffer.alloc(3 << 20, 7); // 3 MiB
+  await writeFile(path.join(a.dir, 'big.bin'), data);
+  try {
+    uploadLimit.set(2 << 20); // 2 MiB/s: ~1 s after the first second's worth
+    let t0 = Date.now();
+    await a.sync();
+    const up = Date.now() - t0;
+    downloadLimit.set(2 << 20);
+    t0 = Date.now();
+    await b.sync();
+    const down = Date.now() - t0;
+    assert.ok(up >= 900, `upload took ${up} ms`);
+    assert.ok(down >= 900, `download took ${down} ms`);
+    assert.deepEqual(await readFile(path.join(b.dir, 'big.bin')), data);
+  } finally {
+    uploadLimit.set(0);
+    downloadLimit.set(0);
+  }
 });
