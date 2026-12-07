@@ -100,6 +100,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -144,6 +150,9 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.unit.Dp
+import androidx.compose.material.icons.outlined.History
 
 /** Upload progress shown above the file list. */
 class UploadState {
@@ -418,8 +427,8 @@ fun AddButton(folderId: Long, nav: NavController, visible: Boolean, onChanged: (
 
     AnimatedVisibility(visible, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box {
         // The brand blue with white on it, in both themes: the tonal default was a pale button in light mode.
-        FloatingActionButton(onClick = { menuOpen = true }, modifier = Modifier.sideInsets(),
-            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
+        FloatingActionButton(onClick = { menuOpen = true }, modifier = Modifier.sideInsets(), shape = RoundedCornerShape(16.dp),
+            containerColor = cloudy.primaryFill, contentColor = androidx.compose.ui.graphics.Color.White) {
             Icon(Icons.Filled.Add, stringResource(R.string.add))
         }
         DropdownMenu(menuOpen, { menuOpen = false }) {
@@ -562,18 +571,14 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
     val title = known?.let { n -> if (n.parentId == null) stringResource(R.string.tab_files) else n.name } ?: if (isRoot) stringResource(R.string.tab_files) else ""
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    if (!isRoot) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-                },
-                actions = {
+            Column {
+                val search: @Composable RowScope.() -> Unit = {
                     IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
-                    ViewActions(grid, sort, onGrid = { grid = it; viewPrefs.grid = it }, onSort = { sort = it; viewPrefs.sort = it })
-                    // The Files tab's first screen, like every tab's: the picture opens Settings (the rail has it otherwise).
-                    if (isRoot && !hasRail()) ProfileButton(Modifier.padding(end = 4.dp)) { nav.navigate("settings") }
-                },
-            )
+                }
+                // The Files tab's first screen has the large tab header; a folder inside it the bar with the back arrow.
+                if (isRoot) TabHeader(title, actions = search) else BackTopBar(title, nav, actions = search)
+                SortRow(grid, sort, onGrid = { grid = it; viewPrefs.grid = it }, onSort = { sort = it; viewPrefs.sort = it })
+            }
         },
         floatingActionButton = { AddButton(folderId, nav, visible = canEdit && !selecting, onChanged = reload) },
     ) { pad ->
@@ -687,33 +692,32 @@ fun NodeList(
     @Composable
     fun LazyItemScope.FileRow(node: FileNode) {
         val isSelected = node.id in selectedSet
-        val rowColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface, label = "row")
+        val rowColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background, label = "row")
         ListItem(
             modifier = Modifier.animateItem().combinedClickable(onClick = { open(node) }, onLongClick = { longPress(node) }),
             colors = ListItemDefaults.colors(containerColor = rowColor),
             leadingContent = {
-                // Same footprint for the tile and the checkbox, so names don't shift when selection starts.
+                // Same footprint for the icon and the checkbox, so names don't shift when selection starts.
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    Crossfade(selecting, label = "tile or checkbox") { on -> if (on) Checkbox(isSelected, onCheckedChange = { toggle(node) }) else FileTile(node) }
+                    Crossfade(selecting, label = "icon or checkbox") { on -> if (on) Checkbox(isSelected, onCheckedChange = { toggle(node) }) else FileLead(node) }
                 }
             },
-            headlineContent = { Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+            // Everything in "Shared with you" is shared: no mark there (the owner says it).
+            headlineContent = { NameWithBadges(node, sharedMark = subtitlePerson == null) },
             supportingContent = {
-                val text = subtitle(node) ?: listOfNotNull(formatWhen(node.mtime).ifEmpty { null }, if (node.isDir) null else formatSize(node.size)).joinToString(" · ")
+                val text = subtitle(node) ?: rowDetails(context, node)
                 val person = subtitlePerson?.invoke(node)
                 if (person == null) Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                else Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(person.first, 18.dp, person.second, person.third)
-                    Text(text, Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                // One Text with the picture inside it: ListItem counts the lines of the text under the name, and a Row
+                // with the picture's own initials in it made every row three lines tall.
+                else Text(buildAnnotatedString { appendInlineContent("person", "\u200B"); append(" "); append(text) },
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    inlineContent = mapOf("person" to InlineTextContent(Placeholder(18.sp, 18.sp, PlaceholderVerticalAlign.TextCenter)) {
+                        Avatar(person.first, 18.dp, person.second, person.third)
+                    }))
             },
             trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (node.favorite) Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.size(18.dp))
-                    if (Services.offline.isPinned(node.id)) Icon(Icons.Outlined.CloudDone, stringResource(R.string.available_offline), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    if (node.shared) Icon(Icons.Outlined.People, stringResource(R.string.shared), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    if (!selecting) IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
+                if (!selecting) IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             },
         )
     }
@@ -725,7 +729,7 @@ fun NodeList(
             label = "list or grid") { asGrid ->
         if (asGrid) NodeGrid(shown, onOpen = open, onActions = { longPress(it) }, selected = if (selecting) selectedSet else null)
         // Room at the end so the last row's ⋮ is never stuck under the + button or the selection bar.
-        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
+        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
             items(shown, key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
         }
         }
@@ -755,6 +759,24 @@ fun NodeList(
             bulkAct(modifiable) { if (copy) Services.api.copy(it.id, dest) else Services.api.move(it.id, dest) }
         }
     }
+}
+
+/** A row's leading picture: a 40 dp thumbnail for pictures (when there is one), else the file's type icon. */
+@Composable
+fun FileLead(node: FileNode, size: Dp = 40.dp) {
+    if (!node.isDir && THUMB_TYPES.matches(node.mime) && node.mime.startsWith("image/"))
+        NodePicture(node, Modifier.size(size).clip(RoundedCornerShape(8.dp)), iconFraction = 1f)
+    else FileTile(node, size)
+}
+
+/** The name, then small marks for a favourite, a shared item and one kept offline (each spoken by TalkBack). */
+@Composable
+fun NameWithBadges(node: FileNode, sharedMark: Boolean = true) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(node.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+    val mark = Modifier.padding(start = 6.dp).size(16.dp)
+    if (node.favorite) Icon(Icons.Filled.Star, stringResource(R.string.favorite), mark, tint = FavoriteColor)
+    if (sharedMark && node.shared) Icon(Icons.Outlined.People, stringResource(R.string.shared), mark, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (Services.offline.isPinned(node.id)) Icon(Icons.Outlined.DownloadForOffline, stringResource(R.string.available_offline), mark, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** Moves a file or folder to the trash, and takes it out of the lists the app has in memory (no screen shows it again before it has reloaded). */
@@ -910,10 +932,16 @@ fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPic
 
 // ---------------------------------------------------------------- list screens
 
-/** The Favorites tab: starred files and folders (folders first, by name) as a list. A folder opens on top of the tab. */
+/** Home → Favorites → See all: starred files and folders (folders first, by name). */
 @Composable
 fun FavoritesScreen(nav: NavController) {
-    Scaffold(topBar = { TabTopBar(stringResource(R.string.tab_favorites), nav) }) { pad -> NodeListContent(nav, "favorites", Modifier.padding(pad)) }
+    Scaffold(topBar = { BackTopBar(stringResource(R.string.tab_favorites), nav) }) { pad -> NodeListContent(nav, "favorites", Modifier.padding(pad)) }
+}
+
+/** Home → Recent → See all: the files changed lately, newest first. */
+@Composable
+fun RecentScreen(nav: NavController) {
+    Scaffold(topBar = { BackTopBar(stringResource(R.string.recent), nav) }) { pad -> NodeListContent(nav, "recent", Modifier.padding(pad)) }
 }
 
 /** Available offline (from Settings): the files and folders kept on this phone, on a screen of their own. */
@@ -945,6 +973,7 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
         try {
             items = when (kind) {
                 "favorites" -> Services.api.favorites()
+                "recent" -> Services.api.recent()
                 "shared-in" -> Services.api.sharedWithMe()
                 "shared-out" -> Services.api.sharedByMe().also { list ->
                     outgoing = list.groupBy { it.nodeId }.mapValues { (_, s) -> s.joinToString { if (it.type == "link") linkWord else it.shareWith ?: "" } }
@@ -971,6 +1000,7 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
         val list = items
         val empty: @Composable () -> Unit = {
             if (kind == "favorites") EmptyState(Icons.Outlined.StarOutline, stringResource(R.string.favorites_empty_text), title = stringResource(R.string.favorites_empty_title))
+            else if (kind == "recent") EmptyState(Icons.Outlined.History, stringResource(R.string.home_recent_empty), title = stringResource(R.string.recent_empty_title))
             else EmptyState(Icons.Outlined.FolderOpen, stringResource(R.string.nothing_here))
         }
         when {
@@ -979,7 +1009,8 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
             list.isEmpty() -> empty()
             else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, unstarLeaves = kind == "favorites", empty = empty, subtitle = { n ->
                 when (kind) {
-                    "shared-in" -> context.getString(if (n.canEdit == true) R.string.from_owner_can_edit else R.string.from_owner, n.ownerName ?: n.owner)
+                    "shared-in" -> listOfNotNull(n.ownerName ?: n.owner, if (n.isDir) null else formatSize(n.size),
+                        context.getString(if (n.canEdit == true) R.string.can_edit else R.string.view_only)).joinToString(" · ")
                     "shared-out" -> context.getString(R.string.with_targets, outgoing[n.id] ?: "")
                     else -> null
                 }

@@ -79,6 +79,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import androidx.compose.material.icons.outlined.Search
 
 // ---------------------------------------------------------------- Shared tab
 
@@ -91,10 +92,14 @@ import java.time.format.FormatStyle
 @Composable
 fun SharedScreen(nav: NavController) {
     var sharedByYou by rememberSaveable { mutableStateOf(false) }
-    Scaffold(topBar = { TabTopBar(stringResource(R.string.tab_shared), nav) }) { pad ->
+    Scaffold(topBar = {
+        TabHeader(stringResource(R.string.tab_shared)) {
+            IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
+        }
+    }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             // Both halves the same width, across the screen on a phone and no wider than a form on a tablet.
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), contentAlignment = Alignment.CenterStart) {
                 SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
                     SegmentedButton(!sharedByYou, { sharedByYou = false }, SegmentedButtonDefaults.itemShape(0, 2), Modifier.weight(1f)) {
                         Text(stringResource(R.string.shared_with_you_side), maxLines = 1, overflow = TextOverflow.Ellipsis)

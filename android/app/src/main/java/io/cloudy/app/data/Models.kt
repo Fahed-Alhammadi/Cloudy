@@ -67,7 +67,29 @@ data class FileNode(
     val shareId: Long? = null,
     val shareType: String? = null,
     val path: String? = null,
+    /** `/api/home`: the folders above it as the user sees them ("" = their own top), and a folder's item count. */
+    val location: String? = null,
+    val items: Int? = null,
+    /** `/api/photos`: when the picture or video was taken (else the file's date), and a video's length in seconds. */
+    val at: String? = null,
+    val duration: Double? = null,
 )
+
+/** `GET /api/home` (server 2.6+): top folders, the files changed lately and the favorites. */
+@Serializable
+data class HomeData(
+    val folders: List<FileNode> = emptyList(),
+    val recent: List<FileNode> = emptyList(),
+    val favorites: List<FileNode> = emptyList(),
+)
+
+/** One page of `GET /api/photos` (server 2.6+): newest first; [next] is the cursor of the following page, null at the end. */
+@Serializable
+data class PhotoPage(val items: List<FileNode> = emptyList(), val next: String? = null)
+
+/** `GET /status`: the server answers and which version it runs. */
+@Serializable
+data class ServerStatus(val ok: Boolean = false, val version: String? = null)
 
 @Serializable
 data class Crumb(val id: Long, val name: String)

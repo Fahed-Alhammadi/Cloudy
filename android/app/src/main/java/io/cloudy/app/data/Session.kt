@@ -62,6 +62,7 @@ class Session(context: Context) {
     fun signOut(): String? {
         val old = token
         ListCache.clear()
+        Connection.reset()
         token = null
         prefs.edit().remove("token").remove("user").apply()
         _user.value = null

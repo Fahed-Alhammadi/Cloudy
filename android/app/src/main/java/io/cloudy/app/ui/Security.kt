@@ -76,7 +76,7 @@ fun LockScreen() {
                 Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 Text(subtitle, color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center)
-                Button(onClick = { activity?.let { AppLock.unlock(it, title, subtitle) } }) { Text(stringResource(R.string.unlock)) }
+                Button(colors = cloudyButtonColors(), onClick = { activity?.let { AppLock.unlock(it, title, subtitle) } }) { Text(stringResource(R.string.unlock)) }
             }
         }
     }
@@ -135,7 +135,7 @@ fun ChangePasswordScreen(nav: NavController) {
                 imeAction = ImeAction.Done, keyboardActions = KeyboardActions(onDone = { save() }))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             Text(stringResource(R.string.change_password_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-            Button(onClick = { save() }, enabled = canSave, modifier = Modifier.align(Alignment.End)) {
+            Button(colors = cloudyButtonColors(), onClick = { save() }, enabled = canSave, modifier = Modifier.align(Alignment.End)) {
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.change_password))
             }
         }
