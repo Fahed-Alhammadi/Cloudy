@@ -314,4 +314,59 @@
     <string name="sort_short_size">Size</string>
     <string name="sort_by">Sort by %1$s</string>
     <string name="account_and_settings">Account and settings</string>
+    <!-- Transfers -->
+    <string name="transfers">Transfers</string>
+    <plurals name="n_active">
+        <item quantity="one">%1$d active</item>
+        <item quantity="other">%1$d active</item>
+    </plurals>
+    <plurals name="n_failed_transfers">
+        <item quantity="one">%1$d failed</item>
+        <item quantity="other">%1$d failed</item>
+    </plurals>
+    <plurals name="n_paused">
+        <item quantity="one">%1$d paused</item>
+        <item quantity="other">%1$d paused</item>
+    </plurals>
+    <string name="transfers_none">None</string>
+    <string name="pause_all">Pause all</string>
+    <string name="resume_all">Resume all</string>
+    <string name="clear_completed">Clear completed</string>
+    <string name="uploads">Uploads</string>
+    <string name="downloads">Downloads</string>
+    <string name="transfers_empty">No transfers</string>
+    <string name="transfers_empty_text">Files you upload or download show here while Cloudy is open.</string>
+    <string name="in_progress_n">In progress · %1$d</string>
+    <string name="failed_n">Failed · %1$d</string>
+    <string name="completed">Completed</string>
+    <string name="clear">Clear</string>
+    <string name="size_of">%1$s of %2$s</string>
+    <string name="per_second">%1$s/s</string>
+    <string name="uploading_to">Uploading to %1$s</string>
+    <string name="uploading">Uploading</string>
+    <string name="downloading">Downloading</string>
+    <string name="waiting">Waiting</string>
+    <string name="paused">Paused</string>
+    <string name="cancelled">Cancelled</string>
+    <string name="uploaded_to">Uploaded to %1$s</string>
+    <string name="uploaded">Uploaded</string>
+    <string name="downloaded">Downloaded</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="retry">Retry</string>
+    <string name="remove_from_list">Remove from list</string>
+    <string name="pause_name">Pause %1$s</string>
+    <string name="resume_name">Resume %1$s</string>
+    <string name="retry_name">Retry %1$s</string>
+    <string name="cancel_name">Cancel %1$s</string>
+    <string name="remove_name">Remove %1$s from the list</string>
+    <string name="done">Done</string>
+    <!-- Files header menu and selection -->
+    <string name="refresh">Refresh</string>
+    <string name="folder_menu">More options</string>
+    <string name="clear_selection">Clear selection</string>
+    <string name="share_selected">Send selected files</string>
+    <string name="favorite_selected">Add selected to favorites</string>
+    <string name="move_selected">Move or copy selected</string>
+    <string name="delete_selected">Delete selected</string>
 </resources>

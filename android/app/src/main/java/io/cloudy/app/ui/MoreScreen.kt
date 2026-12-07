@@ -1,5 +1,7 @@
 package io.cloudy.app.ui
 
+import androidx.compose.material.icons.outlined.SwapVert
+import io.cloudy.app.data.Transfers
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -85,6 +87,7 @@ import java.util.Date
 
 // The tile colours of the More rows (board 07): one hue per row, white symbols on them in both themes.
 private val TileBackup = Color(0xFF2563EB)
+private val TileTransfers = Color(0xFF16A34A)
 private val TileOffline = Color(0xFF0D9488)
 private val TileTrash = Color(0xFF64748B)
 private val TileStorage = Color(0xFF4F46E5)
@@ -128,6 +131,9 @@ fun MoreScreen(nav: NavController) {
 
             val backup = rememberBackupStatus().line()
             MoreRow(Icons.Outlined.PhotoCamera, TileBackup, stringResource(R.string.photo_backup), status = backup) { nav.navigate("backup") }
+            val active = Transfers.all.count { it.status == io.cloudy.app.data.Transfer.Status.ACTIVE || it.status == io.cloudy.app.data.Transfer.Status.WAITING }
+            MoreRow(Icons.Outlined.SwapVert, TileTransfers, stringResource(R.string.transfers),
+                value = if (active > 0) pluralStringResource(R.plurals.n_active, active, active) else null) { nav.navigate("transfers") }
             MoreRow(Icons.Outlined.DownloadForOffline, TileOffline, stringResource(R.string.available_offline),
                 value = offlineFiles?.let { pluralStringResource(R.plurals.n_files, it, it) }) { nav.navigate("offline") }
             MoreRow(Icons.Outlined.DeleteOutline, TileTrash, stringResource(R.string.deleted_files), value = trashCount?.toString()) { nav.navigate("trash") }

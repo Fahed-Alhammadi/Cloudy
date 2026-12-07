@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,6 +27,8 @@ import androidx.work.WorkManager
 import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.Connection
+import io.cloudy.app.data.Transfer
+import io.cloudy.app.data.Transfers
 import io.cloudy.app.work.BackupSettings
 import io.cloudy.app.work.Jobs
 import kotlinx.coroutines.flow.combine
@@ -104,3 +107,19 @@ fun rememberServerLine(): StatusLine {
 
 /** The server as people know it: without "https://". */
 fun serverName() = Services.session.server.substringAfter("://").trimEnd('/')
+
+/** The uploads and downloads of this run of the app as one short line ("2 active", "1 failed", "None"). */
+@Composable
+fun rememberTransfersLine(): StatusLine {
+    val all = Transfers.all
+    val active = all.count { it.status == Transfer.Status.ACTIVE || it.status == Transfer.Status.WAITING }
+    val paused = all.count { it.status == Transfer.Status.PAUSED }
+    val failed = all.count { it.status == Transfer.Status.FAILED }
+    val c = cloudy
+    return when {
+        active > 0 -> StatusLine(Icons.Outlined.Sync, pluralStringResource(R.plurals.n_active, active, active), MaterialTheme.colorScheme.primary, true)
+        paused > 0 -> StatusLine(Icons.Outlined.PauseCircleOutline, pluralStringResource(R.plurals.n_paused, paused, paused), MaterialTheme.colorScheme.onSurfaceVariant, true)
+        failed > 0 -> StatusLine(Icons.Outlined.ErrorOutline, pluralStringResource(R.plurals.n_failed_transfers, failed, failed), c.danger, false)
+        else -> StatusLine(Icons.Outlined.CheckCircle, stringResource(R.string.transfers_none), MaterialTheme.colorScheme.onSurfaceVariant, true)
+    }
+}

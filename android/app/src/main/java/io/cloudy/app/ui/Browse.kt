@@ -1,5 +1,6 @@
 package io.cloudy.app.ui
 
+import androidx.compose.runtime.produceState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
@@ -106,7 +107,7 @@ private val SORT_SHORT = mapOf("name" to R.string.sort_short_name, "modified" to
 
 /** The row under a folder's header: the sort order (a menu) at the start, list/grid at the end. */
 @Composable
-fun SortRow(grid: Boolean, sort: String, onGrid: (Boolean) -> Unit, onSort: (String) -> Unit) {
+fun SortRow(grid: Boolean, sort: String, onGrid: (Boolean) -> Unit, onSort: (String) -> Unit, onSelectAll: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val current = stringResource(SORT_SHORT[sort] ?: R.string.sort_short_name)
@@ -124,7 +125,9 @@ fun SortRow(grid: Boolean, sort: String, onGrid: (Boolean) -> Unit, onSort: (Str
                 }
             }
         }
-        IconButton(onClick = { onGrid(!grid) }) {
+        // While selecting (see SelectionHost): "Select all" in place of the list/grid switch.
+        if (onSelectAll != null) TextButton(onClick = onSelectAll) { Text(stringResource(R.string.select_all)) }
+        else IconButton(onClick = { onGrid(!grid) }) {
             if (grid) Icon(Icons.AutoMirrored.Outlined.ViewList, stringResource(R.string.view_list), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             else Icon(Icons.Outlined.GridView, stringResource(R.string.view_grid), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -144,6 +147,7 @@ class PictureSource(val model: Any?, val onError: () -> Unit)
 
 @Composable
 fun rememberPicture(node: FileNode): PictureSource {
+    if (node.mime.startsWith("video/") && !node.isDir && node.size > 0) return rememberVideoFrame(node)
     val user by Services.session.user.collectAsStateWithLifecycle()
     val serverThumbs = user?.thumbnails == true
     val isImage = node.mime.startsWith("image/") && node.size in 1..20_000_000
@@ -157,6 +161,16 @@ fun rememberPicture(node: FileNode): PictureSource {
         else -> null
     }
     return PictureSource(model) { if (local == null) stage = if (stage == 0 && isImage) 1 else 2 }
+}
+
+/** A video's picture: a frame taken by the app (see [VideoFrames]); null until it is there, or when there is none. */
+@Composable
+private fun rememberVideoFrame(node: FileNode): PictureSource {
+    val context = LocalContext.current
+    val frame by produceState(VideoFrames.cached(context, node), node.id, node.etag) {
+        if (value == null) value = VideoFrames.frame(context.applicationContext, node)
+    }
+    return PictureSource(frame) {}
 }
 
 /**
@@ -204,6 +218,7 @@ private fun NodeTile(
         .padding(4.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             NodePicture(node, Modifier.fillMaxSize(), iconFraction = 0.5f, picture = picture)
+            if (node.mime.startsWith("video/") && picture.model != null) PlayMark(Modifier.align(Alignment.Center), 32.dp)
             // Badges and the ⋮ button sit on small discs, so they stay readable on any photo.
             val disc = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
             val pinned = Services.offline.isPinned(node.id)

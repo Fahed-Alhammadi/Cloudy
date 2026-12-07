@@ -355,6 +355,9 @@ class Api(private val session: Session) {
         }
     }
 
+    /** Drops the server's partial upload [id] (a paused upload that was cancelled, or one that failed). */
+    suspend fun discardUpload(id: String) { send("DELETE", "/api/uploads/$id") }
+
     // ---------------------------------------------------------------- many small files in one request (server 2.3+)
     /** Servers that answered 404 to `POST /api/uploads/batch` (older than 2.3): their files go one by one. */
     private val noBatch = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
