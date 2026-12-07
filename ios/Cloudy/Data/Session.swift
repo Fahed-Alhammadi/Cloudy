@@ -116,7 +116,11 @@ final class Session {
     }
 
     func refresh() async {
-        if let me = try? await API.shared.me() { await MainActor.run { update(me) } }
+        // Dropped when the sign-in ended while the request was out: it would put the old account back.
+        let token = API.shared.token
+        if let me = try? await API.shared.me() {
+            await MainActor.run { if API.shared.token == token, token != nil { update(me) } }
+        }
     }
 
     /// `revoke`: also invalidate the token on the server (not when the server already rejected it). That is the user's

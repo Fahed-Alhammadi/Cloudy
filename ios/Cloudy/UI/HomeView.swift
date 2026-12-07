@@ -77,10 +77,10 @@ private struct HomeView: View {
             actions.canModify = { $0.owner == nil || $0.owner == Session.shared.user?.id } // others' files: their folder isn't ours to change
             await load()
         }
-        // Any change may be a recent file or a favorite: reload, once for a burst of changes.
-        .onLiveChange(any: true) { scheduleReload() }
+        // Any change may be a recent file or a favorite: reload, once for a burst of changes, and only while on screen.
+        .onLiveChangeWhileVisible { scheduleReload() }
         .fileActions(actions)
-        .selectionMode(actions, items: shownRecent + shownFavorites, canModify: actions.canModify)
+        .selectionMode(actions, items: selectable, canModify: actions.canModify)
     }
 
     // MARK: Shortcuts
@@ -104,6 +104,12 @@ private struct HomeView: View {
 
     private var shownFavorites: [FileNode] {
         Array((home?.favorites ?? []).filter { !actions.gone.contains($0.id) }.prefix(Self.favoritesShown))
+    }
+
+    /// What multi-select works on: a recent file that is also a favorite counts once.
+    private var selectable: [FileNode] {
+        var seen = Set<Int64>()
+        return (shownRecent + shownFavorites).filter { seen.insert($0.id).inserted }
     }
 
     @ViewBuilder
@@ -260,6 +266,7 @@ enum ServerSummary {
         switch ServerStatus.shared.state {
         case .connected: StatusLine(text: String(localized: "Connected"), tone: .good, dot: true)
         case .offline: StatusLine(text: String(localized: "Offline"), tone: .bad, dot: true)
+        case .failed: StatusLine(text: String(localized: "Error"), tone: .bad, dot: true)
         case .unknown: StatusLine(text: String(localized: "Checking…"), dot: true)
         }
     }

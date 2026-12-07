@@ -41,7 +41,7 @@ struct LoginView: View {
                             .onSubmit { focus = .password }
                     }
                     field("Password") {
-                        PasswordField("Required", text: $password, isFocused: Binding(
+                        PasswordField("Password", text: $password, prompt: Text("Required"), isFocused: Binding(
                             get: { focus == .password },
                             set: { if $0 { focus = .password } else if focus == .password { focus = nil } }))
                             .submitLabel(.go)
@@ -55,7 +55,7 @@ struct LoginView: View {
                         }
                     }
                 } footer: {
-                    Text("The address of your server, for example cloud.example.com. Ask your administrator if you don't know it.")
+                    Text("The address of your server, for example cloud.example.com. Plain http:// works only on your local network. Ask your administrator if you don't know it.")
                 }
                 .cloudyRows()
                 if let error {

@@ -27,10 +27,13 @@ actor Thumbnails {
         (server && !n.isDir && n.bytes > 0 && serverTypes.contains(n.mime ?? "")) || picture(n)
     }
 
-    func image(for node: FileNode, server: Bool, pixels: CGFloat = 360) async -> UIImage? {
+    /// `fullPicture`: without a server thumbnail, download the picture itself (≤ 20 MB). Only the grid does; list rows
+    /// and small icons use the server's thumbnail or nothing.
+    func image(for node: FileNode, server: Bool, pixels: CGFloat = 360, fullPicture: Bool = true) async -> UIImage? {
         let key = "\(node.id)-\(safeToken(node.etag ?? ""))"
         if let img = memory.object(forKey: key as NSString) { return img }
-        if let task = loading[key] { return await task.value }
+        let loadKey = key + (fullPicture ? "+full" : "")
+        if let task = loading[loadKey] { return await task.value }
         let file = dir.appendingPathComponent(key + ".jpg")
         let task = Task<UIImage?, Never> {
             if let data = try? Data(contentsOf: file), let img = UIImage(data: data) { return img }
@@ -42,7 +45,7 @@ actor Thumbnails {
                     img = Self.downsample(data, pixels: pixels)
                 }
             }
-            if img == nil, Self.picture(node), let data = try? await API.shared.send("GET", "/api/nodes/\(node.id)/download?inline") {
+            if img == nil, fullPicture, Self.picture(node), let data = try? await API.shared.send("GET", "/api/nodes/\(node.id)/download?inline") {
                 img = Self.downsample(data, pixels: pixels)
             }
             guard let img else { return nil }
@@ -50,9 +53,9 @@ actor Thumbnails {
             try? img.jpegData(compressionQuality: 0.8)?.write(to: file)
             return img
         }
-        loading[key] = task
+        loading[loadKey] = task
         let img = await task.value
-        loading[key] = nil
+        loading[loadKey] = nil
         if let img { memory.setObject(img, forKey: key as NSString) }
         return img
     }

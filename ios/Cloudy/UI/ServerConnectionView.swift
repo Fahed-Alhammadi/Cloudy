@@ -88,14 +88,14 @@ struct ServerConnectionView: View {
                 }
                 .padding(.bottom, 8)
                 .accessibilityHidden(true)
-            Text(connected ? "Connected" : unknown ? "Checking…" : "Can't reach the server")
+            Text(connected ? "Connected" : unknown ? "Checking…" : status.state.isOffline ? "Can't reach the server" : "The server answered with an error")
                 .font(.title2.bold()).foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
             Group {
                 switch status.state {
                 case .connected: Text("Your Cloudy server is online.")
                 case .unknown: Text("Asking your Cloudy server…")
-                case .offline(let why): Text(why)
+                case .offline(let why), .failed(let why): Text(why)
                 }
             }
             .font(.subheadline).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)

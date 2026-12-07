@@ -568,7 +568,10 @@ struct FileTile: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                Text(detail).font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(1)
+                // The shared mark leads the detail line, where a long name can't push it out of sight.
+                ((node.sharedByMe ? Text(Image(systemName: "person.2.fill")).font(.caption) + Text(verbatim: " ") : Text(verbatim: ""))
+                 + Text(detail))
+                    .font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
         }
@@ -595,7 +598,10 @@ struct FileTile: View {
         .contextMenu { if !actions.selecting { actions.menu(for: node) } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: [node.name, detail].filter { !$0.isEmpty }.joined(separator: ", ")))
-        .accessibilityValue(node.isFavorite ? Text("Favorite") : Text(verbatim: ""))
+        .accessibilityValue(Text(verbatim: [node.isFavorite ? String(localized: "Favorite") : nil,
+                                            node.sharedByMe ? String(localized: "Shared") : nil,
+                                            Offline.shared.isPinned(node.id) ? String(localized: "Available offline") : nil]
+            .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityActions { if !actions.selecting { actions.menu(for: node) } }
         .animation(.snappy(duration: 0.2), value: isSelected)
         .task(id: "\(node.etag ?? "")|\(serverThumbs)") {

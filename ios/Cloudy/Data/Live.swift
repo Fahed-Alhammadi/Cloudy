@@ -90,6 +90,7 @@ enum FileCache {
         // Listed in More → Transfers while it runs (with its progress and a cancel button), and after it.
         let shown = await Transfers.shared.downloadStarted(node)
         do {
+            if await Transfers.shared.isCancelled(shown) { throw CancellationError() } // cancelled before it began
             try await API.shared.download(node.id, to: dest) { task in
                 Task { @MainActor in Transfers.shared.downloadBegan(shown, task: task) }
             }
@@ -150,6 +151,14 @@ enum FileCache {
     /// (an address book's name for the export), so it is made a single safe path component.
     static func tempURL(_ name: String) -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(safeFileName(name), isDirectory: false)
+    }
+
+    /// A copy of a file to upload: its own "upload-…" folder in tmp, removed when the upload is over and swept at the
+    /// next launch if the app ended first (`Uploads.sweepCopies`).
+    static func uploadCopyURL(_ name: String) -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("upload-" + UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent(safeFileName(name), isDirectory: false)
     }

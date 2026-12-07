@@ -314,9 +314,9 @@ struct OutgoingView: View {
                         Text(node.name).foregroundStyle(Theme.text).lineLimit(2)
                         HStack(spacing: 5) {
                             Image(systemName: "link").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                            Text(where_(node)).foregroundStyle(Theme.textMuted)
+                            if let place = where_(node) { Text(place).foregroundStyle(Theme.textMuted) }
                             if let d = s.expiry {
-                                Text(verbatim: "·").foregroundStyle(Theme.textMuted)
+                                if where_(node) != nil { Text(verbatim: "·").foregroundStyle(Theme.textMuted) }
                                 Text(expired ? String(localized: "Expired") : String(localized: "Until \(d.formatted(.dateTime.month(.abbreviated).day()))"))
                                     .foregroundStyle(expired ? CloudyColor.warningText : Theme.textMuted)
                             }
@@ -383,10 +383,10 @@ struct OutgoingView: View {
         }
     }
 
-    /// "In Travel"; "In Files" for the top folder.
-    private func where_(_ node: FileNode) -> String {
-        let place = (node.location ?? "").isEmpty ? String(localized: "Files") : node.location!
-        return String(localized: "In \(place)")
+    /// "In Travel"; "In Files" for the top folder (""); nothing from servers before 2.6, which don't say (nil).
+    private func where_(_ node: FileNode) -> String? {
+        guard let location = node.location else { return nil }
+        return String(localized: "In \(location.isEmpty ? String(localized: "Files") : location)")
     }
 
     private func copy(_ s: Share) {

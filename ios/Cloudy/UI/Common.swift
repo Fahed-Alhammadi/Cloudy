@@ -129,8 +129,8 @@ func fileKind(_ n: FileNode) -> FileKind {
     }
 }
 
-/// The file's type icon (list rows): the blue folder, the red PDF page… Pictures show their thumbnail instead when
-/// `thumbnail` is on and one can be had. Grows with Dynamic Type (up to 1.4×) so it keeps up with the text.
+/// The file's type icon (list rows): the blue folder, the red PDF page… Pictures show the server's thumbnail instead
+/// when `thumbnail` is on and the server makes them (`User.thumbnails`). Grows with Dynamic Type (up to 1.4×) so it keeps up with the text.
 struct TypeTile: View {
     let node: FileNode
     var size: CGFloat = 40
@@ -158,8 +158,9 @@ struct TypeTile: View {
         .accessibilityLabel(Text("Folder"))
         .accessibilityHidden(!node.isDir)
         .task(id: thumbnail && kind == .image ? "\(node.id)|\(node.etag ?? "")|\(serverThumbs)" : "") {
-            guard thumbnail, kind == .image, Thumbnails.supports(node, server: serverThumbs) else { image = nil; return }
-            let loaded = await Thumbnails.shared.image(for: node, server: serverThumbs)
+            // Only the server's small thumbnail here; the whole picture is downloaded for the grid only.
+            guard thumbnail, kind == .image, serverThumbs, Thumbnails.supports(node, server: true) else { image = nil; return }
+            let loaded = await Thumbnails.shared.image(for: node, server: true, fullPicture: false)
             withAnimation(.easeOut(duration: 0.2)) { image = loaded }
         }
     }
@@ -194,6 +195,7 @@ struct NodeRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if node.sharedByMe { SharedMark().font(.caption) }
             if pinned { OfflineMark().font(.caption).transition(.scale(scale: 0.2).combined(with: .opacity)) }
         }
         .padding(.vertical, 1)
@@ -221,6 +223,22 @@ struct OfflineMark: View {
     var body: some View {
         Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
             .accessibilityLabel(Text("Available offline"))
+    }
+}
+
+extension FileNode {
+    /// A file of the user's own that they share with people or by link: it gets the shared mark. Folders have their
+    /// own shared-folder icon, and others' files (Shared with me) are shared by definition.
+    var sharedByMe: Bool {
+        shared == true && !isDir && (owner == nil || owner == Session.shared.user?.id)
+    }
+}
+
+/// The mark on a file the user shares with others (list rows and grid tiles). Shared folders have their own icon.
+struct SharedMark: View {
+    var body: some View {
+        Image(systemName: "person.2.fill").foregroundStyle(Theme.textMuted)
+            .accessibilityLabel(Text("Shared"))
     }
 }
 
@@ -327,12 +345,16 @@ struct PasswordField: View {
     @Binding private var text: String
     private let isFocused: Binding<Bool>?
     private let contentType: UITextContentType?
+    /// Shown in the empty field; the title stays the field's name for VoiceOver.
+    private let prompt: Text?
     @State private var visible = PasswordField.startVisible
     @FocusState private var focused: Bool
 
     /// `contentType: nil` for passwords that aren't the account's (share links), so AutoFill doesn't offer it.
-    init(_ title: LocalizedStringKey, text: Binding<String>, isFocused: Binding<Bool>? = nil, contentType: UITextContentType? = .password) {
+    init(_ title: LocalizedStringKey, text: Binding<String>, prompt: Text? = nil, isFocused: Binding<Bool>? = nil,
+         contentType: UITextContentType? = .password) {
         self.title = title
+        self.prompt = prompt
         self.contentType = contentType
         self._text = text
         self.isFocused = isFocused
@@ -341,7 +363,7 @@ struct PasswordField: View {
     var body: some View {
         HStack(spacing: 4) {
             Group {
-                if visible { TextField(title, text: $text) } else { SecureField(title, text: $text) }
+                if visible { TextField(title, text: $text, prompt: prompt) } else { SecureField(title, text: $text, prompt: prompt) }
             }
             .textContentType(contentType)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -407,6 +429,28 @@ extension View {
             if any || (shares && ev.shares == true) || !(folders.isDisjoint(with: ev.folders ?? [])) { action() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cloudyResync)) { _ in action() }
+    }
+
+    /// `onLiveChange(any: true)` for a tab's first screen: acts only while it is on screen. A change while it is hidden
+    /// (another tab, or a screen pushed on top) makes it stale, and it acts once when it shows again.
+    func onLiveChangeWhileVisible(_ action: @escaping () -> Void) -> some View {
+        modifier(VisibleLiveChange(action: action))
+    }
+}
+
+private struct VisibleLiveChange: ViewModifier {
+    let action: () -> Void
+    @State private var visible = false
+    @State private var stale = false
+
+    func body(content: Content) -> some View {
+        content
+            .onLiveChange(any: true) { if visible { action() } else { stale = true } }
+            .onAppear {
+                visible = true
+                if stale { stale = false; action() }
+            }
+            .onDisappear { visible = false }
     }
 }
 

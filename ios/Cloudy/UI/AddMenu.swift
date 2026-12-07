@@ -103,7 +103,7 @@ struct AddMenu: ViewModifier {
             }
             .onChange(of: namingScan) { _, open in
                 // Cancelled: drop the scan (Upload clears scannedPDF before the alert closes).
-                if !open, let pdf = scannedPDF { try? FileManager.default.removeItem(at: pdf); scannedPDF = nil }
+                if !open, let pdf = scannedPDF { try? FileManager.default.removeItem(at: pdf.deletingLastPathComponent()); scannedPDF = nil }
             }
     }
 
@@ -157,7 +157,7 @@ struct AddMenu: ViewModifier {
                     let copy = try await Task.detached(priority: .userInitiated) { () throws -> URL in
                         let scoped = url.startAccessingSecurityScopedResource()
                         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        let copy = FileCache.tempURL(url.lastPathComponent)
+                        let copy = FileCache.uploadCopyURL(url.lastPathComponent)
                         try FileManager.default.copyItem(at: url, to: copy)
                         return copy
                     }.value
@@ -179,14 +179,27 @@ extension View {
 
 enum AddChoice { case files, photos, scan, folder, text }
 
-/// "Add to Files" (board 08): what can be added, as two groups of rows with tinted icons. Sized to its rows.
+/// "Add to Files" (board 08): what can be added, as two groups of rows with tinted icons. Sized to its rows; when
+/// they don't fit (accessibility text sizes) the rows scroll and the sheet can be pulled up to full height.
 struct AddSheet: View {
     let place: String
     let pick: (AddChoice) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var height: CGFloat = 460
 
     var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Theme.grouped.ignoresSafeArea())
+        .presentationDetents(typeSize.isAccessibilitySize ? [.height(height), .large] : [.height(height)])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var content: some View {
         VStack(spacing: 16) {
             ZStack {
                 Text("Add to \(place)").font(.headline).foregroundStyle(Theme.text).lineLimit(1).padding(.horizontal, 56)
@@ -218,11 +231,6 @@ struct AddSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 8)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.grouped.ignoresSafeArea())
-        .presentationDetents([.height(height)])
-        .presentationDragIndicator(.visible)
     }
 
     private func card<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {

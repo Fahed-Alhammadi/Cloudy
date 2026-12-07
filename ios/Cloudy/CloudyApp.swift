@@ -9,6 +9,7 @@ struct CloudyApp: App {
         AppLock.migrate() // before any view reads the switch
         Theme.applyUIKitLooks()
         FileCache.pruneInBackground()
+        Uploads.sweepCopies() // copies a quit or crash left behind (no upload has started yet)
         // Background tasks are registered before the app has finished launching (iOS refuses them later).
         OfflineRefresh.register()
         _ = Offline.shared // starts reading what is kept offline

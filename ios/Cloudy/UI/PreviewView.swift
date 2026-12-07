@@ -30,6 +30,11 @@ struct PreviewView: View {
                 .ignoresSafeArea(edges: .bottom)
                 // Quick Look's own ground (white / black), so the bar and the file sit on one colour.
                 .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                // A swipe down from the top edge of the file closes the viewer, like a sheet. Only this strip and the
+                // title take it: on the file itself the drag scrolls a PDF or moves a zoomed picture.
+                .overlay(alignment: .top) {
+                    Color.clear.frame(height: 28).contentShape(Rectangle()).gesture(closeSwipe)
+                }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -44,6 +49,8 @@ struct PreviewView: View {
                             }
                         }
                         .accessibilityElement(children: .combine)
+                        .contentShape(Rectangle())
+                        .gesture(closeSwipe)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showActions = true } label: { Image(systemName: "ellipsis") }
@@ -51,6 +58,7 @@ struct PreviewView: View {
                     }
                 }
         }
+        .accessibilityAction(.escape) { dismiss() } // VoiceOver's two-finger scrub
         .sheet(isPresented: $showActions, onDismiss: startNext) {
             FileActionsSheet(node: node, actions: actions, favorite: favorite) { choice in
                 next = choice
@@ -64,6 +72,12 @@ struct PreviewView: View {
             if case .actions = note.object as? Screenshots.Step { showActions = true }
         }
         #endif
+    }
+
+    private var closeSwipe: some Gesture {
+        DragGesture(minimumDistance: 20).onEnded { drag in
+            if drag.translation.height > 80, abs(drag.translation.width) < drag.translation.height { dismiss() }
+        }
     }
 
     private func startNext() {

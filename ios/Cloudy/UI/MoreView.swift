@@ -21,6 +21,9 @@ private struct MoreView: View {
     @State private var offlineBytes: Int64?
     /// How many items are in Deleted Files; nil until known.
     @State private var deleted: Int?
+    @State private var recount: Task<Void, Never>?
+    /// "Face ID", "Touch ID"…: read once (it asks LocalAuthentication).
+    @State private var lockName = ""
     private let offline = Offline.shared
     private let backup = Backup.shared
 
@@ -86,7 +89,7 @@ private struct MoreView: View {
                 if canUseAppLock {
                     NavigationLink(value: Route.appLock) {
                         LabeledContent {
-                            Text(appLock ? AppLock.methodName : String(localized: "Off"))
+                            Text(appLock ? lockName : String(localized: "Off"))
                         } label: {
                             SettingsLabel("App Lock", icon: "lock.fill", color: Theme.TileColor.slate)
                         }
@@ -124,10 +127,20 @@ private struct MoreView: View {
         }
         // A picture or name changed on the web shows when More opens.
         .task { await session.refresh() }
-        .task { await countDeleted() }
+        .task {
+            if lockName.isEmpty { lockName = AppLock.methodName }
+            await countDeleted()
+        }
         // Again whenever something was downloaded or removed.
         .task(id: offline.changes) { offlineBytes = await offline.usedBytes() }
-        .onLiveChange(any: true) { Task { await countDeleted() } }
+        // Once for a burst of changes, and only while More is on screen.
+        .onLiveChangeWhileVisible {
+            recount?.cancel()
+            recount = Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { await countDeleted() }
+            }
+        }
     }
 
     private func countDeleted() async {
