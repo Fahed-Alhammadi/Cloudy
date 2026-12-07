@@ -101,8 +101,12 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
   server.
 - **People:** invite people by email or link (they choose their own username and password), profile pictures,
   groups.
-- **Administration:** users, invitations, groups, quotas, 2FA and passkey reset, and email (SMTP)
-  settings, in the menu under your picture (administrators only).
+- **Web app:** a Home page with your folders, recent files and favorites; Photos, every picture and video by the
+  date it was taken; light, dark or system appearance; an uploads panel you can pause, resume and retry from.
+- **Administration** (administrators only, in the left sidebar): an overview of the server's health, users and
+  invitations, groups, storage, every public link, signed-in devices, security events (with a CSV export), email,
+  background jobs, logs, updates and settings. Administrators can turn public links off, require a password or an
+  expiry date on links, and require two-step verification.
 
 ## Install
 
@@ -133,11 +137,11 @@ The two files are all you edit:
   lines you might change have a comment. By default both are Docker volumes; a host folder works too, e.g.
   `/mnt/cloudy:/data`.
 
-Days in the trash, versions kept per file and how long a sign-in lasts are under *Administration → Limits* in
+Days in the trash, versions kept per file and how long a sign-in lasts are under *Administration → Settings* in
 the web app, and apply at once.
 
 The admin account is created on the first start only; change its password later under *Settings → Security*.
-*Administration* is in the menu under your picture, top right (administrators only). If you leave
+*Administration* is in the left sidebar (administrators only). If you leave
 `CLOUDY_ADMIN_PASSWORD` empty or keep the example, a random password is generated on first start. Read it with
 `docker logs cloudy | grep "admin password"`.
 
@@ -295,7 +299,7 @@ Then carry over what you had changed, in either old file:
 | `APP_USER=1000:1000` | `PUID=1000` and `PGID=1000` in `.env` |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | `CLOUDY_ADMIN_USERNAME`, `CLOUDY_ADMIN_PASSWORD` in `.env` (used on the first start only) |
 | `TRUST_PROXY`, `PUBLIC_URL`, `DATABASE_URL` | same names in `.env` |
-| `TRASH_RETENTION_DAYS`, `MAX_VERSIONS`, `SESSION_DAYS` | *Administration → Limits* (server 1.17 copies your values there on its first start) |
+| `TRASH_RETENTION_DAYS`, `MAX_VERSIONS`, `SESSION_DAYS` | *Administration → Settings* (server 1.17 copies your values there on its first start) |
 
 Then run `docker compose up -d`. If `.env` still sets a custom `DATA_PATH` or `DB_PATH`, Cloudy stops with a
 message instead of starting on empty storage.
@@ -310,7 +314,9 @@ docker compose pull && docker compose up -d
 ```
 
 The database schema migrates itself at startup. Your data stays in the volumes. What changed in each server
-version, and anything you need to do before updating, is in [CHANGELOG.md](CHANGELOG.md).
+version, and anything you need to do before updating, is in [CHANGELOG.md](CHANGELOG.md). *Administration → Updates*
+says when a newer version is out: the server reads this project's public change log from GitHub once a day (no
+account or file information is sent; switch it off under *Administration → Settings*). It never updates itself.
 
 **Apps.** Android and iPhone update through Google Play and the App Store (TestFlight for the beta). The desktop app
 checks GitHub once a day for a new version and downloads it in the background. On a Mac it's installed when you
@@ -329,7 +335,9 @@ Each user can turn it on under *Settings → Security → Two-factor authenticat
 From then on, the web app and the apps ask for a code after the password. A recovery code can be used
 once instead, if the phone is lost.
 
-An administrator can reset 2FA for a user under *Administration → Edit user*.
+An administrator can reset 2FA for a user under *Administration → Users* (the user's ⋯ menu). Under
+*Administration → Security* an administrator can require it for administrators or for everyone: those without it
+are asked to set it up on the web at their next sign-in, and the apps sign in once it is set up.
 
 ## Office documents
 
@@ -342,7 +350,7 @@ Text files (`.txt`, `.md`, `.csv`, …) can be edited directly in the browser an
 
 ## Email
 
-Set up an SMTP server under *Administration → Email (SMTP)* (server, port, encryption, login, sender) and use
+Set up an SMTP server under *Administration → Email* (server, port, encryption, login, sender) and use
 *Save and send test* to check it. Cloudy then:
 - shows **Forgot password?** on the login page (web and Android): the user enters their username or email and
   gets a one-time link, valid 60 minutes, to choose a new password. The answer never reveals whether an account
@@ -366,7 +374,7 @@ also shown after sending, to copy). The link works once and for 7 days: the pers
 password and is signed in straight away. Pending invitations are listed above the users, where you can send them
 again, make a new link (the old one stops working) or withdraw them.
 
-Invited accounts are never administrators; make someone an administrator later under *Edit user*. **New user**
+Invited accounts are never administrators; make someone an administrator later with *Edit…* in the user's ⋯ menu. **New user**
 still creates an account with a username and password you choose.
 
 ## Passkeys
@@ -378,7 +386,7 @@ username, password or two-factor code is needed: the passkey itself requires the
 - Passkeys need HTTPS (or `http://localhost`) and only work on the address they were created on. If your
   proxy doesn't forward the original `Host`, set `PUBLIC_URL` (e.g. `https://cloud.example.com`).
 - The password still works, and the apps keep signing in with the password.
-- An administrator can remove all of a user's passkeys under *Administration → Edit user*.
+- An administrator can remove all of a user's passkeys with *Edit…* in the user's ⋯ menu under *Administration → Users*.
 
 ## Configuration
 
@@ -392,7 +400,7 @@ username, password or two-factor code is needed: the passkey itself requires the
 | Port | `docker-compose.yml` | `8080` | `"127.0.0.1:8080:8080"` behind a reverse proxy on the same host |
 | Files | `docker-compose.yml` | `app-data` volume | A host folder works too, e.g. `/mnt/cloudy:/data` (NFS is fine) |
 | Database | `docker-compose.yml` | `db-data` volume | Keep it on a local disk |
-| Days in the trash, versions per file, sign-in length | *Administration → Limits* | `30` / `20` / `14` | Applied at once, no restart |
+| Days in the trash, versions per file, sign-in length | *Administration → Settings* | `30` / `20` / `14` | Applied at once, no restart |
 
 Names from older `.env` files still work; see [Moving to the short compose and .env files](#moving-to-the-short-compose-and-env-files-server-117).
 

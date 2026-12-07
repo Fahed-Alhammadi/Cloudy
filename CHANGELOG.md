@@ -11,6 +11,66 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.6.0 (2026-12-07)
+
+**A redesigned web app and a full Administration area.** Nothing to do before updating. Two things to know:
+
+- The server now looks for a new version **once a day** by downloading this project's public `CHANGELOG.md` from
+  GitHub (`raw.githubusercontent.com`). The result shows under *Administration → Updates*. No account, file or
+  server information is sent, and the server never updates itself. To turn it off, use *Administration → Settings*.
+- The first time someone opens **Photos**, the server reads the date taken from each of their pictures and videos
+  (EXIF, video headers). It reads them in the background, and the page fills in as it goes. With a large library,
+  expect some disk reading the first time.
+
+Web app:
+- New look: the Inter font, new colours and file icons, and a Light / Dark / System setting under *Settings →
+  Account*. The sidebar has Home, My files, Recent, Favorites, Shared, Photos and Deleted files.
+- New pages:
+  - **Home:** your folders, recent files and favorites.
+  - **Photos:** every picture and video, by the date it was taken.
+  - **Shared → Links:** every link you made.
+- Search keeps its type, date and location filters on screen, and says clearly when nothing matches.
+- Deleted files shows how many days are left for each item, and where it came from.
+- Settings → Security now holds the signed-in devices.
+- The share dialog has People and Link tabs: link password, expiry and label, and several links per item.
+- The file viewer follows the theme and has Share, Download and more actions in its top bar.
+- Public link pages are new: a preview for pictures, PDFs, video, audio and text. An expired link says when it ran
+  out.
+- Uploads:
+  - The ring in the top bar opens the uploads panel.
+  - The panel shows speed and time left.
+  - Uploads can be paused and resumed, one file or all.
+  - A failed file can be sent again with **Retry**.
+
+Administration (administrators only, now in the left sidebar):
+- Pages:
+  - Overview: health, storage, users, services, recent activity.
+  - Users and invitations, Groups, Storage.
+  - Sharing: every public link on the server, which you can remove.
+  - Devices.
+  - Security: sign-in events with a CSV export.
+  - Email.
+  - Jobs: run one now.
+  - Backup: a guide.
+  - Logs: the server's recent lines, with secrets removed.
+  - Updates, Settings.
+- *Administration → Limits* is now part of *Administration → Settings*. Old links to it still work.
+- **Allow public links** (Sharing): off hides "Create link" for everyone, and existing links stop working. Nothing
+  is deleted: they work again when it is back on.
+- **Require a password** or **an expiry date** for new links (Sharing).
+- **Require two-step verification** for administrators or for everyone (Security). People without it are asked to
+  set it up on the web at their next sign-in. The apps then sign in as usual. Apps that are already signed in keep
+  working.
+- Security events (sign-ins, failed sign-ins, admin changes) are kept for 90 days.
+
+API (all additions; older apps are not affected):
+- `GET /api/home`, `GET /api/photos`, `/api/admin/*`.
+- `/api/me` adds `twoStepRequired` and `sharing`.
+- Search results add `ownerName`.
+- Outgoing shares add `node.location`.
+- A link that has expired answers 404 with `expired` and `expiredAt`.
+- `POST /api/shares` accepts `notify: false`, which sends no email.
+
 ## 2.5.0 (2026-12-06)
 
 **Photo backup from the iPhone while the app is closed.** A new way to upload one file in one request, which the
