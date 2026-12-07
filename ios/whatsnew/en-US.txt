@@ -1,5 +1,6 @@
-• New: Photo backup. Settings → Photo backup uploads the photos and videos on your iPhone to a folder on your server, on Wi-Fi only if you like. On iOS 27 it also uploads while Cloudy is closed (needs server 2.5 or later); on earlier versions it uploads when you open Cloudy.
-• New: Available offline. Choose "Make available offline" on a file or folder to keep a copy on your iPhone. They open without a connection, and Settings → Available offline lists them all.
-• Without a connection, the folders you keep offline still open, from their saved copy.
-• Opening Cloudy away from your server's network no longer signs you out.
-• The tabs are Files, Favorites and Shared, and Settings and your account open from your profile picture.
+• A new look: Home, Files, Photos, Shared and More tabs, a new app icon, and Light, Dark or System appearance.
+• Home shows Camera Backup, Transfers and your server's status, with your recent files and favorites.
+• Photos shows every picture and video in your account by day (needs server 2.6 or later).
+• Transfers lists uploads and downloads: in progress, failed (with Try Again) and finished.
+• Shared has With Me, By Me and Links. The new sharing sheet sets people, passwords and expiry dates.
+• A new file viewer with every action in one sheet, picture previews in lists, and Server Connection in More.
