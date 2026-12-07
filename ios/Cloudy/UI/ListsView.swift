@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Shared tab: what other people share with you and what you share, behind one two-way switch ("With me" /
-/// "By me"). The chosen side lives in `MainView`, so it is remembered while the app runs.
+/// The Shared tab: what other people share with you, what you share with people, and your public links, behind one
+/// switch ("With me" / "By me" / "Links"). The chosen side lives in `MainView`, so it is remembered while the app runs.
 struct SharedTab: View {
     @Binding var side: SharedSide
     @State private var selecting = false
@@ -11,13 +11,15 @@ struct SharedTab: View {
             Group {
                 switch side {
                 case .withYou: NodeListView(kind: .shared, selecting: $selecting)
-                case .byYou: LinksView(title: "Shared")
+                case .byYou: OutgoingView(links: false)
+                case .links: OutgoingView(links: true)
                 }
             }
             .pinnedBar {
                 Picker("Shared", selection: $side) {
                     Text("With me").tag(SharedSide.withYou)
                     Text("By me").tag(SharedSide.byYou)
+                    Text("Links").tag(SharedSide.links)
                 }
                 .pickerStyle(.segmented)
                 .controlSize(.large)
@@ -30,7 +32,7 @@ struct SharedTab: View {
     }
 }
 
-enum SharedSide: Hashable { case withYou, byYou }
+enum SharedSide: Hashable { case withYou, byYou, links }
 
 extension View {
     /// A control pinned under the navigation bar, above the list (the Shared tab's switch). iOS 26 blurs the rows that
@@ -195,55 +197,206 @@ struct NodeListView: View {
     }
 }
 
-/// Links and shares the user created (the Shared tab's "By you").
-struct LinksView: View {
-    let title: LocalizedStringKey
+/// What the user shares (`GET /api/shares/outgoing`): "By me" = one row per item shared with people or groups,
+/// "Links" = one row per public link (board 06; the web's Shared › Links). Rows open the item; ⋯ manages the sharing.
+struct OutgoingView: View {
+    /// True: the public links; false: the items shared with people and groups.
+    let links: Bool
     @State private var shares: [Share]? = ListMemory.shares
     @State private var loadError: String?
-    @State private var error: String?
-    @State private var sharing: FileNode?
+    @State private var actions = FileActions()
+    @State private var copied: Int64?
+    /// "Stop Sharing" on a By me row: every person and group loses it (asked first).
+    @State private var stopping: Item?
+
+    /// An item and its shares with people and groups (newest first, as the server lists them).
+    struct Item: Identifiable, Equatable {
+        var node: FileNode
+        var shares: [Share]
+        var id: Int64 { node.id }
+    }
+
+    private var items: [Item] {
+        var order: [Int64] = [], byNode: [Int64: Item] = [:]
+        for s in shares ?? [] where !s.isLink {
+            guard let n = s.node else { continue }
+            if byNode[n.id] == nil { order.append(n.id); byNode[n.id] = Item(node: n, shares: []) }
+            byNode[n.id]!.shares.append(s)
+        }
+        return order.compactMap { byNode[$0] }
+    }
+    private var linkShares: [Share] { (shares ?? []).filter { $0.isLink && $0.node != nil } }
+    private var isEmpty: Bool { links ? linkShares.isEmpty : items.isEmpty }
 
     var body: some View {
         List {
-            ForEach(shares ?? []) { s in
-                Button {
-                    if let n = s.node { sharing = n }
-                } label: {
-                    HStack(spacing: 14) {
-                        if let n = s.node { TypeTile(node: n) } else { ShareKindTile(type: s.type) }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.node?.name ?? "").foregroundStyle(Theme.text).lineLimit(2)
-                            HStack(spacing: 5) {
-                                Image(systemName: s.type == "link" ? "link" : s.type == "group" ? "person.3.fill" : "person.fill")
-                                    .font(.caption).foregroundStyle(Color.accentColor)
-                                Text(s.type == "link" ? String(localized: "Public link") : String(localized: "With \(s.shareWithName ?? s.shareWith ?? "")"))
-                            }
-                            .font(.subheadline).foregroundStyle(Theme.textMuted)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .foregroundStyle(.primary)
+            if links {
+                ForEach(linkShares) { s in linkRow(s) }
+                    .onDelete { offsets in remove(offsets.map { linkShares[$0].id }) }
+                    .cloudyPlainRows()
+            } else {
+                ForEach(items) { item in itemRow(item) }
+                    .cloudyPlainRows()
             }
-            .onDelete(perform: remove)
-            .cloudyPlainRows()
         }
         .listStyle(.plain)
         .overlay {
             if let loadError, shares == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if shares == nil { ProgressView() }
-            else if shares!.isEmpty {
-                ContentUnavailableView("You haven't shared anything yet", systemImage: "link",
-                                       description: Text("Share a file or folder from its ⋯ menu to see it here."))
+            else if isEmpty {
+                if links {
+                    ContentUnavailableView("No links yet", systemImage: "link",
+                                           description: Text("Make a link from a file's ⋯ menu → Share to see it here."))
+                } else {
+                    ContentUnavailableView("You haven't shared anything yet", systemImage: "person.2",
+                                           description: Text("Share a file or folder from its ⋯ menu to see it here."))
+                }
             }
         }
         .plainBackground()
         .animation(.default, value: shares?.map(\.id))
-        .navigationTitle(title)
+        .navigationTitle("Shared")
         .refreshable { await load() }
-        .task { await load() }
-        .sheet(item: $sharing, onDismiss: { Task { await load() } }) { ShareSheetView(node: $0) }
-        .errorAlert($error)
+        .task {
+            actions.changed = { await load() }
+            await load()
+        }
+        // Back from the sharing sheet: what changed there shows here.
+        .onChange(of: actions.sharing) { _, open in if open == nil { Task { await load() } } }
+        .fileActions(actions)
+        .sensoryFeedback(.success, trigger: copied) { _, new in new != nil }
+        .confirmationDialog(Text("Stop sharing \"\(stopping?.node.name ?? "")\"?"),
+                            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
+                            titleVisibility: .visible, presenting: stopping) { item in
+            Button("Stop Sharing", role: .destructive) { remove(item.shares.map(\.id)) }
+        } message: { item in
+            Text(item.shares.count == 1 ? "\(item.shares[0].who) can no longer open it." : "\(item.shares.count) people and groups can no longer open it.")
+        }
+    }
+
+    // MARK: rows
+
+    /// "Shared with Sam Taylor · Today", "Shared with Sam Taylor and 2 others · Jan 20".
+    private func itemRow(_ item: Item) -> some View {
+        let first = item.shares.first { $0.type == "user" } ?? item.shares[0] // a person's name and picture first
+        let names = first.type == "group" ? (first.shareWith ?? "") : first.who
+        let with = item.shares.count == 1 ? String(localized: "Shared with \(names)")
+            : String(localized: "Shared with \(names) and \(item.shares.count - 1) more")
+        let day = (parseDate(first.createdAt) ?? item.node.modified).map { formatDay($0) }
+        let person = first.type == "user" ? RowPerson(name: first.who, id: first.shareWith ?? "", avatar: first.shareWithAvatar) : nil
+        return opening(item.node) {
+            HStack(spacing: 2) {
+                NodeRow(node: item.node, subtitle: [with, day].compactMap { $0 }.joined(separator: " · "), person: person)
+                Menu {
+                    Button { actions.sharing = item.node } label: { Label("Manage Access", systemImage: "person.badge.plus") }
+                    itemActions(item.node)
+                    Divider()
+                    Button(role: .destructive) { stopping = item } label: { Label("Stop Sharing", systemImage: "person.badge.minus") }
+                } label: { more }
+                .accessibilityLabel(Text("Actions for \(item.node.name)"))
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            Button { actions.sharing = item.node } label: { Label("Manage", systemImage: "person.badge.plus") }.tint(.accentColor)
+        }
+    }
+
+    /// The item, where it is, and the link's state: "In Travel · Until Dec 12 · 🔒", "Expired" in amber.
+    private func linkRow(_ s: Share) -> some View {
+        let node = s.node!
+        let url = API.shared.publicURL(s)
+        let expired = s.expiry.map { $0 < Date() } ?? false
+        return opening(node) {
+            HStack(spacing: 2) {
+                HStack(spacing: 14) {
+                    TypeTile(node: node)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(node.name).foregroundStyle(Theme.text).lineLimit(2)
+                        HStack(spacing: 5) {
+                            Image(systemName: "link").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                            Text(where_(node)).foregroundStyle(Theme.textMuted)
+                            if let d = s.expiry {
+                                Text(verbatim: "·").foregroundStyle(Theme.textMuted)
+                                Text(expired ? String(localized: "Expired") : String(localized: "Until \(d.formatted(.dateTime.month(.abbreviated).day()))"))
+                                    .foregroundStyle(expired ? CloudyColor.warningText : Theme.textMuted)
+                            }
+                            if s.hasPassword == true {
+                                Image(systemName: "lock.fill").font(.caption).foregroundStyle(Theme.textMuted)
+                                    .accessibilityLabel(Text("Password"))
+                            }
+                            if copied == s.id {
+                                Text("Copied").foregroundStyle(Color.accentColor).transition(.opacity)
+                            }
+                        }
+                        .font(.subheadline)
+                        .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+                Button { copy(s) } label: {
+                    Image(systemName: copied == s.id ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 40, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(copied == s.id ? Text("Copied") : Text("Copy link"))
+                Menu {
+                    Button { copy(s) } label: { Label("Copy Link", systemImage: "doc.on.doc") }
+                    if let url { ShareLink(item: url) { Label("Share Link", systemImage: "square.and.arrow.up") } }
+                    Button { actions.sharing = node } label: { Label("Manage Link", systemImage: "slider.horizontal.3") }
+                    itemActions(node)
+                    Divider()
+                    Button(role: .destructive) { remove([s.id]) } label: { Label("Delete Link", systemImage: "trash") }
+                } label: { more }
+                .accessibilityLabel(Text("Actions for the link to \(node.name)"))
+            }
+        }
+    }
+
+    /// Open and Send for the item itself.
+    @ViewBuilder
+    private func itemActions(_ node: FileNode) -> some View {
+        if !node.isDir {
+            Button { actions.open(node) } label: { Label("Open", systemImage: "eye") }
+        }
+        Button { actions.export(node) } label: { Label(node.isDir ? "Send as ZIP" : "Send a Copy", systemImage: "square.and.arrow.up.on.square") }
+    }
+
+    private var more: some View {
+        Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Theme.textMuted)
+            .frame(width: 36, height: 44).contentShape(Rectangle())
+    }
+
+    /// The row opens the item: folders and text files push their screen, other files open in the viewer.
+    @ViewBuilder
+    private func opening<Content: View>(_ node: FileNode, @ViewBuilder _ content: () -> Content) -> some View {
+        if let route = node.route(canEdit: true) {
+            ZStack {
+                NavigationLink(value: route) { EmptyView() }.opacity(0)
+                content()
+            }
+        } else {
+            Button { actions.open(node) } label: { content() }.foregroundStyle(.primary)
+        }
+    }
+
+    /// "In Travel"; "In Files" for the top folder.
+    private func where_(_ node: FileNode) -> String {
+        let place = (node.location ?? "").isEmpty ? String(localized: "Files") : node.location!
+        return String(localized: "In \(place)")
+    }
+
+    private func copy(_ s: Share) {
+        guard let url = API.shared.publicURL(s) else { return }
+        UIPasteboard.general.url = url
+        withAnimation { copied = s.id }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copied == s.id { withAnimation { copied = nil } }
+        }
     }
 
     private func load() async {
@@ -258,33 +411,12 @@ struct LinksView: View {
         }
     }
 
-    private func remove(_ offsets: IndexSet) {
-        guard let list = shares else { return }
-        let ids = offsets.map { list[$0].id }
-        shares!.remove(atOffsets: offsets)
+    private func remove(_ ids: [Int64]) {
+        withAnimation { shares?.removeAll { ids.contains($0.id) } }
         Task {
-            do { for id in ids { try await API.shared.deleteShare(id) } } catch { self.error = errorText(error) }
+            do { for id in ids { try await API.shared.deleteShare(id) } } catch { actions.error = errorText(error) }
             await load()
         }
-    }
-}
-
-/// How something is shared (link, person, group) as a tinted rounded square, the size of the file rows' `TypeTile`.
-struct ShareKindTile: View {
-    let type: String
-    @Environment(\.colorScheme) private var scheme
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
-
-    var body: some View {
-        let side = 38 * min(scale, 1.4)
-        RoundedRectangle(cornerRadius: side * 0.27, style: .continuous)
-            .fill(Color.accentColor.opacity(scheme == .dark ? 0.22 : 0.12))
-            .frame(width: side, height: side)
-            .overlay {
-                Image(systemName: type == "link" ? "link" : type == "group" ? "person.3.fill" : "person.fill")
-                    .font(.system(size: side * (type == "group" ? 0.36 : 0.44), weight: .semibold)).foregroundStyle(Color.accentColor)
-            }
-            .accessibilityHidden(true)
     }
 }
 

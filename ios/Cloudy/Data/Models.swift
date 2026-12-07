@@ -22,8 +22,19 @@ struct User: Codable, Hashable {
     /// A file in one request that is safe to send twice (`PUT /api/nodes/{folder}/files/{name}`, `/api/me` only): what
     /// iOS needs to upload photos while the app is closed. Nil: a server without it.
     var uploadFile: Bool?
+    /// The administrator's rules for public links (`/api/me` only, server 2.6+); nil: a server without them.
+    var sharing: SharingRules?
 
     var name: String { (displayName ?? "").isEmpty ? id : displayName! }
+}
+
+/// Administration → Sharing (server 2.6+): links may be turned off, need a password or an expiry date at most
+/// `maxExpiryDays` ahead (0 = no limit), or take no uploads. The server checks them anyway; the sheet asks up front.
+struct SharingRules: Codable, Hashable {
+    var publicLinks: Bool?
+    var uploadLinks: Bool?
+    var requirePassword: Bool?
+    var maxExpiryDays: Int?
 }
 
 /// Limits of one `POST /api/uploads/batch`: at most `files` files and `bytes` bytes of file data together.
@@ -157,7 +168,14 @@ struct Share: Codable, Identifiable, Hashable {
     var url: String?
     var hasPassword: Bool?
     var expiresAt: String?
+    var label: String?
+    var createdAt: String?
     var node: FileNode?
+
+    var isLink: Bool { type == "link" }
+    var expiry: Date? { parseDate(expiresAt) }
+    /// The person's name (else the user name) or the group's name.
+    var who: String { (shareWithName ?? "").isEmpty ? (shareWith ?? "") : shareWithName! }
 }
 
 struct UploadSession: Codable {

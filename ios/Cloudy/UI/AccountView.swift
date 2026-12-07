@@ -36,6 +36,13 @@ struct AccountView: View {
             .cloudyRows()
             Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
+                    // On the button itself: iOS 26 shows the question as a popover pointing at what it is attached
+                    // to (on the whole list its arrow pointed at the name at the top).
+                    .confirmationDialog("Sign out of Cloudy?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                        Button("Sign out", role: .destructive) { session.signOut() }
+                    } message: {
+                        Text("Files downloaded to this iPhone are removed. Your data stays on the server.")
+                    }
             }
             .cloudyRows()
             // Same wording and flow as the web and Android.
@@ -53,12 +60,6 @@ struct AccountView: View {
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await session.refresh() }
-        // Signing out takes the whole app back to the sign-in screen, and this sheet with it.
-        .confirmationDialog("Sign out of Cloudy?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { session.signOut() }
-        } message: {
-            Text("Files downloaded to this iPhone are removed. Your data stays on the server.")
-        }
         #if DEBUG
         // Simulator testing: CLOUDY_DELETE_TEST=<password> opens the prompt filled in; go:<password> also submits it.
         .task {

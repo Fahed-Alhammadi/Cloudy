@@ -206,13 +206,14 @@ struct FolderView: View {
                     let picked = shown.filter { names.contains($0.name) }
                     if let first = picked.first { actions.select(first, more: picked.dropFirst().map(\.id)) }
                 case .done: actions.endSelection()
+                case .openNode(let n): if root { actions.open(n) }
                 default: break
                 }
             }
             #endif
 
         .fileActions(actions)
-        .addMenu(to: id, actions: actions, shows: showsAdd)
+        .addMenu(to: id, place: title, actions: actions, shows: showsAdd)
     }
 
     /// Nothing can be changed while the saved copy is showing: no "+", no rename, move or delete.

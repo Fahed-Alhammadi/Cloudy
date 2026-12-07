@@ -44,7 +44,15 @@ final class FileActions {
         Binding(get: { self.selection }, set: { if self.selecting { self.selection = $0 } })
     }
     var downloading: FileNode?
-    var previewURL: URL?
+    /// The file open in the viewer (`PreviewView`) and its downloaded copy.
+    struct Preview: Identifiable {
+        let id = UUID()
+        let node: FileNode
+        let url: URL
+    }
+    var previewing: Preview?
+    /// What the viewer asked for on its way out (rename, move…): run once it has closed.
+    var afterPreview: (() -> Void)?
     var shareItem: ShareItem?
     var error: String?
     /// Called after a change so the screen reloads (live updates usually do it too).
@@ -55,10 +63,10 @@ final class FileActions {
     private var task: Task<Void, Never>?
     private var taskId: UUID?
 
-    /// Downloads (or reuses the cached copy) and shows the file in Quick Look: images, video, audio,
-    /// PDF and office documents all preview natively.
+    /// Downloads (or reuses the cached copy) and shows the file in the viewer, which uses Quick Look: images, video,
+    /// audio, PDF and office documents all preview natively.
     @MainActor
-    func open(_ node: FileNode) { fetch(node) { self.previewURL = $0 } }
+    func open(_ node: FileNode) { fetch(node) { self.previewing = Preview(node: node, url: $0) } }
 
     /// Hands the file to the share sheet (Save to Files, Mail, Messages, other apps…). Folders go as ZIP.
     @MainActor
@@ -278,7 +286,11 @@ private struct FileActionsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .quickLookPreview($actions.previewURL)
+            .fullScreenCover(item: $actions.previewing, onDismiss: {
+                let then = actions.afterPreview
+                actions.afterPreview = nil
+                then?()
+            }) { PreviewView(preview: $0, actions: actions) }
             .sheet(item: $actions.shareItem) { ActivityView(items: $0.items).presentationDetents([.medium, .large]) }
             .sheet(item: $actions.sharing) { ShareSheetView(node: $0) }
             .sheet(item: $actions.transferring) { t in
