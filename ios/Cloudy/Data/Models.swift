@@ -58,6 +58,13 @@ struct TokenResponse: Codable {
     var user: User
 }
 
+/// `GET /api/auth/options`.
+struct AuthOptions: Codable {
+    var passwordReset: Bool?
+    /// Passkey sign-in through the server's `/app-signin` page (server 2.7+).
+    var appPasskeys: Bool?
+}
+
 struct FileNode: Codable, Identifiable, Hashable {
     var id: Int64
     var name: String

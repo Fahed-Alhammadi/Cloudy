@@ -14,6 +14,9 @@ struct LoginView: View {
     @State private var error: String?
     /// The user declined the Local Network permission: sign-in to a local server can't work until it is turned on.
     @State private var networkDenied = false
+    /// "Sign In with a Passkey" is running (the server's sign-in page is open): the rest of the form waits.
+    @State private var passkeyBusy = false
+    @State private var passkey = PasskeySignIn()
     @FocusState private var focus: Field?
 
     private enum Field { case server, user, password, code }
@@ -58,6 +61,7 @@ struct LoginView: View {
                     Text("The address of your server, for example cloud.example.com. Plain http:// works only on your local network. Ask your administrator if you don't know it.")
                 }
                 .cloudyRows()
+                .disabled(passkeyBusy)
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(CloudyColor.dangerText)
@@ -70,17 +74,34 @@ struct LoginView: View {
                     .cloudyRows()
                 }
                 Section {
-                    Button(action: signIn) {
-                        // The label keeps its place under the spinner, so the button doesn't change size while busy.
-                        Text("Connect").fontWeight(.semibold).opacity(busy ? 0 : 1)
-                            .frame(maxWidth: .infinity)
-                            .overlay { if busy { ProgressView().tint(.white) } }
+                    VStack(spacing: 14) {
+                        Button(action: signIn) {
+                            // The label keeps its place under the spinner, so the button doesn't change size while busy.
+                            Text("Connect").fontWeight(.semibold).opacity(busy ? 0 : 1)
+                                .frame(maxWidth: .infinity)
+                                .overlay { if busy { ProgressView().tint(.white) } }
+                        }
+                        .primaryButton()
+                        // Busy keeps the button's color under the white spinner (a disabled button turns gray and hid it);
+                        // signIn() ignores a second tap anyway.
+                        .disabled(server.isEmpty || user.isEmpty || password.isEmpty || passkeyBusy)
+                        .allowsHitTesting(!busy)
+                        // The second way in: the server's own sign-in page with the passkey of that address.
+                        if hasServer {
+                            orDivider
+                            Button(action: passkeySignIn) {
+                                Label("Sign In with a Passkey", systemImage: "person.badge.key")
+                                    .fontWeight(.semibold).opacity(passkeyBusy ? 0 : 1)
+                                    .frame(maxWidth: .infinity)
+                                    .overlay { if passkeyBusy { ProgressView() } }
+                            }
+                            .buttonStyle(.bordered).controlSize(.large).tint(.solidAccent)
+                            .disabled(busy)
+                            .allowsHitTesting(!passkeyBusy)
+                            .transition(.opacity)
+                        }
                     }
-                    .primaryButton()
-                    // Busy keeps the button's color under the white spinner (a disabled button turns gray and hid it);
-                    // signIn() ignores a second tap anyway.
-                    .disabled(server.isEmpty || user.isEmpty || password.isEmpty)
-                    .allowsHitTesting(!busy)
+                    .animation(.default, value: hasServer)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 } footer: {
@@ -99,6 +120,7 @@ struct LoginView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 14)
+                    .disabled(passkeyBusy)
                 }
                 .cloudyRows()
             }
@@ -115,6 +137,12 @@ struct LoginView: View {
                 guard let v = ProcessInfo.processInfo.environment["CLOUDY_LOGIN_TEST"], let i = v.firstIndex(of: ":") else { return }
                 user = String(v[..<i])
                 password = String(v[v.index(after: i)...])
+            }
+            // CLOUDY_PASSKEY_TEST=1 (with CLOUDY_SERVER) taps "Sign In with a Passkey" once the screen is up.
+            .task {
+                guard ProcessInfo.processInfo.environment["CLOUDY_PASSKEY_TEST"] != nil else { return }
+                try? await Task.sleep(for: .seconds(1))
+                passkeySignIn()
             }
             #endif
         }
@@ -146,18 +174,10 @@ struct LoginView: View {
         error = nil
         networkDenied = false
         Task {
-            // A server on the local network needs iOS's Local Network permission: its dialog appears now, right from
-            // the Sign in button (no screen of our own before it, App Review 5.1.1(iv)). Internet servers skip this.
-            // The simulator has no such permission and never answers the probe, so it is skipped there.
-            #if !targetEnvironment(simulator)
-            if let host = URL(string: address)?.host(), LocalNetwork.isLocal(host), !LocalNetwork.isLoopback(host),
-               await LocalNetwork.request() == false {
-                error = String(localized: "Cloudy isn't allowed to use your local network, so it can't reach this server. Turn on Local Network for Cloudy in the Settings app.")
-                networkDenied = true
+            guard await localNetworkAllowed(address) else {
                 busy = false
                 return
             }
-            #endif
             do {
                 let r = try await retryingConnection {
                     try await API.shared.login(server: address, user: user.trimmingCharacters(in: .whitespaces),
@@ -172,6 +192,72 @@ struct LoginView: View {
                 self.error = errorText(error)
             }
             busy = false
+        }
+    }
+
+    private var hasServer: Bool { !server.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// "or" between the two ways to sign in.
+    private var orDivider: some View {
+        HStack(spacing: 12) {
+            Rectangle().fill(Theme.separator).frame(height: 1)
+            Text("or").font(.footnote).foregroundStyle(Theme.textMuted)
+            Rectangle().fill(Theme.separator).frame(height: 1)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// A server on the local network needs iOS's Local Network permission: its dialog appears now, right from the
+    /// button the person tapped (no screen of our own before it, App Review 5.1.1(iv)). Internet servers skip this.
+    /// The simulator has no such permission and never answers the probe, so it is skipped there.
+    private func localNetworkAllowed(_ address: String) async -> Bool {
+        #if !targetEnvironment(simulator)
+        if let host = URL(string: address)?.host(), LocalNetwork.isLocal(host), !LocalNetwork.isLoopback(host),
+           await LocalNetwork.request() == false {
+            error = String(localized: "Cloudy isn't allowed to use your local network, so it can't reach this server. Turn on Local Network for Cloudy in the Settings app.")
+            networkDenied = true
+            return false
+        }
+        #endif
+        return true
+    }
+
+    /// "Sign In with a Passkey": the server's own sign-in page in the system sheet, then the same sign-in as with a
+    /// password (`PasskeySignIn`, server 2.7+).
+    private func passkeySignIn() {
+        guard !busy, !passkeyBusy, hasServer else { return }
+        let address = normalized(server)
+        server = address
+        error = nil
+        networkDenied = false
+        focus = nil
+        #if !DEBUG
+        // Passkeys work only on https:// pages (Debug builds allow http:// for a test server).
+        guard URL(string: address)?.scheme?.lowercased() == "https" else {
+            error = String(localized: "Passkeys need HTTPS. Sign in with your password.")
+            return
+        }
+        #endif
+        passkeyBusy = true
+        Task {
+            defer { passkeyBusy = false }
+            guard await localNetworkAllowed(address) else { return }
+            do {
+                let options: AuthOptions
+                do {
+                    options = try await retryingConnection { try await API.shared.authOptions(server: address) }
+                } catch let e as APIError where e.status == 404 {
+                    options = AuthOptions() // a server from before these options
+                }
+                guard options.appPasskeys == true else {
+                    error = String(localized: "This server doesn't offer passkey sign-in yet. It needs Cloudy 2.7 or later.")
+                    return
+                }
+                guard let r = try await passkey.run(server: address) else { return } // cancelled: back to the form
+                session.signIn(server: address, token: r.token, user: r.user)
+            } catch {
+                self.error = errorText(error)
+            }
         }
     }
 }
