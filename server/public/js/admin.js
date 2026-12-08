@@ -625,7 +625,7 @@ async function securityPage(ctx, rerender) {
           h('small', {}, adminsWithout ? t('{n} administrator(s) would be asked to set it up at their next sign-in.', { n: adminsWithout }) : t('Administrators without it are asked to set it up at their next sign-in.'))),
           switchControl(rule !== 'off', t('Require for administrators'), (on) => setRule(on ? 'admins' : 'off'))),
         h('div', { class: 'a-rule' }, h('div', { class: 'grow' }, h('strong', {}, t('Require for everyone')),
-          h('small', {}, t('{n} people would have to set it up. Apps sign in once it is set up on the web.', { n: without }))),
+          h('small', {}, t('{n} people would have to set it up. An authenticator app or a passkey counts. Apps sign in once it is set up on the web.', { n: without }))),
           switchControl(rule === 'everyone', t('Require for everyone'), (on) => setRule(on ? 'everyone' : 'admins'))))),
     h('div', { class: 'a-card flush' },
       h('div', { class: 'a-head pad wrap' }, h('h2', {}, t('Security events')), h('div', { class: 'grow' }),

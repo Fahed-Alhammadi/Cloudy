@@ -7,6 +7,7 @@ import { HttpError, parseCookies, setCookie, clientNet } from './http.ts';
 import { verifyTotp, normalizeRecoveryCode } from './totp.ts';
 import { assertionCredentialId, verifyAssertion } from './webauthn.ts';
 import { logEvent } from './activity.ts';
+import { twoStepRuleCovers } from './policy.ts';
 
 export interface User {
   id: string;
@@ -16,12 +17,17 @@ export interface User {
   disabled: boolean;
   quota_bytes: number | null;
   totp_enabled: boolean;
+  /** At least one passkey (counts as two-step sign-in under Administration → Security). */
+  has_passkey?: boolean;
   notify_shares: boolean;
   /** IANA time zone (link expiry dates from clients that send none). */
   timezone: string | null;
 }
 
 const USER_COLS = 'id, display_name, email, is_admin, disabled, quota_bytes, totp_enabled, notify_shares, timezone';
+/** The columns of `User` from `users` under the name `t` (written in front of each, qualified: passkeys has an id too). */
+const userCols = (t = 'users') => USER_COLS.split(', ').map((c) => `${t}.${c}`).join(', ') +
+  `, EXISTS (SELECT 1 FROM passkeys pk WHERE pk.user_id = ${t}.id) AS has_passkey`;
 const SESSION_COOKIE = 'cloudy_session';
 
 function scrypt(pw: string, salt: Buffer): Promise<Buffer> {
@@ -208,7 +214,7 @@ export async function login(req: IncomingMessage, id: string, password: string, 
   // Names are unique whatever their case, so "Sarah" signs in as "sarah" (phone keyboards capitalise the first letter).
   // Accounts made before that rule may differ only in case: then the exact spelling is needed.
   const rows = known ? await q<User & { password_hash: string; totp_secret: string | null; totp_last_step: number }>(
-    `SELECT ${USER_COLS}, password_hash, totp_secret, totp_last_step FROM users WHERE lower(id) = lower($1)`,
+    `SELECT ${userCols()}, password_hash, totp_secret, totp_last_step FROM users WHERE lower(id) = lower($1)`,
     [id],
   ) : [];
   const row = rows.find((r) => r.id === id) ?? (rows.length === 1 ? rows[0] : undefined);
@@ -226,7 +232,15 @@ export async function login(req: IncomingMessage, id: string, password: string, 
       throw e;
     }
   }
-  else guess.succeeded();
+  else {
+    guess.succeeded();
+    // Administration → Security asks for two-step sign-in and the passkey is this account's second step: the
+    // password alone is not enough (the web and the apps then offer "Sign in with a passkey").
+    if (row.has_passkey && twoStepRuleCovers(row)) {
+      logEvent({ kind: 'signin.refused', level: 'warning', actor: row.id, detail: 'password without the passkey (two-step sign-in required)', req });
+      throw new HttpError(403, 'Sign in with your passkey: this server asks for two-step sign-in', { passkeyRequired: true });
+    }
+  }
   const { password_hash: _, totp_secret: _s, totp_last_step: _l, ...user } = row;
   return user;
 }
@@ -282,12 +296,12 @@ export async function loginWithPasskey(req: IncomingMessage, body: Record<string
     [key.id, count],
   );
   if (!used) throw new HttpError(401, 'Passkey signature was already used');
-  return (await one<User>(`SELECT ${USER_COLS} FROM users WHERE id = $1`, [key.user_id]))!;
+  return (await one<User>(`SELECT ${userCols()} FROM users WHERE id = $1`, [key.user_id]))!;
 }
 
 /** An account by its name (also a disabled one). */
 export async function getUser(id: string): Promise<User | undefined> {
-  return one<User>(`SELECT ${USER_COLS} FROM users WHERE id = $1`, [id]);
+  return one<User>(`SELECT ${userCols()} FROM users WHERE id = $1`, [id]);
 }
 
 export async function createSession(req: IncomingMessage, res: ServerResponse, userId: string): Promise<void> {
@@ -329,7 +343,7 @@ export async function sessionUser(req: IncomingMessage): Promise<User | null> {
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
   const u = await one<User & { seen_stale: boolean }>(
-    `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}, ${SEEN_STALE}
+    `SELECT ${userCols('u')}, ${SEEN_STALE}
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`,
     [sha256(token)],
@@ -364,7 +378,7 @@ export async function bearerUser(req: IncomingMessage): Promise<User | null> {
   // request: a database commit each time, and the requests of one device waited for each other's row lock (a sync
   // client lists hundreds of folders in parallel).
   const row = await one<User & { token_id: number; stale: boolean; seen_stale: boolean }>(
-    `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}, a.id AS token_id, ${SEEN_STALE},
+    `SELECT ${userCols('u')}, a.id AS token_id, ${SEEN_STALE},
             (a.last_used_at IS NULL OR a.last_used_at < now() - ${LAST_USED_STEP}) AS stale
        FROM app_passwords a JOIN users u ON u.id = a.user_id
       WHERE a.token_hash = $1 AND NOT u.disabled`,

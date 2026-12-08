@@ -36,7 +36,7 @@ type Authed = (ctx: Ctx, user: User) => Promise<void>;
  * sign-ins reach only what the setup needs (the apps cannot set it up yet: their new sign-ins are refused, devices
  * signed in before keep working).
  */
-const TWO_STEP_SETUP = /^\/api\/(me|me\/2fa\/[\w-]+|events)$/;
+const TWO_STEP_SETUP = /^\/api\/(me|me\/2fa\/[\w-]+|me\/passkeys(?:\/options)?|events)$/; // a passkey counts too
 
 const authed = (h: Authed) => async (ctx: Ctx) => {
   const bearer = await bearerUser(ctx.req);
@@ -94,7 +94,7 @@ const CSP = [
 // The web app's pages have plain addresses (/files/12, /settings…; "#/…" before 1.18): each one is the app, which
 // reads the path itself. /app is an older address of the app. Public links: /s/<token> and its folders /s/<token>/<id>.
 // /invite#<token> is where an invited person creates their account.
-const APP_PAGES = /^\/(?:(?:home|photos|files|recent|favorites|shared-in|shared-out|shared-links|search|trash|settings|admin|forgot|reset|invite)(?:\/[^/]*)?|app(?:\/.*)?)?$/;
+const APP_PAGES = /^\/(?:(?:home|photos|files|recent|favorites|shared-in|shared-out|shared-links|search|trash|settings|admin|forgot|reset|invite|app-signin)(?:\/[^/]*)?|app(?:\/.*)?)?$/;
 const PUBLIC_PAGES = /^\/s\/[\w-]+(?:\/\d+)?$/;
 
 const compressedStatic = new Map<string, Buffer>();

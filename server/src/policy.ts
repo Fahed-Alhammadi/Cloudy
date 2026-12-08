@@ -64,9 +64,20 @@ function clean(key: Key, v: any) {
 }
 
 /** Whether this account must turn on two-step verification before using Cloudy (Administration → Security). */
-export function needsTwoStep(u: { is_admin: boolean; totp_enabled: boolean }): boolean {
+/** Administration → Security asks this account for two-step sign-in (whether or not it has it). */
+export function twoStepRuleCovers(u: { is_admin: boolean }): boolean {
   const rule = current.security.requireTwoStep;
-  return !u.totp_enabled && (rule === 'everyone' || (rule === 'admins' && u.is_admin));
+  return rule === 'everyone' || (rule === 'admins' && u.is_admin);
+}
+
+/**
+ * The account must still set up two-step sign-in. An authenticator app or a passkey both count: a passkey is
+ * multi-factor by itself (the device plus Face ID, a fingerprint or a PIN, checked by the server: user verification
+ * is required), as NIST SP 800-63B and the big services treat it. A password alone never passes: an account with
+ * only a passkey signs in with the passkey (`login()` refuses its password while the rule covers it).
+ */
+export function needsTwoStep(u: { is_admin: boolean; totp_enabled: boolean; has_passkey?: boolean }): boolean {
+  return !u.totp_enabled && !u.has_passkey && twoStepRuleCovers(u);
 }
 
 /** The sharing rules for a new or changed link; throws a 400 the owner can act on. */

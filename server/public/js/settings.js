@@ -355,8 +355,8 @@ function deleteAccountCard() {
 
 // ---------------------------------------------------------------- passkeys
 
-function passkeysCard(passkeys, rerender) {
-  const add = async () => {
+/** "Add a passkey": asks for a name and the password, then the browser makes it. True when one was added. */
+export async function addPasskey() {
     const name = h('input', { type: 'text', maxlength: 60, placeholder: t('e.g. MacBook, iPhone, YubiKey'), 'aria-label': t('Passkey name') });
     const pw = passwordInput();
     let added = false;
@@ -385,7 +385,12 @@ function passkeysCard(passkeys, rerender) {
         }
       },
     });
-    if (added) { toast(t('Passkey added')); rerender(); }
+    return added;
+}
+
+function passkeysCard(passkeys, rerender) {
+  const add = async () => {
+    if (await addPasskey()) { toast(t('Passkey added')); rerender(); }
   };
 
   const ipOnly = /^\d+(\.\d+){3}$/.test(location.hostname) || location.hostname.includes(':');
