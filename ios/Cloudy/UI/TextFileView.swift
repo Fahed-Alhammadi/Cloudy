@@ -6,6 +6,7 @@ struct TextFileView: View {
     /// False in a read-only share: the file is shown, not edited (Save would get a 403).
     var canEdit = true
     @Environment(\.dismiss) private var dismiss
+    @State private var notedOpen = false
     @State private var text = ""
     @State private var saved: String?
     @State private var loadError: String?
@@ -96,6 +97,8 @@ struct TextFileView: View {
             actions.canModify = { _ in modify }
             // Deleted from its own menu: the file is in the trash now, so leave the editor.
             actions.changed = { if actions.gone.contains(node.id) { dismiss() } }
+            // Once per opening (this task runs again after each sheet): the file goes to the top of Recent.
+            if !notedOpen { notedOpen = true; API.shared.noteOpened(node.id) }
             await load()
         }
         .fileActions(actions)

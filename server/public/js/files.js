@@ -920,11 +920,17 @@ async function newLinkSettings(rules) {
 
 // ---------------------------------------------------------------- views
 
+/** The person opened a file in the viewer: it goes to the top of their Recent. Best effort (an older server answers 404). */
+export function noteOpened(node) {
+  if (node && !node.isDir) post(`/api/nodes/${node.id}/opened`).catch(() => {});
+}
+
 function openItem(item, siblings, opts) {
   if (item.isDir) return void navigate(`/files/${item.id}`);
   const files = siblings.filter((s) => !s.isDir);
   openViewer(files, Math.max(0, files.findIndex((f) => f.id === item.id)), {
     url: nodeUrl,
+    opened: noteOpened,
     preview: (node) => (isOfficeFile(node) ? officePreviewUrl(node) : null),
     canEdit: opts.canModify(item) || item.owner === opts.me.id || opts.editable || !!item.canEdit,
     onSaved: opts.reload,
@@ -1296,7 +1302,7 @@ export async function renderHome(main, ctx) {
     canModify: (i) => i.owner === ctx.me.id,
     reload: () => ctx.rerender(),
     onOpen: (item) => openItem(item, items, opts),
-    groupOf: (i) => dayGroup(i.mtime),
+    groupOf: (i) => dayGroup(i.recentAt ?? i.mtime),
     extraColumn: { title: t('Location'), text: placeText, render: (i) => h('a', { class: 'place', href: `/files/${i.parentId}`, dir: 'auto' }, placeText(i)) },
   };
   const recent = h('section', { class: 'home-block', 'aria-labelledby': 'home-recent' },
@@ -1343,8 +1349,8 @@ export async function renderHome(main, ctx) {
 
 export async function renderRecent(main, ctx) {
   const items = await get('/api/recent');
-  await listView(main, ctx, { title: t('Recent'), iconName: 'clock', items, emptyText: t('No recently changed files'),
-    note: items.length >= 100 ? t('The {n} most recently changed files.', { n: items.length }) : null });
+  await listView(main, ctx, { title: t('Recent'), iconName: 'clock', items, emptyText: t('Files you open, add or change show up here'),
+    note: items.length >= 100 ? t('The {n} most recent files.', { n: items.length }) : null });
 }
 
 export async function renderFavorites(main, ctx) {
@@ -1396,7 +1402,7 @@ export async function renderSharedLinks(main, ctx) {
   const day = (v) => new Date(v).toLocaleDateString(locale(), { month: 'short', day: 'numeric', year: 'numeric' });
   const shortDay = (v) => new Date(v).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
   const reload = () => ctx.rerender();
-  const open = (n) => (n.isDir ? navigate(`/files/${n.id}`) : openViewer([n], 0, { url: nodeUrl, canEdit: false, onSaved: reload }));
+  const open = (n) => (n.isDir ? navigate(`/files/${n.id}`) : openViewer([n], 0, { url: nodeUrl, opened: noteOpened, canEdit: false, onSaved: reload }));
   const rowOf = (s) => {
     const n = s.node;
     const expired = s.expiresAt && new Date(s.expiresAt).getTime() <= now;

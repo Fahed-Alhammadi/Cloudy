@@ -308,7 +308,20 @@ export function registerFiles(r: Router, authed: Wrap) {
     json(res, out);
   }));
 
-  r.get('/api/recent', authed(async ({ res }, user) => json(res, await F.toJson(await F.recentFiles(user.id), user.id))));
+  r.get('/api/recent', authed(async ({ res }, user) => {
+    const nodes = await F.recentFiles(user.id);
+    const out = await F.toJson(nodes, user.id);
+    for (const [i, item] of out.entries()) (item as any).recentAt = nodes[i].recentAt;
+    json(res, out);
+  }));
+
+  // A viewer (web, iPhone, Android) opened this file: it goes to the top of the person's Recent. Sync, offline copies
+  // and backups download files without calling this, so they never fill Recent. Folders are not remembered.
+  r.post('/api/nodes/:id/opened', authed(async ({ res, params }, user) => {
+    const { node } = await F.requireAccess(user.id, params.id, 'read');
+    if (!node.is_dir) await F.noteOpened(user.id, node.id);
+    noContent(res);
+  }));
   r.get('/api/favorites', authed(async ({ res }, user) => json(res, await F.toJson(await F.favoriteNodes(user.id), user.id))));
 
   // Photos (web): every picture and video of the user's own, newest first by the date it was taken (else the file's
@@ -374,6 +387,7 @@ export function registerFiles(r: Router, authed: Wrap) {
         const chain = acc ? await F.breadcrumb(node, acc) : [];
         (item as any).location = chain.slice(own ? 1 : 0, -1).map((c) => c.name).join('/');
         (item as any).shared = !own;
+        if ('recentAt' in node) (item as any).recentAt = node.recentAt;
         if (node.is_dir) (item as any).items = counts.get(node.id) ?? 0;
       }
       return out;

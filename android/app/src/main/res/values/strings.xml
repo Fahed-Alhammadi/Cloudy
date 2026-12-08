@@ -287,9 +287,9 @@
     <string name="see_all">See all</string>
     <string name="see_all_of">See all %1$s</string>
     <string name="favorite">Favorite</string>
-    <string name="home_recent_empty">Files you add or change show up here.</string>
+    <string name="home_recent_empty">Files you open, add or change show up here.</string>
     <string name="home_favorites_empty">Star a file or folder to find it here.</string>
-    <string name="recent_empty_title">Nothing changed lately</string>
+    <string name="recent_empty_title">No recent files</string>
     <string name="today_at">Today, %1$s</string>
     <string name="yesterday_at">Yesterday, %1$s</string>
     <string name="today">Today</string>

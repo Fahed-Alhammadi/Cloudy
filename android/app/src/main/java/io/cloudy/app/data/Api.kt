@@ -180,6 +180,9 @@ class Api(private val session: Session) {
     suspend fun delete(id: Long) { send("DELETE", "/api/nodes/$id") }
     suspend fun setFavorite(id: Long, fav: Boolean) { send(if (fav) "POST" else "DELETE", "/api/nodes/$id/favorite") }
     suspend fun favorites(): List<FileNode> = decode(send("GET", "/api/favorites"))
+    /** The person opened this file in the viewer: it goes to the top of Recent (server 2.8+; older servers answer 404).
+     *  Sync, offline copies and photo backup never call it. */
+    suspend fun noteOpened(id: Long) { send("POST", "/api/nodes/$id/opened") }
     suspend fun recent(): List<FileNode> = decode(send("GET", "/api/recent"))
     /** Home (server 2.6+; 404 before): recent files and favorites with where they are. */
     suspend fun home(): HomeData = decode(send("GET", "/api/home"))

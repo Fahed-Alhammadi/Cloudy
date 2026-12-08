@@ -62,13 +62,20 @@ final class FileActions {
     /// Haptics: counted up when files became favorites / went to the trash (or a share was left); `.fileActions` plays them.
     var starred = 0
     var removed = 0
+    /// Recent lists: opening a file moves it to the top, so the list reloads when the viewer closes.
+    var reloadAfterPreview = false
     private var task: Task<Void, Never>?
     private var taskId: UUID?
 
     /// Downloads (or reuses the cached copy) and shows the file in the viewer, which uses Quick Look: images, video,
     /// audio, PDF and office documents all preview natively.
     @MainActor
-    func open(_ node: FileNode) { fetch(node) { self.previewing = Preview(node: node, url: $0) } }
+    func open(_ node: FileNode) {
+        fetch(node) {
+            self.previewing = Preview(node: node, url: $0)
+            API.shared.noteOpened(node.id)
+        }
+    }
 
     /// Hands the file to the share sheet (Save to Files, Mail, Messages, other apps…). Folders go as ZIP.
     @MainActor
@@ -305,6 +312,7 @@ private struct FileActionsModifier: ViewModifier {
                 let then = actions.afterPreview
                 actions.afterPreview = nil
                 then?()
+                if actions.reloadAfterPreview { Task { await actions.changed() } }
             }) { PreviewView(preview: $0, actions: actions) }
             .sheet(item: $actions.shareItem) { ActivityView(items: $0.items).presentationDetents([.medium, .large]) }
             .sheet(item: $actions.sharing) { ShareSheetView(node: $0) }

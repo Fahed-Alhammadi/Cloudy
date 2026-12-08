@@ -145,6 +145,7 @@ export function openViewer(files, start, src) {
   async function show() {
     setDirty(false);
     const node = files[index];
+    src.opened?.(node); // signed-in pages only: puts the file at the top of Recent
     const kind = kindOf(node);
     // Name, and under it the size and where it is in the folder ("2.4 MB · 3 of 12").
     const size = h('span', {}, formatSize(node.size));
