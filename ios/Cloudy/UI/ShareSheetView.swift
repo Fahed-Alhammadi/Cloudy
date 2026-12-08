@@ -5,6 +5,9 @@ import SwiftUI
 /// Link). The administrator's link rules (`/api/me.sharing`, server 2.6+) are asked for up front; the server checks
 /// them anyway, and what it refuses is shown with the fields it needs.
 struct ShareSheetView: View {
+    /// Icon tiles grow with the text size, like the avatars next to them (HIG: Dynamic Type).
+    @ScaledMetric(relativeTo: .body) private var tileScaled: CGFloat = 36
+    private var tile: CGFloat { min(tileScaled, 36 * 1.4) } // the avatars beside them stop at 1.4×
     let node: FileNode
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
@@ -153,9 +156,9 @@ struct ShareSheetView: View {
         Section("People") {
             Button { addingPeople = true } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "person.badge.plus").font(.system(size: 17, weight: .semibold))
+                    Image(systemName: "person.badge.plus").font(.body.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
-                        .frame(width: 36, height: 36)
+                        .frame(width: tile, height: tile)
                         .background(Circle().fill(CloudyColor.selected))
                     Text("Add People or Groups").foregroundStyle(Color.accentColor)
                 }
@@ -169,8 +172,8 @@ struct ShareSheetView: View {
     private func personRow(_ s: Share) -> some View {
         HStack(spacing: 12) {
             if s.type == "group" {
-                Image(systemName: "person.2.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 36, height: 36).background(Circle().fill(Theme.TileColor.gray))
+                Image(systemName: "person.2.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: tile, height: tile).background(Circle().fill(Theme.TileColor.gray))
                     .accessibilityHidden(true) // the row says "Group"
             } else {
                 Avatar(name: s.who, size: 36, userId: s.shareWith, version: s.shareWithAvatar)
@@ -197,7 +200,7 @@ struct ShareSheetView: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel(Text("Access for \(s.who)"))
+            .accessibilityLabel(Text("Access for \(isolated(s.who))"))
         }
     }
 
@@ -500,6 +503,8 @@ struct ShareSheetView: View {
 
 /// "Add People or Groups": search the server's people and groups, pick Can view or Can edit, tap to share.
 struct AddPeopleView: View {
+    @ScaledMetric(relativeTo: .body) private var tileScaled: CGFloat = 36
+    private var tile: CGFloat { min(tileScaled, 36 * 1.4) } // the avatars beside them stop at 1.4×
     let node: FileNode
     /// Who already has it (left out of the results).
     let already: Set<String>
@@ -544,8 +549,8 @@ struct AddPeopleView: View {
                     ForEach(groups, id: \.id) { g in
                         Button { share(g.id, group: true) } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "person.2.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                                    .frame(width: 36, height: 36).background(Circle().fill(Theme.TileColor.gray))
+                                Image(systemName: "person.2.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                    .frame(width: tile, height: tile).background(Circle().fill(Theme.TileColor.gray))
                                     .accessibilityHidden(true) // the row says "Group"
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(g.id).foregroundStyle(Theme.text)

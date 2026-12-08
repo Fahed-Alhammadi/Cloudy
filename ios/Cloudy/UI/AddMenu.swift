@@ -182,6 +182,8 @@ enum AddChoice { case files, photos, scan, folder, text }
 /// "Add to Files" (board 08): what can be added, as two groups of rows with tinted icons. Sized to its rows; when
 /// they don't fit (accessibility text sizes) the rows scroll and the sheet can be pulled up to full height.
 struct AddSheet: View {
+    /// The row tiles grow with the text size (HIG: Dynamic Type).
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 36
     let place: String
     let pick: (AddChoice) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -202,7 +204,7 @@ struct AddSheet: View {
     private var content: some View {
         VStack(spacing: 16) {
             ZStack {
-                Text("Add to \(place)").font(.headline).foregroundStyle(Theme.text).lineLimit(1).padding(.horizontal, 56)
+                Text("Add to \(isolated(place))").font(.headline).foregroundStyle(Theme.text).lineLimit(1).padding(.horizontal, 56)
                 HStack {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(Theme.text)
@@ -245,8 +247,8 @@ struct AddSheet: View {
     private func row(_ choice: AddChoice, _ title: LocalizedStringKey, _ symbol: String, detail: LocalizedStringKey? = nil) -> some View {
         Button { pick(choice) } label: {
             HStack(spacing: 16) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.accentColor)
-                    .frame(width: 36, height: 36)
+                Image(systemName: symbol).font(.body.weight(.medium)).foregroundStyle(Color.accentColor)
+                    .frame(width: tile, height: tile)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(CloudyColor.selected))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(Theme.text)

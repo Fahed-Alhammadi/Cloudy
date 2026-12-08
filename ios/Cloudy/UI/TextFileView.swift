@@ -86,7 +86,7 @@ struct TextFileView: View {
             Button("Overwrite", role: .destructive) { save(overwrite: true) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Someone else saved “\(node.name)” after you opened it. Overwriting replaces their changes; the server keeps their version as an older version.")
+            Text("Someone else saved “\(isolated(node.name))” after you opened it. Overwriting replaces their changes; the server keeps their version as an older version.")
         }
         .interactiveDismissDisabled(dirty)
         .task {

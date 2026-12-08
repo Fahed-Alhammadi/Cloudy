@@ -4,6 +4,9 @@ import SwiftUI
 /// the server's version and when it last answered, and "Check Again". No disconnect here: signing out (and with it
 /// using another server) stays in Account.
 struct ServerConnectionView: View {
+    /// The header picture grows with the text size, up to half again (HIG: Dynamic Type).
+    @ScaledMetric(relativeTo: .title2) private var scale: CGFloat = 1
+    private var heroScale: CGFloat { min(scale, 1.5) }
     @Environment(Session.self) private var session
     private let status = ServerStatus.shared
 
@@ -73,14 +76,14 @@ struct ServerConnectionView: View {
         let unknown = status.state == .unknown
         return VStack(spacing: 8) {
             Image(systemName: "server.rack")
-                .font(.system(size: 34, weight: .medium))
+                .font(.system(size: 34 * heroScale, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 72, height: 72)
+                .frame(width: 72 * heroScale, height: 72 * heroScale)
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CloudyColor.primaryButton))
                 .overlay(alignment: .bottomTrailing) {
                     if !unknown {
                         Image(systemName: connected ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .font(.system(size: 24))
+                            .font(.system(size: 24 * heroScale))
                             .foregroundStyle(.white, connected ? CloudyColor.successFill : CloudyColor.dangerFill)
                             .background(Circle().fill(Theme.grouped).padding(-2))
                             .offset(x: 8, y: 8)

@@ -280,21 +280,20 @@ struct OutgoingView: View {
     private func itemRow(_ item: Item) -> some View {
         let first = item.shares.first { $0.type == "user" } ?? item.shares[0] // a person's name and picture first
         let names = first.type == "group" ? (first.shareWith ?? "") : first.who
-        let with = item.shares.count == 1 ? String(localized: "Shared with \(names)")
-            : String(localized: "Shared with \(names) and \(item.shares.count - 1) more")
+        let with = item.shares.count == 1 ? String(localized: "Shared with \(isolated(names))")
+            : String(localized: "Shared with \(isolated(names)) and \(item.shares.count - 1) more")
         let day = (parseDate(first.createdAt) ?? item.node.modified).map { formatDay($0) }
         let person = first.type == "user" ? RowPerson(name: first.who, id: first.shareWith ?? "", avatar: first.shareWithAvatar) : nil
         return opening(item.node) {
-            HStack(spacing: 2) {
                 NodeRow(node: item.node, subtitle: [with, day].compactMap { $0 }.joined(separator: " · "), person: person)
+        } trailing: {
                 Menu {
                     Button { actions.sharing = item.node } label: { Label("Manage Access", systemImage: "person.badge.plus") }
                     itemActions(item.node)
                     Divider()
                     Button(role: .destructive) { stopping = item } label: { Label("Stop Sharing", systemImage: "person.badge.minus") }
                 } label: { more }
-                .accessibilityLabel(Text("Actions for \(item.node.name)"))
-            }
+                .accessibilityLabel(Text("Actions for \(isolated(item.node.name))"))
         }
         .swipeActions(edge: .trailing) {
             Button { actions.sharing = item.node } label: { Label("Manage", systemImage: "person.badge.plus") }.tint(.accentColor)
@@ -307,7 +306,6 @@ struct OutgoingView: View {
         let url = API.shared.publicURL(s)
         let expired = s.expiry.map { $0 < Date() } ?? false
         return opening(node) {
-            HStack(spacing: 2) {
                 HStack(spacing: 14) {
                     TypeTile(node: node)
                     VStack(alignment: .leading, spacing: 3) {
@@ -335,6 +333,7 @@ struct OutgoingView: View {
                 }
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
+        } trailing: {
                 Button { copy(s) } label: {
                     Image(systemName: copied == s.id ? "checkmark" : "doc.on.doc")
                         .contentTransition(.symbolEffect(.replace))
@@ -351,8 +350,7 @@ struct OutgoingView: View {
                     Divider()
                     Button(role: .destructive) { remove([s.id]) } label: { Label("Delete Link", systemImage: "trash") }
                 } label: { more }
-                .accessibilityLabel(Text("Actions for the link to \(node.name)"))
-            }
+                .accessibilityLabel(Text("Actions for the link to \(isolated(node.name))"))
         }
     }
 
@@ -372,14 +370,23 @@ struct OutgoingView: View {
 
     /// The row opens the item: folders and text files push their screen, other files open in the viewer.
     @ViewBuilder
-    private func opening<Content: View>(_ node: FileNode, @ViewBuilder _ content: () -> Content) -> some View {
+    /// `main` is what opens the item; `trailing` (copy, "⋯") sits beside it as separate buttons, never inside the
+    /// opening button, so VoiceOver reaches each of them. The opening part is announced as a button.
+    private func opening<Main: View, Trailing: View>(_ node: FileNode, @ViewBuilder _ main: () -> Main,
+                                                     @ViewBuilder trailing: () -> Trailing) -> some View {
         if let route = node.route(canEdit: true) {
             ZStack {
                 NavigationLink(value: route) { EmptyView() }.opacity(0)
-                content()
+                HStack(spacing: 2) {
+                    main().accessibilityAddTraits(.isButton)
+                    trailing()
+                }
             }
         } else {
-            Button { actions.open(node) } label: { content() }.foregroundStyle(.primary)
+            HStack(spacing: 2) {
+                Button { actions.open(node) } label: { main() }.buttonStyle(.plain)
+                trailing()
+            }
         }
     }
 

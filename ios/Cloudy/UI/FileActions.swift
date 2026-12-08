@@ -173,7 +173,7 @@ final class FileActions {
             if !failed.isEmpty {
                 withAnimation { gone.subtract(failed) }
                 if nodes.count == 1, let n = nodes.first {
-                    self.error = String(localized: "\"\(n.name)\" could not be moved to the trash.")
+                    self.error = String(localized: "\"\(isolated(n.name))\" could not be moved to the trash.")
                 } else {
                     self.error = String(localized: "\(failed.count) failed")
                 }
@@ -325,7 +325,7 @@ private struct FileActionsModifier: ViewModifier {
                     if !name.isEmpty && name != n.name { actions.run { try await API.shared.rename(n.id, name) } }
                 }
             }
-            .confirmationDialog(Text("Remove \"\(actions.leaving?.name ?? "")\" from your shared items?"),
+            .confirmationDialog(Text("Remove \"\(isolated(actions.leaving?.name ?? ""))\" from your shared items?"),
                                 isPresented: Binding(get: { actions.leaving != nil }, set: { if !$0 { actions.leaving = nil } }),
                                 titleVisibility: .visible) {
                 Button("Leave Share", role: .destructive) {
@@ -337,7 +337,7 @@ private struct FileActionsModifier: ViewModifier {
                     if let n = actions.downloading {
                         VStack(spacing: 14) {
                             ProgressView()
-                            Text("Downloading \(n.name)…").font(.callout).multilineTextAlignment(.center)
+                            Text("Downloading \(isolated(n.name))…").font(.callout).multilineTextAlignment(.center)
                             Button("Cancel", role: .cancel) { actions.cancelDownload() }
                                 .frame(minHeight: 44)
                         }
@@ -462,6 +462,9 @@ private struct SelectionBar: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.35)
+        // The bar stops growing at xxxLarge (five buttons side by side); at the accessibility sizes a long press shows
+        // the button large instead (HIG: Large Content Viewer).
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }
 
@@ -492,7 +495,7 @@ struct ActionsButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(Text("Actions for \(node.name)"))
+        .accessibilityLabel(Text("Actions for \(isolated(node.name))"))
     }
 }
 
@@ -507,23 +510,33 @@ struct FileRow: View {
     var offlineList = false
 
     var body: some View {
-        let content = HStack(spacing: 2) {
-            NodeRow(node: node, subtitle: subtitle, person: person)
-            ActionsButton(node: node, actions: actions)
-        }
         Group {
             if actions.selecting {
                 // Multi-select: the List (in edit mode) handles the tap and draws the checkmark.
                 NodeRow(node: node, subtitle: subtitle, person: person)
             } else if let route = node.route(canEdit: actions.canEditContent(node)) {
-                // A hidden link makes the whole row tappable without the disclosure chevron.
+                // A hidden link makes the whole row tappable without the disclosure chevron. VoiceOver hears the row as
+                // a button (it opens), with the file's actions as its custom actions; "⋯" stays its own button.
                 ZStack {
                     NavigationLink(value: route) { EmptyView() }.opacity(0)
-                    content
+                    HStack(spacing: 2) {
+                        NodeRow(node: node, subtitle: subtitle, person: person)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityActions { actions.menu(for: node) }
+                        ActionsButton(node: node, actions: actions)
+                    }
                 }
             } else {
-                Button { actions.open(node) } label: { content }
-                    .foregroundStyle(.primary)
+                // The row opens the file and "⋯" opens its menu: two buttons side by side, not a menu inside a button,
+                // so VoiceOver reaches both.
+                HStack(spacing: 2) {
+                    Button { actions.open(node) } label: {
+                        NodeRow(node: node, subtitle: subtitle, person: person)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityActions { actions.menu(for: node) }
+                    ActionsButton(node: node, actions: actions)
+                }
             }
         }
         .contextMenu { if !actions.selecting { actions.menu(for: node) } }

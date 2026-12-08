@@ -262,6 +262,9 @@ extension Animation {
 
 /// Says `text` with VoiceOver (when it is running): for results that appear away from the focused element, such as
 /// "Upload finished" or "Copied".
+/// A name (file, folder, person) put inside a sentence, isolated so a right-to-left name can't reorder the words around it.
+func isolated(_ name: String) -> String { "\u{2068}\(name)\u{2069}" }
+
 func announce(_ text: String) {
     guard UIAccessibility.isVoiceOverRunning else { return }
     AccessibilityNotification.Announcement(text).post()
