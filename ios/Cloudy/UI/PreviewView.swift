@@ -54,7 +54,7 @@ struct PreviewView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showActions = true } label: { Image(systemName: "ellipsis") }
-                            .accessibilityLabel(Text("Actions for \(node.name)"))
+                            .accessibilityLabel(Text("Actions for \(isolated(node.name))"))
                     }
                 }
         }
@@ -113,6 +113,8 @@ struct PreviewView: View {
 /// Share Link, Manage Access and Send a Copy; Download (keep on this iPhone) and Add to Favorites; Rename, Move, Copy;
 /// Leave Share and Delete. Share Link and Manage Access say how it is shared now (owners only).
 struct FileActionsSheet: View {
+    /// The row icons grow with the text size (HIG: Dynamic Type).
+    @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 26
     enum Choice: Equatable { case share, send, offline(Bool), favorite(Bool), rename, move(copy: Bool), leaveShare, delete }
 
     let node: FileNode
@@ -213,7 +215,7 @@ struct FileActionsSheet: View {
         let people = shares.filter { !$0.isLink }
         guard let first = people.first else { return "Only you" }
         let name = first.type == "group" ? (first.shareWith ?? "") : first.who
-        return people.count == 1 ? "Shared with \(name)" : "Shared with \(name) and \(people.count - 1) more"
+        return people.count == 1 ? "Shared with \(isolated(name))" : "Shared with \(isolated(name)) and \(people.count - 1) more"
     }
 
     private func group<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
@@ -229,7 +231,7 @@ struct FileActionsSheet: View {
                      tint: Color = Color.accentColor) -> some View {
         Button { pick(choice) } label: {
             HStack(spacing: 14) {
-                Image(systemName: symbol).font(.system(size: 19, weight: .regular)).foregroundStyle(tint).frame(width: 26)
+                Image(systemName: symbol).font(.title3).foregroundStyle(tint).frame(width: iconWidth)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(tint == Color.accentColor ? Theme.text : tint)
                     if let detail { Text(detail).font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(2) }

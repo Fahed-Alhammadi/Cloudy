@@ -16,6 +16,8 @@ enum Theme {
     /// Search fields, the segmented control's track, progress tracks.
     static let fill = Color(UIColor { $0.userInterfaceStyle == .dark ? hex(0x7C8BA1, alpha: 0.22) : hex(0x64748B, alpha: 0.13) })
     static let separator = dynamic(light: 0xE2E8F0, dark: 0x293449)
+    /// Text on warningSoft (offline banner): deeper amber than warningText in light mode, 6.4:1 instead of 4.5:1.
+    static let warningOnSoft = dynamic(light: 0x92400E, dark: 0xFBBF24)
     static let text = CloudyColor.text
     static let textMuted = CloudyColor.textMuted
     static let textSubtle = CloudyColor.textSubtle

@@ -418,7 +418,7 @@ struct OfflineBanner: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.subheadline)
-        .foregroundStyle(CloudyColor.warningText)
+        .foregroundStyle(Theme.warningOnSoft)
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(CloudyColor.warningSoft, in: RoundedRectangle(cornerRadius: CloudyRadius.card, style: .continuous))
         .accessibilityElement(children: .combine)
