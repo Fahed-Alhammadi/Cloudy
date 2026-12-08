@@ -28,6 +28,12 @@ Sign-in:
   in the system's sign-in sheet, you confirm with the passkey on your server's own address, and the app gets a
   one-time code it swaps for its device token (`POST /api/auth/code`, PKCE). It needs HTTPS and a server name, like
   passkeys on the web. Behind a reverse proxy nothing changes: the page is served like the rest of the web app.
+- A password reset by email no longer removes the passkeys of an account whose passkey is its two-step sign-in
+  while the rule is on (the mailbox alone must not get past two-step). Elsewhere a reset still removes them.
+
+Administration:
+- *Remove passkeys* on a user now asks for your own password, like the other sensitive changes. Scripts that send
+  `removePasskeys` must also send `adminPassword`.
 
 ## 2.6.0 (2026-12-07)
 
