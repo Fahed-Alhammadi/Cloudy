@@ -62,8 +62,10 @@ object PasskeySignIn {
      * supports Custom Tabs. Answers false when nothing on the phone can open it.
      */
     fun open(context: Context, page: Uri): Boolean = try {
-        if (CustomTabsClient.getPackageName(context, null) != null) {
-            CustomTabsIntent.Builder().setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).build().launchUrl(context, page)
+        val browser = CustomTabsClient.getPackageName(context, null)
+        if (browser != null) {
+            CustomTabsIntent.Builder().setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).build()
+                .apply { intent.setPackage(browser) }.launchUrl(context, page)
         } else {
             context.startActivity(Intent(Intent.ACTION_VIEW, page).apply { if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
         }
@@ -73,19 +75,23 @@ object PasskeySignIn {
     }
 
     /**
-     * The state of the attempt this process started; "" = none under way; null = not known (a new process, e.g. after
-     * the system ended the app while the page was open: the sign-in screen's saved state still has it and checks).
+     * The state of the attempt under way, kept in a small preferences file so an answer that arrives after the system
+     * ended the app (the browser was in front) is still recognised; no entry = no attempt, and every answer is dropped.
      */
-    @Volatile var started: String? = null
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("passkey", Context.MODE_PRIVATE)
+
+    fun begin(context: Context, state: String) = prefs(context).edit().putString("state", state).apply()
+
+    fun forget(context: Context) = prefs(context).edit().remove("state").apply()
 
     /**
      * Called by [PasskeyReturnActivity] with `<scheme>://signin?…`. Answers whether it is taken: another app can send
-     * the same address, and an answer that isn't for the attempt under way is dropped without leaving the page.
+     * the same address, and an answer that isn't for the attempt under way is dropped without bringing the app forward.
      */
-    internal fun deliver(uri: Uri): Boolean {
+    internal fun deliver(context: Context, uri: Uri): Boolean {
         if (uri.scheme != scheme || uri.host != "signin") return false
         val state = runCatching { uri.getQueryParameter("state") }.getOrNull() ?: return false
-        if (started != null && started != state) return false
+        if (state != prefs(context).getString("state", null)) return false
         _returned.value = uri
         return true
     }
@@ -107,11 +113,14 @@ class PasskeyReturnActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val data = intent?.data
-        if (data == null || !PasskeySignIn.deliver(data)) {
+        if (data == null || !PasskeySignIn.deliver(this, data)) {
             finish()
             return
         }
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        // NEW_TASK: when the page was opened in a plain browser, this activity runs in the browser's task; the app's
+        // screen must come back in its own task, not start a second copy there.
+        startActivity(Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }
 }
