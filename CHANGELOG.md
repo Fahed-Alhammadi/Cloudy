@@ -11,6 +11,24 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.7.0 (2026-12-08)
+
+**Passkeys in the phone apps, and passkeys count as two-step sign-in.** Nothing to do before updating. One thing to
+know:
+
+- When *Administration → Security → Require two-step verification* is on, a **passkey now counts** as well as an
+  authenticator app. An account whose only second step is a passkey then has to sign in **with the passkey**: its
+  password alone is refused, on the web and in the apps (the apps show "Sign in with your passkey"). Accounts with an
+  authenticator app sign in as before.
+
+Sign-in:
+- The two-step setup page offers *Add a passkey instead*. An administrator with only a passkey may turn the rule on,
+  and *Administration → Security* counts passkeys among the people who use two-step sign-in.
+- New page `/app-signin` for the phone apps' *Sign in with a passkey* (Android 1.27, iPhone 1.26): the app opens it
+  in the system's sign-in sheet, you confirm with the passkey on your server's own address, and the app gets a
+  one-time code it swaps for its device token (`POST /api/auth/code`, PKCE). It needs HTTPS and a server name, like
+  passkeys on the web. Behind a reverse proxy nothing changes: the page is served like the rest of the web app.
+
 ## 2.6.0 (2026-12-07)
 
 **A redesigned web app and a full Administration area.** Nothing to do before updating. Two things to know:

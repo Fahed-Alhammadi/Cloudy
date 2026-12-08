@@ -30,7 +30,7 @@ Your files, photos and account live on the Cloudy server you sign in to. The per
 
 | Information | When and why | Where it goes |
 |---|---|---|
-| **Server address, username and password** | When you sign in. The password (and, if you use two-factor authentication, the one-time code) is sent once to your server, which returns a device token. The password is not stored on the phone. | Your server only |
+| **Server address, username and password** | When you sign in. The password (and, if you use two-factor authentication, the one-time code) is sent once to your server, which returns a device token. The password is not stored on the phone. If you sign in with a passkey instead, the app opens your server's sign-in page in the system's sign-in sheet; the passkey stays on your device or in your password manager, and only a one-time code comes back to the app. | Your server only |
 | **Device token** | Kept so you stay signed in. You can see and revoke it in Cloudy's web interface (Settings → Devices). | Stored in the app's private storage on your phone |
 | **Device name** (manufacturer and model, e.g. "Samsung SM-S911B") | Sent at sign-in to label the device token, so you can recognize it in the list of signed-in devices. | Your server only |
 | **Files and folders** | When you browse, open, upload, download, share, rename, move or delete files, edit text files, or mark files "available offline". Office documents are converted for preview by your server. | Your server; offline copies and temporary previews are stored in the app's private storage. When you use **Send to…**, the file goes to the app you pick (for example WhatsApp or email) |
