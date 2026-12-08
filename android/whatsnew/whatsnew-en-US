@@ -1,6 +1,6 @@
+• Sign in with a passkey (server 2.7+, HTTPS). A passkey also counts as two-step sign-in.
 • A new look: Home, Files, Photos, Shared and More, a new icon, and light, dark or system theme.
-• Home shows camera backup, transfers and your server at a glance, with recent files and favorites.
+• Home shows camera backup, transfers and your server, with recent files and favorites.
 • Photos shows every picture and video by date (server 2.6+).
 • Transfers: pause, resume, cancel and retry uploads.
 • Shared has With you, By you and Links; a new sharing sheet.
-• Undo after deleting, video previews, offline banner.
