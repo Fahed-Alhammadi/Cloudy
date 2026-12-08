@@ -13,7 +13,9 @@ Help with the Cloudy server and the apps.
 The apps connect to a Cloudy server that you, your company or someone you trust runs. There is no sign-up: the
 server's admin creates your account, or sends you an invitation link where you choose your own username and
 password (the link works once, for 7 days). Enter the server's address (for example `https://cloud.example.com`), your
-username and your password. If you don't have a server yet, the [install guide](https://github.com/Fahed-Alhammadi/Cloudy#install)
+username and your password. If you added a passkey on the web (*Settings → Security*), you can tap *Sign in with a
+passkey* instead: the app opens your server's sign-in page, you confirm with the passkey there and the app is signed in.
+This needs HTTPS and server 2.7 or newer. If you don't have a server yet, the [install guide](https://github.com/Fahed-Alhammadi/Cloudy#install)
 sets one up in a few minutes.
 
 If the app can't reach your server:

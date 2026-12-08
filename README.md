@@ -57,7 +57,7 @@
 <p align="center"><a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="70"></a></p>
 
 Install Cloudy from [Google Play](https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en), then sign in
-with your server's address, your username and your password. It runs on Android 8 or newer, on phones and tablets.
+with your server's address, your username and your password, or with a passkey (see [Passkeys](#passkeys)). It runs on Android 8 or newer, on phones and tablets.
 
 ### Desktop app
 
@@ -89,12 +89,12 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
   transfers (cancel, retry), activity and conflicts (keep both, this computer's or the server's), lets you turn
   subfolders off one by one, limit upload and download speed and add your own ignore rules. It runs in the menu bar
   (status and recent files) or the system tray (on Windows a small panel above the tray icon).
-- **Phone apps:** five tabs: Home (camera backup, transfers and the server at a glance, recent files and
-  favorites), Files, Photos (every picture by date, server 2.6+), Shared (with you, by you, links) and More. Browse,
+- **Phone apps:** five tabs: Home (camera backup, transfers and the server at a glance, recent files, including the ones you
+  open, and favorites), Files, Photos (every picture by date, server 2.6+), Shared (with you, by you, links) and More. Browse,
   preview and share files, send them to other apps and receive files from any app's share sheet ("Share to Cloudy"),
   scan documents to PDF, text editing, a Transfers screen, light or dark, app lock, offline files and automatic
   photo backup (on the iPhone, photos upload while Cloudy is closed from iOS 27; before that, when you open it). On
-  the iPhone, Cloudy also appears in Apple's Files app.
+  the iPhone, Cloudy also appears in Apple's Files app. Sign in with a password or a passkey (server 2.7+).
 - **Live updates:** file lists in the browser, the phone apps and the desktop app update by themselves when files
   change anywhere (another device, a share).
 - **Office documents:** Word, Excel, PowerPoint and OpenDocument files can be viewed (read-only) in the browser
@@ -261,7 +261,7 @@ two characters of the name>/` before loading it.
 
 **Going back a version.** The database only moves forward: a newer server may add to it, and an older one is not
 tested against that. To go back, set the version in `docker-compose.yml`
-(`image: ghcr.io/fahed-alhammadi/cloudy:2.1.3` instead of `:latest`) and restore the backup you made before the
+(`image: ghcr.io/fahed-alhammadi/cloudy:2.8.0` instead of `:latest`) and restore the backup you made before the
 update. That is the reason to take one before every update.
 
 ### Storing files on NFS or another disk
