@@ -77,6 +77,9 @@ export function registerPasskeys(r: Router, authed: (h: Authed) => (ctx: Ctx) =>
     if (!CHALLENGE_RE.test(challenge)) throw new HttpError(400, 'This sign-in link is not valid. Start again from the Cloudy app.');
     const user = await loginWithPasskey(req, b);
     dropOldCodes();
+    // At most a few open sign-ins per account: one account can't push everyone else's out of the 1,000 kept.
+    const open = [...appCodes].filter(([, v]) => v.userId === user.id);
+    for (const [k] of open.slice(0, Math.max(0, open.length - 4))) appCodes.delete(k);
     const code = newToken(32);
     const device = String(b.device ?? '').trim().slice(0, 60) || 'Mobile device';
     appCodes.set(code, { userId: user.id, challenge, device, expires: Date.now() + APP_CODE_MS });

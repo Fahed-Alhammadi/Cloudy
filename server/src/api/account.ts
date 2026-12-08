@@ -255,7 +255,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     // saving an administrator's display name must not be refused for that.
     const promotes = b.isAdmin === true && !target.is_admin;
     const newEmail = typeof b.email === 'string' && b.email.trim() !== (target.email ?? '');
-    if ((typeof b.password === 'string' && b.password) || b.resetTwoFactor === true || promotes || newEmail) {
+    if ((typeof b.password === 'string' && b.password) || b.resetTwoFactor === true || b.removePasskeys === true || promotes || newEmail) {
       await requirePassword(req, me.id, b.adminPassword);
     }
     if (typeof b.displayName === 'string') await q(`UPDATE users SET display_name = $2 WHERE id = $1`, [params.id, b.displayName.trim() || params.id]);

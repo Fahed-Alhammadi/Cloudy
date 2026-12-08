@@ -10,6 +10,7 @@ import { config } from './config.ts';
 import { q, one } from './db.ts';
 import type { User } from './auth.ts';
 import { hashPassword, checkPasswordStrength, newToken, sha256, requirePassword } from './auth.ts';
+import { twoStepRuleCovers } from './policy.ts';
 import { mailText } from './mailtext.ts';
 import { logEvent } from './activity.ts';
 
@@ -282,7 +283,11 @@ export function registerMail(r: Router, authed: Wrap, admin: Wrap) {
     // Device tokens: whoever had the account (the reason for a reset) loses those too.
     await q(`DELETE FROM app_passwords WHERE user_id = $1`, [row.user_id]);
     // And passkeys: whoever had the password could have added one, and a passkey signs in without the password.
-    await q(`DELETE FROM passkeys WHERE user_id = $1`, [row.user_id]);
+    // Except when a passkey is this account's two-step sign-in (Administration → Security requires it and there is no
+    // authenticator app): then the new password still needs the passkey, as an authenticator app stays after a reset.
+    // Deleting them would let the mailbox alone take the account. A lost passkey is removed by an administrator.
+    const who = await one<{ is_admin: boolean; totp_enabled: boolean }>(`SELECT is_admin, totp_enabled FROM users WHERE id = $1`, [row.user_id]);
+    if (!who || who.totp_enabled || !twoStepRuleCovers(who)) await q(`DELETE FROM passkeys WHERE user_id = $1`, [row.user_id]);
     await notifyPasswordChanged(req, row.user_id);
     noContent(res);
   });
