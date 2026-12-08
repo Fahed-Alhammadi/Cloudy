@@ -140,6 +140,19 @@ final class API: @unchecked Sendable {
         return try decode(data)
     }
 
+    /// What the sign-in screen may offer (`appPasskeys`: server 2.7+; older servers leave it out).
+    func authOptions(server: String) async throws -> AuthOptions {
+        try decode(await send("GET", "/api/auth/options", server: server))
+    }
+
+    /// Passkey sign-in: swaps the one-time code from the server's `/app-signin` page (+ the PKCE verifier) for a device
+    /// token. The same answer as `login`.
+    func signInWithCode(server: String, code: String, verifier: String) async throws -> TokenResponse {
+        let body = ["code": code, "verifier": verifier, "deviceName": API.deviceName]
+        return try decode(await send("POST", "/api/auth/code", body: try JSONSerialization.data(withJSONObject: body),
+                                     contentType: "application/json", server: server))
+    }
+
     /// Revokes `token` on the server. It is passed in because sign-out clears `self.token` right away.
     func logout(token: String) async {
         _ = try? await send("POST", "/api/auth/revoke", headers: ["Authorization": "Bearer \(token)"])

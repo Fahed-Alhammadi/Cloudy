@@ -46,6 +46,15 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
 Sign-in works like on Android: the password (plus a two-factor code if needed) is exchanged for a device token stored in
 the Keychain. Each iPhone appears on the web under *Settings → Devices*.
 
+**Sign In with a Passkey** (server 2.7+, `appPasskeys` in `/api/auth/options`): iOS lets an app use passkeys itself only
+for addresses in its Associated Domains, which a self-hosted server can't be. So the app opens the server's own
+`/app-signin` page in the system sign-in sheet (`ASWebAuthenticationSession`, ephemeral: no cookies, no "wants to use …
+to sign in" question), the person signs in there with the passkey, and the page hands back a one-time code through
+`io.cloudy.app://signin?code=…&state=…`. The code is bound to a PKCE challenge (S256) the app made, and the app swaps it
+with `POST /api/auth/code` for the same device token a password sign-in gets (`Data/PasskeySignIn.swift`). An answer
+whose `state` isn't the one this sign-in made is never used. Release builds need an `https://` address (passkeys only
+work there); Debug builds also allow `http://` for a test server.
+
 ## Build and run
 
 You need Xcode 16 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
@@ -88,6 +97,8 @@ as with a server before 2.3 (small files otherwise go in batches, `POST /api/upl
 names the files `<prefix><n>.bin`. `SIMCTL_CHILD_CLOUDY_SHARE_TEST=<n>` opens
 the share sheet with n small text files (1 without a number).
 Login screen without typing: `SIMCTL_CHILD_CLOUDY_LOGIN_TEST=<user>:<password>` fills in the form;
+`SIMCTL_CHILD_CLOUDY_PASSKEY_TEST=1` (with `CLOUDY_SERVER` and no token) taps *Sign In with a Passkey* a second after the
+sign-in screen appears;
 `SIMCTL_CHILD_CLOUDY_PASSWORD_VISIBLE=1` starts password fields shown (eye toggled on).
 Available offline: the `CLOUDY_SCRIPT` steps `pin:<name>` and `unpin:<name>` do what the menu does for the item of that
 name in the top folder (logged as `CLOUDY pin: …`), and `route:offline` opens More → Available Offline.
