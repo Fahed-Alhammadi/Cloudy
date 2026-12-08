@@ -104,7 +104,7 @@ The browser and every app use the JSON API (`/api/*`) and live updates (`/api/ev
 | Client | How it signs in |
 |---|---|
 | Browser | Password or passkey → session cookie (HttpOnly, SameSite=Lax, Secure behind HTTPS), plus a year-long cookie that only says "this browser signed in to this account before" (the account name, signed by the server) |
-| Android, iPhone and desktop apps | `POST /api/auth/token` → device token, sent as `Authorization: Bearer …` (kept in app-private storage, the iOS Keychain, or encrypted with the OS keychain on desktop) |
+| Android, iPhone and desktop apps | `POST /api/auth/token` (password) or the passkey sign-in below → device token, sent as `Authorization: Bearer …` (kept in app-private storage, the iOS Keychain, or encrypted with the OS keychain on desktop) |
 
 - **Two-factor authentication** uses TOTP (RFC 6238: SHA-1, 6 digits, 30 s, ±1 step), implemented in `totp.ts`.
   - Setup keeps the secret pending until a valid code confirms it. Then 10 single-use recovery codes are issued,
@@ -116,6 +116,16 @@ The browser and every app use the JSON API (`/api/*`) and live updates (`/api/ev
   - Discoverable credentials with user verification required, so sign-in needs no username and skips TOTP.
   - RP ID = hostname of `PUBLIC_URL`, else of `Host` (`X-Forwarded-Host` with `TRUST_PROXY`); client origin must match.
   - Challenges are single-use, in memory, 5 minutes. A signature counter that fails to increase is rejected.
+  - **Phone apps** (server 2.7+): iOS and Android let apps use passkeys only for domains built into the app, which a
+    self-hosted server can't be. The app makes a PKCE pair (RFC 7636, S256) and a `state`, and opens
+    `/app-signin?challenge&state&redirect&device` in `ASWebAuthenticationSession` / Custom Tabs. The page signs in
+    with the passkey on the server's own origin, `POST /api/passkeys/app` returns a one-time code bound to the
+    challenge (in memory, 2 minutes), and the page sends the app to `io.cloudy.app[.debug]://signin?code&state` (only
+    those two schemes). The app swaps it with `POST /api/auth/code {code, verifier}` for a device token. A code
+    caught by another app is useless without the verifier (RFC 8252). No browser session is made.
+- **Require two-step verification** (Administration → Security): an authenticator app or a passkey both count (a
+  passkey with user verification is multi-factor, as in NIST SP 800-63B). While the rule covers an account whose
+  only second step is a passkey, its password alone is refused (`403 {passkeyRequired: true}`).
   - Registering one needs the account password; `user.id` is an HMAC of the username, not the username.
 - Users see the apps' device tokens, and can sign them out, under *Settings → Devices*.
 - **Invitations** (`api/invitations.ts`): an admin creates one (`POST /api/admin/invitations`, optionally emailed);
@@ -165,7 +175,7 @@ products were split (1.1.0–1.10.0, server and Android together) carry both a `
 
 - ZIP downloads (a folder, or several selected items via `POST /api/zip` → `GET /api/zip/<key>`) have no ZIP64
   support, so they must stay under 4 GB and 65,535 entries.
-- No server-side encryption, external storage or full-text search yet. Passkeys are web-only.
+- No server-side encryption, external storage or full-text search yet.
 - The desktop app syncs the user's own files (not "shared with me") and downloads every selected file; there are no
   online-only placeholders (macOS File Provider / Windows Cloud Files) yet.
 

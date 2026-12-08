@@ -389,7 +389,15 @@ username, password or two-factor code is needed: the passkey itself requires the
 
 - Passkeys need HTTPS (or `http://localhost`) and only work on the address they were created on. If your
   proxy doesn't forward the original `Host`, set `PUBLIC_URL` (e.g. `https://cloud.example.com`).
-- The password still works, and the apps keep signing in with the password.
+- The phone apps (Android 1.27+, iPhone 1.26+, server 2.7+) have *Sign in with a passkey* too. Phones let apps use
+  passkeys only for addresses built into the app, so the app opens your server's sign-in page in the system's
+  sign-in sheet; you confirm with the passkey there and the app is signed in. This needs HTTPS and a server name (not
+  an IP address).
+- The password still works, unless *Require two-step verification* is on and the passkey is the account's second
+  step (see below).
+- When *Administration → Security → Require two-step verification* is on, a passkey counts as two-step sign-in, like
+  an authenticator app. An account whose only second step is a passkey then signs in with the passkey, not the
+  password alone.
 - An administrator can remove all of a user's passkeys with *Edit…* in the user's ⋯ menu under *Administration → Users*.
 
 ## Configuration
