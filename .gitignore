@@ -46,3 +46,6 @@ Store/
 
 # Kotlin compiler session files
 .kotlin/
+
+# Redesign working files (owner decision 2026-12-08: kept local, not in git)
+Cloudy-redesign/
