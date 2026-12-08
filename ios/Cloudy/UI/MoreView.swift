@@ -319,6 +319,10 @@ struct StorageRow: View {
                     .padding(.leading, 44)
                     .animation(.default, value: part)
                     .accessibilityHidden(true)
+                // Said in words too, not only by the bar turning red.
+                if part > 0.9 {
+                    Text("Almost full").font(.footnote).foregroundStyle(CloudyColor.dangerText).padding(.leading, 44)
+                }
             }
         }
         .padding(.vertical, 2)

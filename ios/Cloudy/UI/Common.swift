@@ -196,14 +196,14 @@ struct NodeRow: View {
             }
             Spacer(minLength: 0)
             if node.sharedByMe { SharedMark().font(.caption) }
-            if pinned { OfflineMark().font(.caption).transition(.scale(scale: 0.2).combined(with: .opacity)) }
+            if pinned { OfflineMark().font(.caption).transition(.motion(.scale(scale: 0.2).combined(with: .opacity))) }
         }
         .padding(.vertical, 1)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(node.isFavorite ? Text("Favorite") : Text(verbatim: ""))
-        .animation(.spring(duration: 0.35, bounce: 0.45), value: node.isFavorite)
-        .animation(.spring(duration: 0.35, bounce: 0.45), value: pinned)
+        .animation(.motion(.spring(duration: 0.35, bounce: 0.45)), value: node.isFavorite)
+        .animation(.motion(.spring(duration: 0.35, bounce: 0.45)), value: pinned)
     }
 
     /// Kept on this iPhone ("Make available offline"). Only the pinned item itself is marked, not what is inside a
@@ -240,6 +240,31 @@ struct SharedMark: View {
         Image(systemName: "person.2.fill").foregroundStyle(Theme.textMuted)
             .accessibilityLabel(Text("Shared"))
     }
+}
+
+// MARK: - Reduce Motion
+
+extension AnyTransition {
+    /// `transition` (a scale or a slide), or a plain fade when the person has turned on Reduce Motion (HIG).
+    static func motion(_ transition: AnyTransition) -> AnyTransition {
+        UIAccessibility.isReduceMotionEnabled ? .opacity : transition
+    }
+}
+
+extension Animation {
+    /// `animation` (a spring or a bounce), or a short ease without overshoot when Reduce Motion is on.
+    static func motion(_ animation: Animation) -> Animation {
+        UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.2) : animation
+    }
+}
+
+// MARK: - Announcements
+
+/// Says `text` with VoiceOver (when it is running): for results that appear away from the focused element, such as
+/// "Upload finished" or "Copied".
+func announce(_ text: String) {
+    guard UIAccessibility.isVoiceOverRunning else { return }
+    AccessibilityNotification.Announcement(text).post()
 }
 
 // MARK: - Shared looks
@@ -289,9 +314,9 @@ struct Avatar: View {
             .font(.system(size: side * 0.38, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: side, height: side)
-            // A solid circle with white initials (boards 02, 06, 07); the colour's light-mode shade in both modes, so
-            // the white initials keep their contrast.
-            .background(Circle().fill(color).environment(\.colorScheme, .light))
+            // A solid circle with white initials (boards 02, 06, 07): the colour's light-mode shade in both modes,
+            // darkened a fifth so white text keeps 4.5:1 on every colour (orange, teal and green were near 3:1).
+            .background(Circle().fill(color).overlay(Circle().fill(.black.opacity(0.22))).environment(\.colorScheme, .light))
             .overlay {
                 if let picture {
                     Image(uiImage: picture).resizable().scaledToFill().frame(width: side, height: side).clipShape(Circle())

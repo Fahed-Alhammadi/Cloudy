@@ -266,20 +266,25 @@ struct AddSheet: View {
 struct UploadRow: View {
     let job: Uploads.Job
     @Environment(Uploads.self) private var uploads
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: job.error == nil ? "arrow.up.circle" : "exclamationmark.circle")
-                .font(.title2).foregroundStyle(job.error == nil ? Color.accentColor : .red).frame(width: 32)
+                .font(.title2).foregroundStyle(job.error == nil ? Color.accentColor : CloudyColor.dangerText).frame(width: 32)
+                .accessibilityHidden(true)
+            // Name and state are read as one ("Report.pdf, Uploading, 45 percent"), the ✕ stays its own button.
             VStack(alignment: .leading, spacing: 4) {
-                Text(job.name).lineLimit(1)
+                Text(job.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle) // keeps the extension
                 if let error = job.error {
-                    Text(error).font(.caption).foregroundStyle(.red)
+                    Text(error).font(.caption).foregroundStyle(CloudyColor.dangerText)
                 } else {
                     // Progress arrives a chunk at a time; gliding between the steps reads as steady progress.
                     ProgressView(value: job.fraction).animation(.linear(duration: 0.3), value: job.fraction)
+                        .accessibilityLabel(Text("Uploading"))
                 }
             }
+            .accessibilityElement(children: .combine)
             // Stops a running upload, or clears a failed one from the list.
             Button { uploads.dismiss(job.id) } label: {
                 Image(systemName: "xmark").foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
@@ -294,7 +299,7 @@ struct UploadRow: View {
 struct PressDip: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .scaleEffect(configuration.isPressed && !UIAccessibility.isReduceMotionEnabled ? 0.92 : 1)
             .brightness(configuration.isPressed ? -0.06 : 0)
             .animation(.snappy(duration: 0.18), value: configuration.isPressed)
     }

@@ -154,6 +154,7 @@ private enum TransferRow: View, Identifiable {
 /// The parts every transfer row has: the file's icon, its name, a state line, an optional bar and a line under it,
 /// and a round button at the end.
 private struct TransferLayout<Icon: View, Trailing: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let name: String
     let state: Text
     var stateColor: Color = Theme.textMuted
@@ -168,7 +169,7 @@ private struct TransferLayout<Icon: View, Trailing: View>: View {
         HStack(spacing: 14) {
             icon
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                Text(name).foregroundStyle(Theme.text).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
                 state.font(.subheadline).foregroundStyle(stateColor).lineLimit(3)
                 if let fraction {
                     ProgressView(value: fraction)

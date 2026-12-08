@@ -38,6 +38,11 @@ struct MainView: View {
                 .tabItem { tabLabel("More", "ellipsis.circle", .more) }.tag(AppTab.more)
         }
         .sensoryFeedback(.success, trigger: uploads.finished)
+        // VoiceOver hears how uploads end, wherever its focus is (the haptic alone says nothing to it).
+        .onChange(of: uploads.finished) { announce(String(localized: "Upload finished")) }
+        .onChange(of: uploads.jobs.filter { $0.error != nil }.count) { old, new in
+            if new > old { announce(String(localized: "Upload failed")) }
+        }
         // One live-update stream while the app is active; restarts when it comes back.
         .task(id: phase == .active) {
             guard phase == .active else { return }
