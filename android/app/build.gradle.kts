@@ -71,7 +71,7 @@ kotlin {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
@@ -90,7 +90,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     // App lock (fingerprint / face / screen lock) and the document scanner (Google Play services, no camera permission).
-    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.biometric:biometric:1.4.0")
     implementation("androidx.fragment:fragment-ktx:1.9.1")
     // "Sign in with a passkey": the server's sign-in page in a Custom Tab (the system's in-app browser sheet).
     implementation("androidx.browser:browser:1.10.0")
