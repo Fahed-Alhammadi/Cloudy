@@ -58,6 +58,10 @@ data class AppPassword(
 @Serializable
 data class TokenResponse(val token: String, val user: User)
 
+/** `GET /api/auth/options` (no sign-in): [appPasskeys] = the server has the app passkey sign-in page (2.7+). */
+@Serializable
+data class AuthOptions(val passwordReset: Boolean = false, val appPasskeys: Boolean = false)
+
 @Serializable
 data class FileNode(
     val id: Long,

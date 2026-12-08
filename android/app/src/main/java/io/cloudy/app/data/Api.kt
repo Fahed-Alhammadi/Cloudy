@@ -145,6 +145,18 @@ class Api(private val session: Session) {
         return decode(send("POST", "/api/auth/token", body.toString().toRequestBody(jsonType), server = server))
     }
 
+    /** What the server offers on its sign-in page (no sign-in needed). */
+    suspend fun authOptions(server: String): AuthOptions = decode(send("GET", "/api/auth/options", server = server))
+
+    /**
+     * Swaps the one-time [code] from the passkey sign-in page (+ the PKCE [verifier] only this app holds) for a device
+     * token: the same answer as [login]. Sent once: the server drops a code at its first use.
+     */
+    suspend fun exchangeCode(server: String, code: String, verifier: String, device: String): TokenResponse {
+        val body = buildJsonObject { put("code", code); put("verifier", verifier); put("deviceName", device) }
+        return decode(send("POST", "/api/auth/code", body.toString().toRequestBody(jsonType), server = server))
+    }
+
     /** Revokes [token] (already removed from the session, so signing out never waits for the network). */
     suspend fun revoke(server: String, token: String) {
         runCatching { send("POST", "/api/auth/revoke", headers = mapOf("Authorization" to "Bearer $token"), server = server) }

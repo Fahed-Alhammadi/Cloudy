@@ -8,6 +8,13 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
+    <!-- "Sign in with a passkey" opens the server's page in a Custom Tab: find the browsers that offer them. -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".CloudyApp"
         android:allowBackup="false"
@@ -34,6 +41,24 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!--
+        The answer of the server's passkey sign-in page (<applicationId>://signin?code=…&state=…). Shows nothing:
+        passes the answer on and brings MainActivity back (closing the Custom Tab above it).
+        -->
+        <activity
+            android:name=".data.PasskeyReturnActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" android:host="signin" />
             </intent-filter>
         </activity>
 

@@ -92,5 +92,7 @@ dependencies {
     // App lock (fingerprint / face / screen lock) and the document scanner (Google Play services, no camera permission).
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.9.1")
+    // "Sign in with a passkey": the server's sign-in page in a Custom Tab (the system's in-app browser sheet).
+    implementation("androidx.browser:browser:1.10.0")
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 }
