@@ -23,6 +23,11 @@ uses two-factor authentication (the field appears when needed). The password is 
 app-private storage. Each device appears on the web under *Settings → Devices*; revoke it there to sign
 a lost phone out.
 
+**Sign in with a passkey** (server 2.7+): the app opens the server's own `/app-signin` page in a Custom Tab, you use
+your passkey there, and the page hands the app a one-time code through `io.cloudy.app://signin` (`data/PasskeySignIn.kt`).
+The code is bound to a PKCE challenge only this app knows, and is swapped for the same device token as a password
+sign-in. Passkeys need an `https://` address with a name (not an IP address); debug builds also allow `http://` for testing.
+
 On a local network, use the server's IP and port, e.g. `http://192.168.1.10:8080`. Plain HTTP is allowed so this
 works. Use HTTPS in production, and turn off plain HTTP in `res/xml/network_security_config.xml`.
 

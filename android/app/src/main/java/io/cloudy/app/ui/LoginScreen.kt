@@ -22,20 +22,25 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Pin
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,9 +60,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.cloudy.app.BuildConfig
 import io.cloudy.app.R
 import io.cloudy.app.Services
+import io.cloudy.app.data.ApiException
+import io.cloudy.app.data.PasskeySignIn
 import io.cloudy.app.data.PrivateHost
+import io.cloudy.app.data.TokenResponse
 import io.cloudy.app.work.BackupSettings
 import io.cloudy.app.work.Jobs
 import java.io.IOException
@@ -91,10 +103,35 @@ fun LoginScreen() {
     var needCode by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
+    // Passkey sign-in (server 2.7+): the attempt waiting for the server's page to answer. Saved, so the answer still
+    // finds it after the system ended the app while the browser was in front.
+    var pkServer by rememberSaveable { mutableStateOf<String?>(null) }
+    var pkVerifier by rememberSaveable { mutableStateOf<String?>(null) }
+    var pkState by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Asking the server whether it offers passkeys, or swapping the page's code for a token. */
+    var pkBusy by remember { mutableStateOf(false) }
+    val waiting = pkState != null
+    val locked = busy || pkBusy || waiting
+    val device = "${Build.MANUFACTURER} ${Build.MODEL}"
+
+    /** The address as typed, with https:// when no scheme was given. */
+    fun serverUrl(): String {
+        val url = server.trim().trimEnd('/')
+        return if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+    }
+
+    /** Password and passkey sign-ins end the same way. */
+    suspend fun signedIn(url: String, r: TokenResponse) {
+        // Another account (or server: node ids are per server) signed in here before: its offline copies go.
+        // Photo backup is turned off only for another user; the same user at a new address keeps it.
+        if (Services.session.isOtherUser(r.user.id)) BackupSettings(context).enabled = false
+        if (Services.session.isOtherAccount(url, r.user.id)) Services.offline.clearAll()
+        Services.session.signIn(url, r.token, r.user)
+        Jobs.schedule(context)
+    }
 
     fun submit() {
-        var url = server.trim().trimEnd('/')
-        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+        val url = serverUrl()
         // Plain http:// would send the password and the device token in the clear: only on the local network.
         if (url.startsWith("http://") && !PrivateHost.isPrivateHost(runCatching { java.net.URI(url).host ?: "" }.getOrDefault(""))) {
             error = context.getString(R.string.login_https_required)
@@ -106,15 +143,11 @@ fun LoginScreen() {
             try {
                 val r = retryingConnection {
                     Services.api.checkServer(url)
-                    Services.api.login(url, user.trim(), password, "${Build.MANUFACTURER} ${Build.MODEL}", if (needCode) code else null)
+                    Services.api.login(url, user.trim(), password, device, if (needCode) code else null)
                 }
-                // Another account (or server: node ids are per server) signed in here before: its offline copies go.
-                // Photo backup is turned off only for another user; the same user at a new address keeps it.
-                if (Services.session.isOtherUser(r.user.id)) BackupSettings(context).enabled = false
-                if (Services.session.isOtherAccount(url, r.user.id)) Services.offline.clearAll()
-                Services.session.signIn(url, r.token, r.user)
-                Jobs.schedule(context)
-            } catch (e: io.cloudy.app.data.ApiException) {
+                signedIn(url, r)
+            } catch (e: ApiException) {
+                // Also 403 passkeyRequired: the server's text says to use the passkey (the button below).
                 if (e.twoFactor && !needCode) needCode = true else error = e.message
             } catch (e: Exception) {
                 error = context.getString(R.string.login_cannot_reach, e.message ?: "")
@@ -122,6 +155,99 @@ fun LoginScreen() {
                 busy = false
             }
         }
+    }
+
+    fun forgetAttempt() { pkServer = null; pkVerifier = null; pkState = null; PasskeySignIn.started = "" }
+
+    fun passkey() {
+        val url = serverUrl()
+        // The page needs a secure address for passkeys anyway, and the device token comes back over this connection.
+        // Debug builds allow http:// so the flow can be tried against a local test server.
+        if (url.startsWith("http://") && !BuildConfig.DEBUG) {
+            error = context.getString(R.string.login_passkey_https)
+            return
+        }
+        pkBusy = true
+        error = null
+        scope.launch {
+            try {
+                val options = retryingConnection { Services.api.authOptions(url) }
+                if (!options.appPasskeys) {
+                    error = context.getString(R.string.login_passkey_old_server)
+                    return@launch
+                }
+                val start = PasskeySignIn.newStart()
+                PasskeySignIn.take() // an answer left from an earlier attempt is not this one's
+                pkServer = url
+                pkVerifier = start.verifier
+                pkState = start.state
+                PasskeySignIn.started = start.state
+                if (!PasskeySignIn.open(context, PasskeySignIn.pageUrl(url, start, device))) {
+                    forgetAttempt()
+                    error = context.getString(R.string.login_passkey_no_browser)
+                }
+            } catch (e: ApiException) {
+                error = e.message
+            } catch (e: Exception) {
+                error = context.getString(R.string.login_cannot_reach, e.message ?: "")
+            } finally {
+                pkBusy = false
+            }
+        }
+    }
+
+    /** The page answered (or something else opened the app's sign-in address): only this attempt's answer counts. */
+    fun passkeyReturned(answer: Uri) {
+        val url = pkServer
+        val verifier = pkVerifier
+        val expected = pkState
+        forgetAttempt()
+        if (url == null || verifier == null || expected == null || answer.getQueryParameter("state") != expected) return
+        val code = answer.getQueryParameter("code")
+        when {
+            !code.isNullOrEmpty() -> {
+                pkBusy = true
+                error = null
+                scope.launch {
+                    // Not retried: the server drops the code at its first use.
+                    try {
+                        signedIn(url, Services.api.exchangeCode(url, code, verifier, device))
+                    } catch (e: ApiException) {
+                        error = e.message
+                    } catch (e: Exception) {
+                        error = context.getString(R.string.login_cannot_reach, e.message ?: "")
+                    } finally {
+                        pkBusy = false
+                    }
+                }
+            }
+            answer.getQueryParameter("error") == "unsupported" -> error = context.getString(R.string.login_passkey_unsupported)
+            else -> Unit // Cancel on the page: back to the form, nothing to say
+        }
+    }
+
+    val returned by PasskeySignIn.returned.collectAsState()
+    LaunchedEffect(returned) { if (returned != null) PasskeySignIn.take()?.let(::passkeyReturned) }
+
+    // The page was closed without an answer: the form is usable again when the app comes back. "Back" = a resume after
+    // this screen was stopped, or the first resume of a screen restored while waiting (rotation or process death with
+    // the browser in front). An answer is handed over before the app resumes, so it is never mistaken for a close.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val restoredWaiting = remember { waiting }
+    DisposableEffect(lifecycle) {
+        var away = restoredWaiting
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> away = true
+                Lifecycle.Event.ON_RESUME -> {
+                    if (away && pkState != null && PasskeySignIn.returned.value == null) forgetAttempt()
+                    away = false
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     // Reach the server as soon as its address is typed: some phones ask whether the app may use the network on its
@@ -133,6 +259,10 @@ fun LoginScreen() {
         delay(1200)
         runCatching { Services.api.checkServer(if (url.contains("://")) url else "https://$url") }
     }
+
+    val hasServer = server.trim().substringAfter("://").substringBefore('/').isNotBlank()
+    // The form waits while a passkey sign-in is under way (its page is open in the browser).
+    val fieldsOn = !pkBusy && !waiting
 
     // Board 01: the mark and the name, "Log in" and one line on what to enter, the three fields with their icons,
     // the button, then help for people without a server. No permission screen before it (store rules): the network
@@ -150,23 +280,23 @@ fun LoginScreen() {
                 Text(stringResource(R.string.login_button), Modifier.padding(top = 36.dp).semantics { heading() }, style = MaterialTheme.typography.displaySmall)
                 Text(stringResource(R.string.login_intro), Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(server, { server = it }, label = { Text(stringResource(R.string.login_server)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(server, { server = it }, enabled = fieldsOn, label = { Text(stringResource(R.string.login_server)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     leadingIcon = { Icon(Icons.Outlined.Language, null) },
                     supportingText = { Text(stringResource(R.string.login_server_hint)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next))
-                OutlinedTextField(user, { user = it }, label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(user, { user = it }, enabled = fieldsOn, label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     leadingIcon = { Icon(Icons.Outlined.Person, null) },
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
-                PasswordField(password, { password = it }, stringResource(R.string.login_password), Modifier.fillMaxWidth(),
+                PasswordField(password, { password = it }, stringResource(R.string.login_password), Modifier.fillMaxWidth(), enabled = fieldsOn,
                     imeAction = ImeAction.Go,
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) submit() }),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!locked) submit() }),
                     leadingIcon = { Icon(Icons.Outlined.Lock, null) })
                 if (needCode) {
-                    OutlinedTextField(code, { code = it }, label = { Text(stringResource(R.string.login_code)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    OutlinedTextField(code, { code = it }, enabled = fieldsOn, label = { Text(stringResource(R.string.login_code)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         leadingIcon = { Icon(Icons.Outlined.Pin, null) },
                         supportingText = { Text(stringResource(R.string.login_code_hint)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) submit() }))
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!locked) submit() }))
                 }
                 // The error opens in place (and is announced by TalkBack) instead of making the form jump.
                 androidx.compose.animation.AnimatedVisibility(error != null) {
@@ -178,13 +308,33 @@ fun LoginScreen() {
                         Text(shown[0], color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
                     }
                 }
-                Button(colors = cloudyButtonColors(), onClick = ::submit, enabled = !busy && user.isNotBlank() && password.isNotEmpty() && server.length > 8,
+                Button(colors = cloudyButtonColors(), onClick = ::submit, enabled = !locked && user.isNotBlank() && password.isNotEmpty() && server.length > 8,
                     modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                     if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = androidx.compose.ui.graphics.Color.White)
                     else Text(stringResource(R.string.login_button), style = MaterialTheme.typography.titleMedium)
                 }
+                // Passkey sign-in through the server's own page (server 2.7+), once there is an address to open.
+                if (hasServer) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        HorizontalDivider(Modifier.weight(1f))
+                        Text(stringResource(R.string.login_or), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalDivider(Modifier.weight(1f))
+                    }
+                    // Outlined like the text fields (the default outline is too faint to read as a button).
+                    OutlinedButton(onClick = ::passkey, enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp,
+                            if (!locked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant)) {
+                        // Progress while the server is asked, its page is open, and the code is swapped.
+                        if (pkBusy || waiting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else {
+                            Icon(Icons.Outlined.Key, null, Modifier.size(20.dp))
+                            Text(stringResource(R.string.login_passkey), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                }
                 // Password reset by email happens on the web (the link in the email opens the browser anyway).
-                TextButton(enabled = server.length > 8, onClick = {
+                TextButton(enabled = server.length > 8 && !locked, onClick = {
                     var url = server.trim().trimEnd('/')
                     if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$url/#/forgot"))) }

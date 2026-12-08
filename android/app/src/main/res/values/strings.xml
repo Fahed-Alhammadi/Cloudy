@@ -110,6 +110,12 @@
     <string name="login_token_note">Your password is exchanged for a device token. You can sign this phone out later under Account › Devices.</string>
     <string name="login_intro">Enter the address of your Cloudy server and your account.</string>
     <string name="login_server_hint">The address you open Cloudy at in a browser</string>
+    <string name="login_or">or</string>
+    <string name="login_passkey">Sign in with a passkey</string>
+    <string name="login_passkey_https">Passkeys need HTTPS. Sign in with your password.</string>
+    <string name="login_passkey_old_server">This server doesn\'t offer passkey sign-in yet. It needs Cloudy 2.7 or later.</string>
+    <string name="login_passkey_unsupported">Passkeys can\'t be used with this server address. Sign in with your password.</string>
+    <string name="login_passkey_no_browser">No browser on this phone can open the sign-in page. Sign in with your password.</string>
     <string name="cannot_read">Cannot read %1$s</string>
     <string name="downloading_name">Downloading %1$s…</string>
     <string name="send_name">Send %1$s</string>
