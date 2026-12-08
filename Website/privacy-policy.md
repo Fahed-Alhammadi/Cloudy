@@ -6,7 +6,7 @@ description: How the Cloudy apps for Android, iPhone and desktop handle your inf
 
 # Privacy Policy
 
-Last updated: December 7, 2026
+Last updated: December 8, 2026
 
 This privacy policy explains how the **Cloudy** apps for Android (package `io.cloudy.app`), iPhone (bundle ID `io.cloudy.app`) and
 desktop computers (macOS, Windows and Linux, `io.cloudy.desktop`) handle your information.
@@ -34,6 +34,7 @@ Your files, photos and account live on the Cloudy server you sign in to. The per
 | **Device token** | Kept so you stay signed in. You can see and revoke it in Cloudy's web interface (Settings → Devices). | Stored in the app's private storage on your phone |
 | **Device name** (manufacturer and model, e.g. "Samsung SM-S911B") | Sent at sign-in to label the device token, so you can recognize it in the list of signed-in devices. | Your server only |
 | **Files and folders** | When you browse, open, upload, download, share, rename, move or delete files, edit text files, or mark files "available offline". Office documents are converted for preview by your server. | Your server; offline copies and temporary previews are stored in the app's private storage. When you use **Send to…**, the file goes to the app you pick (for example WhatsApp or email) |
+| **Files you open** | When you open a file in the app's viewer (or in the web app), the app tells your server, so the file shows at the top of **Recent**. The server keeps the last 200 files you opened, only for your own Recent list: other people and the server's administrators do not see it, and it is deleted with the file or your account. Sync, offline copies and photo backup do not count as opening a file. | Your server only |
 | **Photos and videos** (permission: *Photos and videos*) | Only if you turn on **Photo backup**. The app then reads photos and videos from your gallery and uploads new ones to your server in the background. You can also pick individual photos or videos to upload. | Your server only |
 | **Document scans** | Only when you tap **Scan document**. The scanner is Google's ML Kit document scanner, which runs inside Google Play services: it opens the camera in its own screen and processes the pages on your phone. The app itself has no camera permission and receives only the finished PDF, which it uploads to the folder you chose. Google Play services may send diagnostic and usage information about the scanner to Google ([Google's privacy policy](https://policies.google.com/privacy)). | The PDF goes to your server only |
 | **App lock** | Only if you turn on **App lock**. Android asks for your fingerprint, face or screen lock; the app only learns whether it succeeded and never sees biometric data. | Stays on your phone |

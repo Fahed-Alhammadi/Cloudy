@@ -100,6 +100,7 @@ struct NodeListView: View {
             actions.changed = { await load() }
             actions.canModify = { $0.owner == Session.shared.user?.id } // others' files: their folder isn't ours to change
             actions.unstarredLeave = kind == .favorites // a star removed here takes its row along at once
+            actions.reloadAfterPreview = kind == .recent // the file just opened moves to the top
             await load()
         }
         .onLiveChange(shares: kind == .shared, any: kind != .shared) { Task { await load() } }
@@ -130,7 +131,7 @@ struct NodeListView: View {
     private var emptyHint: LocalizedStringKey {
         switch kind {
         case .favorites: "Star a file or folder to find it here."
-        case .recent: "Files you add or change show up here."
+        case .recent: "Files you open, add or change show up here."
         case .shared: "Files and folders other people share with you show up here."
         }
     }

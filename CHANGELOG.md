@@ -11,6 +11,19 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.8.0 (2026-12-08)
+
+**Recent shows the files you open.** Nothing to do before updating.
+
+- *Recent* (web, iPhone and Android, and the Recent part of Home) lists the files you **open** as well as the ones you
+  add or change, newest first. Files someone shared with you count too, while they are still shared with you.
+- The web viewer and the phone apps' viewers tell the server when a person opens a file (`POST /api/nodes/:id/opened`,
+  iPhone 1.27 and Android 1.28; older apps just don't). Downloads by the desktop sync app, offline copies and photo
+  backup are not counted, so they never fill Recent.
+- The server remembers the last 200 files each person opened (new table `file_opens`), only for that person's own
+  Recent: administrators don't see it, and it goes with the file or the account. `GET /api/recent` and `/api/home`
+  give each file a `recentAt`, the time the list is ordered by.
+
 ## 2.7.0 (2026-12-08)
 
 **Passkeys in the phone apps, and passkeys count as two-step sign-in.** Nothing to do before updating. One thing to

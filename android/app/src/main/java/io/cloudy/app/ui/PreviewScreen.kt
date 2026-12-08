@@ -119,10 +119,18 @@ fun PreviewScreen(nav: NavController, id: Long) {
     var canEdit by remember { mutableStateOf(false) }
     var dirty by remember { mutableStateOf(false) } // the text editor has unsaved changes
     var confirmLeave by remember { mutableStateOf(false) }
+    var notedOpen by rememberSaveable { mutableStateOf(false) } // once per opening, not again after a rotation
     BackHandler(enabled = dirty) { confirmLeave = true }
     LaunchedEffect(id) {
         runCatching { Services.api.node(id) }
-            .onSuccess { node = it.node; canEdit = it.perm != "read" }
+            .onSuccess {
+                node = it.node; canEdit = it.perm != "read"
+                // The file goes to the top of Recent. Best effort, in the app's scope so leaving at once still sends it.
+                if (!notedOpen && !it.node.isDir) {
+                    notedOpen = true
+                    Services.appScope.launch { runCatching { Services.api.noteOpened(id) } }
+                }
+            }
             .onFailure { e ->
                 // No connection: open the downloaded copy of an "available offline" file, read-only.
                 val saved = withContext(Dispatchers.IO) { Services.offline.ready(); Services.offline.savedNode(id) }

@@ -44,7 +44,7 @@ private struct HomeView: View {
             .listRowBackground(Theme.plain)
             if let home {
                 section("Recent", route: .recent, nodes: home.recent, max: Self.recentShown,
-                        empty: "Files you add or change show up here.")
+                        empty: "Files you open, add or change show up here.")
                 section("Favorites", route: .favorites, nodes: home.favorites, max: Self.favoritesShown,
                         empty: "Star a file or folder to find it here.")
             }
@@ -74,6 +74,7 @@ private struct HomeView: View {
         }
         .task {
             actions.changed = { await load() }
+            actions.reloadAfterPreview = true // the file just opened moves to the top of Recent
             actions.canModify = { $0.owner == nil || $0.owner == Session.shared.user?.id } // others' files: their folder isn't ours to change
             await load()
         }

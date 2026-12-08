@@ -90,6 +90,17 @@ CREATE TABLE IF NOT EXISTS favorites (
   PRIMARY KEY (user_id, node_id)
 );
 
+-- Files a person opened in a viewer (web, iPhone, Android), for Recent. Only that person's own list: never shown to
+-- administrators, gone with the account or the file. The newest 200 per person are kept (noteOpened).
+CREATE TABLE IF NOT EXISTS file_opens (
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  node_id bigint NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS file_opens_user ON file_opens (user_id, opened_at DESC);
+CREATE INDEX IF NOT EXISTS file_opens_node ON file_opens (node_id);
+
 -- User, group and public link shares.
 CREATE TABLE IF NOT EXISTS shares (
   id bigserial PRIMARY KEY,

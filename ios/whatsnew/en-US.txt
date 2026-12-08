@@ -1,3 +1,4 @@
+• Recent now shows the files you open, not only the ones you add or change (needs server 2.8 or later).
 • Better accessibility: VoiceOver reads each file as one item with its actions and announces finished uploads and copied links; icons and buttons grow with larger text; Reduce Motion is respected; file names in right-to-left scripts display correctly.
 • Sign In with a Passkey: use the passkey for your account on your Cloudy server instead of typing your password (needs server 2.7 or later, with HTTPS). If your server asks for two-step sign-in, a passkey counts as your second step.
 • A new look: Home, Files, Photos, Shared and More tabs, a new app icon, and Light, Dark or System appearance.

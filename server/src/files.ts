@@ -1454,11 +1454,51 @@ export async function searchNodes(user: string, text: string): Promise<Node[]> {
   }
 }
 
-export async function recentFiles(owner: string): Promise<Node[]> {
-  return q<Node>(
-    `SELECT ${COLS} FROM nodes WHERE owner = $1 AND deleted_at IS NULL AND NOT is_dir ORDER BY mtime DESC LIMIT 100`,
-    [owner],
+/** How many opened files each person's Recent remembers. */
+export const OPENS_KEPT = 200;
+
+/** A person opened a file in a viewer: it moves to the top of their Recent (also a file someone shared with them). */
+export async function noteOpened(userId: string, nodeId: number): Promise<void> {
+  await q(
+    `INSERT INTO file_opens (user_id, node_id) VALUES ($1, $2)
+       ON CONFLICT (user_id, node_id) DO UPDATE SET opened_at = now()`,
+    [userId, nodeId],
   );
+  await q(
+    `DELETE FROM file_opens WHERE user_id = $1 AND node_id IN
+       (SELECT node_id FROM file_opens WHERE user_id = $1 ORDER BY opened_at DESC OFFSET ${OPENS_KEPT})`,
+    [userId],
+  );
+}
+
+/**
+ * Recent: the person's own files by when they last changed, together with the files they opened (their own or shared
+ * with them, while they still have access), newest first, 100 at most. `recentAt` = the time the list is ordered by.
+ */
+export async function recentFiles(userId: string): Promise<(Node & { recentAt: Date })[]> {
+  const own = await q<Node>(
+    `SELECT ${COLS} FROM nodes WHERE owner = $1 AND deleted_at IS NULL AND NOT is_dir ORDER BY mtime DESC LIMIT 100`,
+    [userId],
+  );
+  const opened = await q<Node & { opened_at: Date }>(
+    `SELECT ${COLS.split(', ').map((c) => 'n.' + c).join(', ')}, o.opened_at
+       FROM file_opens o JOIN nodes n ON n.id = o.node_id
+      WHERE o.user_id = $1 AND n.deleted_at IS NULL AND NOT n.is_dir
+      ORDER BY o.opened_at DESC LIMIT ${OPENS_KEPT}`,
+    [userId],
+  );
+  const byId = new Map<number, Node & { recentAt: Date }>();
+  for (const n of own) byId.set(n.id, { ...n, recentAt: n.mtime });
+  for (const { opened_at, ...n } of opened) {
+    const known = byId.get(n.id);
+    if (known) {
+      if (opened_at > known.recentAt) known.recentAt = opened_at;
+      continue;
+    }
+    if (n.owner !== userId && !(await access(userId, n))) continue;
+    byId.set(n.id, { ...n, recentAt: opened_at });
+  }
+  return [...byId.values()].sort((a, b) => b.recentAt.getTime() - a.recentAt.getTime() || b.id - a.id).slice(0, 100);
 }
 
 export async function favoriteNodes(userId: string): Promise<Node[]> {

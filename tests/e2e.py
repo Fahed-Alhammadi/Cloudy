@@ -741,6 +741,32 @@ for _ in range(20):
     cursor = pg['next']
     if not cursor: break
 check('photos: pages through files stored together without losing any', sum(n.startswith('same') for n in full) == 7 and paged == full, (full, paged))
+# Recent (2.8): files opened in a viewer move to the top, also files shared with the person; plain downloads (sync,
+# offline copies, backups) don't count, and a file the person can no longer reach leaves.
+s, rec = phc.req('GET', '/api/recent')
+check('recent: newest first, each with the time it is ordered by', s == 200 and len(rec) > 3 and all(r.get('recentAt') for r in rec)
+      and [r['recentAt'] for r in rec] == sorted((r['recentAt'] for r in rec), reverse=True), [(r['name'], r.get('recentAt')) for r in rec][:4])
+last = rec[-1]
+phc.req('GET', f"/api/nodes/{last['id']}/download", raw=True)
+check('recent: a plain download does not move a file', phc.req('GET', '/api/recent')[1][0]['id'] != last['id'])
+s, _ = phc.req('POST', f"/api/nodes/{last['id']}/opened")
+rec = phc.req('GET', '/api/recent')[1]
+check('recent: an opened file moves to the top', s == 204 and rec[0]['id'] == last['id'] and rec[0]['recentAt'] > rec[1]['recentAt'], [r['name'] for r in rec][:3])
+check('home: recent follows the same order', phc.req('GET', '/api/home')[1]['recent'][0]['id'] == last['id'])
+aroot = admin.req('GET', '/api/me')[1]['rootId']
+s, other = admin.req('POST', f'/api/nodes/{aroot}/files', {'name': f'opened-{pho}.txt', 'content': 'hello'})
+check('recent: someone else\'s file can\'t be marked opened without access', phc.req('POST', f"/api/nodes/{other['id']}/opened")[0] == 404)
+s, osh = admin.req('POST', f"/api/nodes/{other['id']}/shares", {'type': 'user', 'shareWith': pho, 'canEdit': False})
+phc.req('POST', f"/api/nodes/{other['id']}/opened")
+rec = phc.req('GET', '/api/recent')[1]
+check('recent: a shared file the person opened is listed', rec[0]['id'] == other['id'] and rec[0]['owner'] == ADMIN, [r['name'] for r in rec][:3])
+check("recent: the owner's own Recent is not affected", all(r['id'] != other['id'] or r['recentAt'] == r['mtime'] for r in admin.req('GET', '/api/recent')[1]))
+admin.req('DELETE', f"/api/shares/{osh['id']}")
+check('recent: a file no longer shared leaves', all(r['id'] != other['id'] for r in phc.req('GET', '/api/recent')[1]))
+check('recent: folders are not remembered', phc.req('POST', f'/api/nodes/{proot}/opened')[0] == 204
+      and all(not r['isDir'] for r in phc.req('GET', '/api/recent')[1]))
+check('recent: opening needs a sign-in', Client().req('POST', f"/api/nodes/{last['id']}/opened")[0] == 401)
+admin.req('DELETE', f"/api/nodes/{other['id']}")
 admin.req('POST', f'/api/admin/users/{pho}/delete', {'adminPassword': ADMIN_PW})
 
 print('== many small files in one request (batch upload)')

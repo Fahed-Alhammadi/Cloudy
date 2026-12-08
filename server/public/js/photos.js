@@ -4,7 +4,7 @@
 import { get, del } from './api.js';
 import { h, icon, toast, showError, navigate, currentView } from './ui.js';
 import { openViewer } from './viewer.js';
-import { downloadItems, userUploadTarget, watchToolbar, shareDialog } from './files.js';
+import { downloadItems, userUploadTarget, watchToolbar, shareDialog, noteOpened } from './files.js';
 import { uploadAll, filesFromInput } from './upload.js';
 import { t, locale } from './i18n.js';
 
@@ -88,7 +88,7 @@ export async function renderPhotos(main, ctx) {
   const groups = h('div', { class: 'photo-days' });
   let lastDay = null;
   const open = (item) => {
-    openViewer(items, items.indexOf(item), { url: nodeUrl, canEdit: false, onSaved: () => ctx.rerender(),
+    openViewer(items, items.indexOf(item), { url: nodeUrl, opened: noteOpened, canEdit: false, onSaved: () => ctx.rerender(),
       share: (node) => () => shareDialog(node, null) }); // Photos lists only the user's own files
   };
   const tile = (item) => {
