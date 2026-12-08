@@ -1593,10 +1593,18 @@ s, ev = bossc.req('GET', f'/api/admin/events?kind=admin&user={boss}&days=1')
 check('changing the rule is a security event', any(e['kind'] == 'admin.security' for e in ev['events']), [e['kind'] for e in ev['events']])
 # Sign-ins and refused sign-ins are recorded; the export never has the password. (After the two-step part: in CI the
 # browser tests and this run share one server, and this refused sign-in can be the one that pauses this address.)
-Client().req('POST', '/api/login', {'user': bob, 'password': 'not-bobs-password-zz9'})
+s0, _ = Client().req('POST', '/api/login', {'user': bob, 'password': 'not-bobs-password-zz9'})
 s, ev = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1')
 kinds = [e['kind'] for e in ev['events']]
-check('security events: a sign-in and a failed one for that user', s == 200 and 'signin' in kinds and 'signin.failed' in kinds, kinds)
+if s0 == 429:
+    # This run's earlier wrong guesses (and the browser tests' in CI) already paused this address: the refusal comes
+    # before the password is checked, and the pause itself is what was recorded.
+    s2, ev2 = bossc.req('GET', '/api/admin/events?kind=signin&days=1')
+    check('security events: a sign-in for that user, and the pause of this address',
+          s == 200 and 'signin' in kinds and s2 == 200 and any(e['kind'] == 'signin.paused' for e in ev2['events']),
+          (kinds, [e['kind'] for e in ev2['events']]))
+else:
+    check('security events: a sign-in and a failed one for that user', s == 200 and 'signin' in kinds and 'signin.failed' in kinds, kinds)
 s, csv, _ = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1&format=csv', raw=True)
 csv = csv.decode()
 check('the CSV export has the events and no password', s == 200 and csv.startswith('at,level,kind') and 'signin.failed' in csv and 'not-bobs-password' not in csv, csv[:200])
