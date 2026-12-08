@@ -909,14 +909,14 @@ async function userDialog(user, groups, rerender) {
       // (an unattended, signed-in browser is not enough): a new administrator, a new password or email address for
       // someone, switching off their two-factor authentication. Everything else is saved straight away.
       const newEmail = !isNew && f.email.value.trim() !== (user.email ?? ''); // a password reset link goes to it
-      const sensitive = isNew ? madeAdmin : madeAdmin || !!f.password.value || f.resetTwoFactor.checked || newEmail;
+      const sensitive = isNew ? madeAdmin : madeAdmin || !!f.password.value || f.resetTwoFactor.checked || f.removePasskeys.checked || newEmail;
       try {
         if (sensitive) {
           let failure = null;
           const confirmed = await withPasswordDialog({
             title: t('Enter your password to confirm'), okLabel: isNew ? t('Create') : t('Save'), label: t('Your own password'),
             intro: h('p', {}, isNew ? t('Creating an administrator needs your own password.')
-              : t('Setting someone’s password or email address, resetting their two-step verification or making them an administrator needs your own password.')),
+              : t('Setting someone’s password or email address, resetting their two-step verification, removing their passkeys or making them an administrator needs your own password.')),
             submit: async (adminPassword) => {
               // A wrong password is this dialog's to show, next to its field. Anything else (a username that is
               // taken, an address that is no email) belongs to the form underneath: close and show it there.

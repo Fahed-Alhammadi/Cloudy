@@ -863,7 +863,7 @@ function renderAppSignIn() {
       h('button', { class: 'btn primary block', type: 'button', onclick: () => back({ error: 'unsupported' }) }, t('Back to the app')));
   }
   const error = h('p', { class: 'error', role: 'alert', hidden: true });
-  const go = async (auto = false) => {
+  const go = async () => {
     btn.disabled = true;
     error.textContent = '';
     error.hidden = true;
@@ -871,23 +871,25 @@ function renderAppSignIn() {
       const options = await post('/api/passkeys/login/options');
       const cred = await getPasskey(options);
       const { code } = await post('/api/passkeys/app', { ...cred, codeChallenge: want.challenge, device: want.device });
-      appCard(h('h2', { class: 'card-title' }, t('Signed in')), h('p', { class: 'card-lead' }, t('Returning to the Cloudy app…')));
-      back({ code });
+      // Some browsers refuse to leave for the app's address without a tap after the passkey prompt: the link is that tap.
+      const to = `${want.redirect}://signin?${new URLSearchParams({ code, state: want.state })}`;
+      appCard(h('h2', { class: 'card-title' }, t('Signed in')), h('p', { class: 'card-lead' }, t('Returning to the Cloudy app…')),
+        h('a', { class: 'btn primary block', href: to }, t('Return to the app')));
+      location.assign(to);
       return;
     } catch (e) {
-      // Cancelled, or the first automatic try that the browser refused without a tap: the button stays for another go.
-      if (!isPasskeyCancel(e) && !auto) { error.textContent = t(e?.message || String(e)); error.hidden = false; }
+      // Cancelled: the button stays for another go.
+      if (!isPasskeyCancel(e)) { error.textContent = t(e?.message || String(e)); error.hidden = false; }
     }
     btn.disabled = false;
   };
   const btn = h('button', { class: 'btn primary block', type: 'button', onclick: () => go() }, icon('key'), t('Sign in with a passkey'));
   appCard(
-    h('p', { class: 'card-lead' }, want.device
-      ? t('Use the passkey for your account on this server to sign in the Cloudy app on {device}.', { device: want.device })
-      : t('Use the passkey for your account on this server to sign in the Cloudy app.')),
+    // Only on a tap (no prompt the moment the page opens), so the line below is read first. The device name comes from
+    // whatever opened this page: it labels the device token, but is not shown here as if the server vouched for it.
+    h('p', { class: 'card-lead' }, t('Use the passkey for your account on this server to sign in the Cloudy app.')),
     btn, error, cancel,
     h('p', { class: 'muted small' }, t('Continue only if you started this sign-in in the Cloudy app.')));
-  go(true);
 }
 
 /** Administration requires two-step verification for this account and it is not on yet. */
