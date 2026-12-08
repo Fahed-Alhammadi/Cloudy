@@ -339,7 +339,7 @@ struct OutgoingView: View {
                     Image(systemName: copied == s.id ? "checkmark" : "doc.on.doc")
                         .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(Color.accentColor)
-                        .frame(width: 40, height: 44).contentShape(Rectangle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(copied == s.id ? Text("Copied") : Text("Copy link"))
@@ -367,7 +367,7 @@ struct OutgoingView: View {
 
     private var more: some View {
         Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Theme.textMuted)
-            .frame(width: 36, height: 44).contentShape(Rectangle())
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     /// The row opens the item: folders and text files push their screen, other files open in the viewer.
@@ -392,6 +392,7 @@ struct OutgoingView: View {
     private func copy(_ s: Share) {
         guard let url = API.shared.publicURL(s) else { return }
         UIPasteboard.general.url = url
+        announce(String(localized: "Link copied"))
         withAnimation { copied = s.id }
         Task {
             try? await Task.sleep(for: .seconds(2))

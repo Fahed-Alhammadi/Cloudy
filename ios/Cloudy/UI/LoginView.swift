@@ -4,6 +4,7 @@ struct LoginView: View {
     @Environment(Session.self) private var session
     @Environment(\.openURL) private var openURL
     @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// The last server (kept in the App Group since the share extension; signing out keeps the address).
     @State private var server = Session.shared.server
     @State private var user = ""
@@ -86,6 +87,7 @@ struct LoginView: View {
                         // signIn() ignores a second tap anyway.
                         .disabled(server.isEmpty || user.isEmpty || password.isEmpty || passkeyBusy)
                         .allowsHitTesting(!busy)
+                        .accessibilityValue(busy ? Text("Connecting") : Text(verbatim: ""))
                         // The second way in: the server's own sign-in page with the passkey of that address.
                         if hasServer {
                             orDivider
@@ -98,6 +100,7 @@ struct LoginView: View {
                             .buttonStyle(.bordered).controlSize(.large).tint(.solidAccent)
                             .disabled(busy)
                             .allowsHitTesting(!passkeyBusy)
+                            .accessibilityValue(passkeyBusy ? Text("Signing in") : Text(verbatim: ""))
                             .transition(.opacity)
                         }
                     }
@@ -149,10 +152,13 @@ struct LoginView: View {
     }
 
     /// One row of the form: its name in front, the field after it.
+    /// At the accessibility text sizes the name goes above the field, so the field keeps the whole width.
     private func field<Field: View>(_ label: LocalizedStringKey, @ViewBuilder _ field: () -> Field) -> some View {
-        HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             Text(label).foregroundStyle(Theme.text)
-                .frame(minWidth: 88, alignment: .leading)
+                .frame(minWidth: typeSize.isAccessibilitySize ? nil : 88, alignment: .leading)
                 .fixedSize()
                 .accessibilityHidden(true) // the field carries the same name
             field()

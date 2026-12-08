@@ -6,6 +6,7 @@ import SwiftUI
 /// them anyway, and what it refuses is shown with the fields it needs.
 struct ShareSheetView: View {
     let node: FileNode
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @State private var shares: [Share]?
     @State private var rules: SharingRules?
@@ -49,6 +50,7 @@ struct ShareSheetView: View {
                     Section {
                         Button {
                             UIPasteboard.general.url = url
+                            announce(String(localized: "Link copied"))
                             withAnimation { copied = first.id }
                         } label: {
                             HStack(spacing: 8) {
@@ -169,13 +171,14 @@ struct ShareSheetView: View {
             if s.type == "group" {
                 Image(systemName: "person.2.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 36, height: 36).background(Circle().fill(Theme.TileColor.gray))
+                    .accessibilityHidden(true) // the row says "Group"
             } else {
                 Avatar(name: s.who, size: 36, userId: s.shareWith, version: s.shareWithAvatar)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(s.type == "group" ? (s.shareWith ?? "") : s.who).foregroundStyle(Theme.text).lineLimit(1)
+                Text(s.type == "group" ? (s.shareWith ?? "") : s.who).foregroundStyle(Theme.text).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 Text(s.type == "group" ? String(localized: "Group") : (s.shareWith ?? ""))
-                    .font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             }
             Spacer(minLength: 8)
             Menu {
@@ -241,6 +244,7 @@ struct ShareSheetView: View {
         HStack(spacing: 12) {
             Button {
                 UIPasteboard.general.url = url
+                announce(String(localized: "Link copied"))
                 withAnimation { copied = s.id }
             } label: {
                 HStack(spacing: 12) {
@@ -295,7 +299,7 @@ struct ShareSheetView: View {
                 if lastDay == nil {
                     Button { setExpiry(s, nil) } label: {
                         Image(systemName: "xmark.circle.fill").font(.body).foregroundStyle(Theme.textSubtle)
-                            .frame(width: 32, height: 44).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(Text("Remove expiry date"))
@@ -440,7 +444,7 @@ struct ShareSheetView: View {
                                                         canEdit: node.isDir && d.uploads)
                 withAnimation { draft = nil }
                 await load()
-                if let url = API.shared.publicURL(s) { UIPasteboard.general.url = url; withAnimation { copied = s.id } }
+                if let url = API.shared.publicURL(s) { UIPasteboard.general.url = url; announce(String(localized: "Link copied")); withAnimation { copied = s.id } }
             } catch let e as APIError where e.status == 400 {
                 // A rule this sheet didn't know about (an older server, or changed meanwhile): the fields it asks for.
                 var next = d
@@ -542,6 +546,7 @@ struct AddPeopleView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "person.2.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                                     .frame(width: 36, height: 36).background(Circle().fill(Theme.TileColor.gray))
+                                    .accessibilityHidden(true) // the row says "Group"
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(g.id).foregroundStyle(Theme.text)
                                     Text("Group").font(.subheadline).foregroundStyle(Theme.textMuted)

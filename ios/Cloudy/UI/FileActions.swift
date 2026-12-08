@@ -345,7 +345,7 @@ private struct FileActionsModifier: ViewModifier {
                         .frame(maxWidth: 280)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .shadow(color: .black.opacity(0.12), radius: 20, y: 8)
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                        .transition(.motion(.scale(scale: 0.9).combined(with: .opacity)))
                     }
                 }
                 .animation(.snappy(duration: 0.25), value: actions.downloading?.id)
@@ -398,7 +398,7 @@ private struct SelectionModifier: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if actions.selecting {
                     SelectionBar(actions: actions, chosen: chosen, modifiable: modifiable)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.motion(.move(edge: .bottom).combined(with: .opacity)))
                 }
             }
             .toolbar(actions.selecting ? .hidden : .automatic, for: .tabBar)
@@ -486,9 +486,9 @@ struct ActionsButton: View {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(circle ? Theme.text : Theme.textMuted)
-                .frame(width: circle ? 30 : 36, height: circle ? 30 : 44)
+                .frame(width: circle ? 30 : 44, height: circle ? 30 : 44)
                 .background { if circle { Circle().fill(.regularMaterial) } }
-                .frame(width: circle ? 44 : 36, height: 44) // 44 pt touch target around the small grid circle
+                .frame(width: 44, height: 44) // 44 pt touch target (HIG), also around the small grid circle
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -638,14 +638,14 @@ struct FileTile: View {
                 Circle().strokeBorder(isSelected ? Color.white : CloudyColor.controlBorder, lineWidth: isSelected ? 2 : 1.5)
                 if isSelected {
                     Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white)
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .transition(.motion(.scale(scale: 0.4).combined(with: .opacity)))
                 }
             }
             .frame(width: 26, height: 26)
             .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .transition(.scale(scale: 0.5).combined(with: .opacity))
+            .transition(.motion(.scale(scale: 0.5).combined(with: .opacity)))
         } else {
             ActionsButton(node: node, actions: actions, circle: true)
                 .frame(width: 30, height: 30) // the button's 44 pt touch area reaches past the corner
