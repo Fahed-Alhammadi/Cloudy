@@ -11,6 +11,12 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.8.1 (2026-12-08)
+
+**Library updates only.** Nothing to do before updating.
+
+- The email library (nodemailer) is updated to 10.6.3. Nothing else changes for users or administrators.
+
 ## 2.8.0 (2026-12-08)
 
 **Recent shows the files you open.** Nothing to do before updating.

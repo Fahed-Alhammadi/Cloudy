@@ -1,6 +1,1 @@
-• Recent now shows the files you open, not only the ones you add or change (server 2.8+).
-• Sign in with a passkey (server 2.7+, HTTPS). A passkey also counts as two-step sign-in.
-• A new look: Home, Files, Photos, Shared and More, a new icon, and light, dark or system theme.
-• Photos shows every picture and video by date (server 2.6+).
-• Transfers: pause, resume, cancel and retry uploads.
-• Shared has With you, By you and Links; a new sharing sheet.
+• Updated app components (Kotlin, Jetpack Compose, biometric sign-in) for smoother, more reliable use.
