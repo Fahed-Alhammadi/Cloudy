@@ -64,8 +64,12 @@ final class PasskeySignIn: NSObject, ASWebAuthenticationPresentationContextProvi
     /// was cancelled.
     private func open(_ url: URL) async throws -> URL? {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<URL?, Error>) in
+            // Resumed once: a session that fails to start may still call its completion handler.
+            var resumed = false
             let finished: (URL?, Error?) -> Void = { [weak self] answer, error in
                 self?.session = nil
+                guard !resumed else { return }
+                resumed = true
                 if let answer { done.resume(returning: answer) }
                 else if let e = error as? ASWebAuthenticationSessionError, e.code == .canceledLogin { done.resume(returning: nil) }
                 else { done.resume(throwing: error ?? Failure.invalidAnswer) }
@@ -81,7 +85,8 @@ final class PasskeySignIn: NSObject, ASWebAuthenticationPresentationContextProvi
             // "Cloudy wants to use … to sign in" question. Passkeys are offered there all the same: they aren't cookies.
             session.prefersEphemeralWebBrowserSession = true
             self.session = session
-            if !session.start() {
+            if !session.start(), !resumed {
+                resumed = true
                 self.session = nil
                 done.resume(throwing: APIError(status: 0, message: String(localized: "Couldn't open the sign-in page. Try again.")))
             }

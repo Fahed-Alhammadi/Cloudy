@@ -157,9 +157,10 @@ fun LoginScreen() {
         }
     }
 
-    fun forgetAttempt() { pkServer = null; pkVerifier = null; pkState = null; PasskeySignIn.started = "" }
+    fun forgetAttempt() { pkServer = null; pkVerifier = null; pkState = null; PasskeySignIn.forget(context) }
 
     fun passkey() {
+        if (locked) return // a second tap while the first is under way
         val url = serverUrl()
         // The page needs a secure address for passkeys anyway, and the device token comes back over this connection.
         // Debug builds allow http:// so the flow can be tried against a local test server.
@@ -171,8 +172,9 @@ fun LoginScreen() {
         error = null
         scope.launch {
             try {
-                val options = retryingConnection { Services.api.authOptions(url) }
-                if (!options.appPasskeys) {
+                // A server before 2.7 has no /api/auth/options (or no appPasskeys in it).
+                val options = try { retryingConnection { Services.api.authOptions(url) } } catch (e: ApiException) { if (e.status == 404) null else throw e }
+                if (options?.appPasskeys != true) {
                     error = context.getString(R.string.login_passkey_old_server)
                     return@launch
                 }
@@ -181,7 +183,7 @@ fun LoginScreen() {
                 pkServer = url
                 pkVerifier = start.verifier
                 pkState = start.state
-                PasskeySignIn.started = start.state
+                PasskeySignIn.begin(context, start.state)
                 if (!PasskeySignIn.open(context, PasskeySignIn.pageUrl(url, start, device))) {
                     forgetAttempt()
                     error = context.getString(R.string.login_passkey_no_browser)
@@ -208,8 +210,9 @@ fun LoginScreen() {
             !code.isNullOrEmpty() -> {
                 pkBusy = true
                 error = null
-                scope.launch {
-                    // Not retried: the server drops the code at its first use.
+                // Not retried: the server drops the code at its first use. In the app's scope, so turning the phone
+                // while the code is swapped can't cancel it halfway (the code would be used up and the token lost).
+                Services.appScope.launch {
                     try {
                         signedIn(url, Services.api.exchangeCode(url, code, verifier, device))
                     } catch (e: ApiException) {
@@ -331,6 +334,11 @@ fun LoginScreen() {
                             Icon(Icons.Outlined.Key, null, Modifier.size(20.dp))
                             Text(stringResource(R.string.login_passkey), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
                         }
+                    }
+                    // The page's window can close without the app noticing (a window on a Chromebook or a desktop):
+                    // a way out of the waiting form.
+                    if (waiting && !pkBusy) {
+                        TextButton(onClick = ::forgetAttempt, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.cancel)) }
                     }
                 }
                 // Password reset by email happens on the web (the link in the email opens the browser anyway).
