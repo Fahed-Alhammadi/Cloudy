@@ -237,9 +237,10 @@ export function registerAdmin(r: Router, admin: Wrap) {
   // ---- security
   r.get('/api/admin/security', admin(async ({ res }) => {
     const n = await one<{ users: number; withTwoStep: number; admins: number; adminsWithTwoStep: number }>(
-      `SELECT count(*)::int AS users, count(*) FILTER (WHERE totp_enabled)::int AS "withTwoStep",
-              count(*) FILTER (WHERE is_admin)::int AS admins, count(*) FILTER (WHERE is_admin AND totp_enabled)::int AS "adminsWithTwoStep"
-         FROM users WHERE NOT disabled`);
+      `SELECT count(*)::int AS users, count(*) FILTER (WHERE two)::int AS "withTwoStep",
+              count(*) FILTER (WHERE is_admin)::int AS admins, count(*) FILTER (WHERE is_admin AND two)::int AS "adminsWithTwoStep"
+         FROM (SELECT is_admin, totp_enabled OR EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = users.id) AS two
+                 FROM users WHERE NOT disabled) a`);
     json(res, {
       policy: securityPolicy(), counts: n,
       // Built in (auth.ts), shown read-only.
@@ -251,8 +252,8 @@ export function registerAdmin(r: Router, admin: Wrap) {
   r.put('/api/admin/security', admin(async ({ req, res }, me) => {
     const b = await readJson(req);
     // The administrator turning the rule on would be locked to the setup page at once: they set it up first.
-    if (b.requireTwoStep && b.requireTwoStep !== 'off' && !me.totp_enabled) {
-      throw new HttpError(409, 'Turn on two-step verification for your own account first (Settings → Security)');
+    if (b.requireTwoStep && b.requireTwoStep !== 'off' && !me.totp_enabled && !me.has_passkey) {
+      throw new HttpError(409, 'Turn on two-step verification or add a passkey for your own account first (Settings → Security)');
     }
     await requirePassword(req, me.id, b.adminPassword);
     const before = securityPolicy().requireTwoStep;

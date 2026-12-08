@@ -1,8 +1,11 @@
 // Passkeys: passwordless browser login and per-user passkey management.
 import type { Router, Ctx } from '../http.ts';
 import { json, noContent, readJson, numId, HttpError, clientNet } from '../http.ts';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { q, one } from '../db.ts';
-import { loginWithPasskey, createSession, passkeyUserHandle, requirePassword } from '../auth.ts';
+import { loginWithPasskey, createSession, passkeyUserHandle, requirePassword, newToken, getUser, createAppToken } from '../auth.ts';
+import { needsTwoStep } from '../policy.ts';
+import { rootOf } from '../files.ts';
 import type { User } from '../auth.ts';
 import { userJson } from '../users.ts';
 import { ALGORITHMS, newChallenge, relyingParty, verifyRegistration } from '../webauthn.ts';
@@ -27,6 +30,30 @@ function allowOptions(key: string): boolean {
   return true;
 }
 
+// ---- Passkey sign-in for the phone apps (server 2.7+)
+// iOS and Android let an app use passkeys only for web addresses written into the app itself, which a self-hosted server
+// can't be. So the app opens /app-signin of the server in the system's sign-in sheet (ASWebAuthenticationSession,
+// Custom Tabs), the person signs in there with the passkey, and the page hands the app a one-time code through the
+// app's own address (io.cloudy.app://signin?code=…). The app swaps it for a device token with POST /api/auth/code. The
+// code is bound to a PKCE challenge (RFC 7636, S256) the app made: only the app that started the sign-in holds the
+// verifier, so a code caught by another app on the phone is useless. Codes live 2 minutes, in memory, once.
+interface AppCode { userId: string; challenge: string; device: string; expires: number }
+const appCodes = new Map<string, AppCode>();
+const APP_CODE_MS = 120_000;
+const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/; // base64url SHA-256
+const VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/; // RFC 7636 §4.1
+
+function dropOldCodes(): void {
+  const now = Date.now();
+  for (const [k, v] of appCodes) if (v.expires < now) appCodes.delete(k);
+  while (appCodes.size > 1000) appCodes.delete(appCodes.keys().next().value!);
+}
+
+function sameText(a: string, b: string): boolean {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export function registerPasskeys(r: Router, authed: (h: Authed) => (ctx: Ctx) => Promise<void>) {
   // Sign-in: options for navigator.credentials.get(). No allowCredentials — the browser offers
   // the passkeys it has for this site (discoverable credentials), so no username is needed.
@@ -40,6 +67,40 @@ export function registerPasskeys(r: Router, authed: (h: Authed) => (ctx: Ctx) =>
     await createSession(req, res, user.id);
     logEvent({ kind: 'signin', actor: user.id, detail: `Web · passkey · ${browserName(req.headers['user-agent'])}`, req });
     json(res, await userJson(user));
+  });
+
+  // The app sign-in page: the passkey is checked like a browser sign-in, but no browser session is made: the answer
+  // is a one-time code for the app that opened the page.
+  r.post('/api/passkeys/app', async ({ req, res }) => {
+    const b = await readJson(req);
+    const challenge = String(b.codeChallenge ?? '');
+    if (!CHALLENGE_RE.test(challenge)) throw new HttpError(400, 'This sign-in link is not valid. Start again from the Cloudy app.');
+    const user = await loginWithPasskey(req, b);
+    dropOldCodes();
+    const code = newToken(32);
+    const device = String(b.device ?? '').trim().slice(0, 60) || 'Mobile device';
+    appCodes.set(code, { userId: user.id, challenge, device, expires: Date.now() + APP_CODE_MS });
+    json(res, { code });
+  });
+
+  // The app swaps the code (+ the PKCE verifier) for a device token: same answer as POST /api/auth/token.
+  r.post('/api/auth/code', async ({ req, res }) => {
+    const b = await readJson(req, 16 * 1024);
+    const code = String(b.code ?? '');
+    const entry = appCodes.get(code);
+    appCodes.delete(code); // once, also after a wrong verifier
+    const verifier = String(b.verifier ?? '');
+    if (!entry || entry.expires < Date.now() || !VERIFIER_RE.test(verifier)
+      || !sameText(createHash('sha256').update(verifier).digest('base64url'), entry.challenge)) {
+      throw new HttpError(400, 'This sign-in has expired. Try again.');
+    }
+    const user = await getUser(entry.userId);
+    if (!user || user.disabled) throw new HttpError(401, 'Invalid username or password');
+    if (needsTwoStep(user)) throw new HttpError(403, 'Set up two-step verification on the web first', { twoStepRequired: true });
+    const device = String(b.deviceName ?? '').trim().slice(0, 60) || entry.device;
+    logEvent({ kind: 'signin', actor: user.id, detail: `App · ${device} · passkey`, req });
+    const token = await createAppToken(user.id, `App: ${device}`);
+    json(res, { token, user: { ...(await userJson(user)), rootId: (await rootOf(user.id)).id } }, 201);
   });
 
   // Registration: options for navigator.credentials.create(); adding a sign-in method needs the password.

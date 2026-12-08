@@ -17,6 +17,7 @@ on:
       - 'docker-compose.yml'
       - '.env.example'
       - 'tests/e2e.py'
+      - 'tests/passkeys.mjs'
       - 'tests/web/**'
       - 'tests/docker_smoke.sh'
       - 'scripts/version.py'
@@ -68,6 +69,9 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
           node run.mjs http://localhost:8080 admin ci-admin-password
+      # Passkeys with a software authenticator, the phone apps' passkey sign-in and the two-step rule (before e2e too).
+      - name: Passkey tests
+        run: node tests/passkeys.mjs http://localhost:8080 admin ci-admin-password
       - name: End-to-end tests
         run: |
           # The email tests run a fake SMTP server on this machine; the container reaches it via its network gateway.

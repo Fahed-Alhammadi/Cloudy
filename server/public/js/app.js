@@ -2,7 +2,7 @@
 import { get, post, patch } from './api.js';
 import { h, icon, avatar, isolate, showError, showMenu, closeMenu, formatSize, navigate, currentView, modal, toast, confirmDialog, setLeaveGuard, mayLeave } from './ui.js';
 import { renderFolder, addMenu, renderHome, renderRecent, renderFavorites, renderSharedIn, renderSharedOut, renderSharedLinks, renderSearch, renderTrash, placeOf, restorePlace } from './files.js';
-import { renderSettings, turnOnTwoStep } from './settings.js';
+import { renderSettings, turnOnTwoStep, addPasskey } from './settings.js';
 import { renderAdmin, ADMIN_PAGES } from './admin.js';
 import { renderPhotos } from './photos.js';
 import { passkeysSupported, passkeyAutofillAvailable, getPasskey, isPasskeyCancel } from './passkey.js';
@@ -290,6 +290,9 @@ function renderLogin(message, notice = false, keep = {}) {
         if (err.body?.twoFactor && codeField.hidden) {
           codeField.hidden = false;
           code.focus();
+        } else if (err.body?.passkeyRequired) {
+          error.textContent = t(err.message);
+          if (passkeyBtn) passkeyBtn.focus();
         } else {
           error.textContent = t(err.message);
           if (!codeField.hidden) code.select();
@@ -809,7 +812,9 @@ const resetToken = location.pathname === '/reset' ? /^#([\w-]+)$/.exec(location.
 // still shows: creating the account signs in as the new person.
 const inviteToken = location.pathname === '/invite' ? (/^#([\w-]+)$/.exec(location.hash)?.[1] ?? keptInvite()) : null;
 if (location.pathname === '/invite' && !inviteToken) history.replaceState(null, '', '/');
-if (resetToken) {
+if (location.pathname === '/app-signin') {
+  renderAppSignIn();
+} else if (resetToken) {
   history.replaceState(null, '', '/reset');
   renderReset(resetToken);
 } else if (inviteToken) {
@@ -830,6 +835,61 @@ function start() {
   });
 }
 
+// ---------------------------------------------------------------- passkey sign-in for the phone apps
+// The Cloudy app opens /app-signin?challenge=…&state=…&redirect=io.cloudy.app&device=… in the system's sign-in sheet:
+// phones let apps use passkeys only for addresses built into the app, so the passkey is used here, on the server's own
+// address. The answer goes back to the app through its own address, as a one-time code only that app can use (it
+// holds the PKCE verifier). Nothing is signed in in this browser. Only the Cloudy apps' addresses are allowed.
+function renderAppSignIn() {
+  const APP_SCHEMES = ['io.cloudy.app', 'io.cloudy.app.debug']; // (a function: the page starts before later top-level lines run)
+  const p = new URLSearchParams(location.search);
+  const want = { challenge: p.get('challenge') ?? '', state: p.get('state') ?? '', redirect: p.get('redirect') ?? '', device: (p.get('device') ?? '').slice(0, 60) };
+  document.title = t('Sign in to the Cloudy app – Cloudy');
+  const valid = APP_SCHEMES.includes(want.redirect) && /^[\w-]{43}$/.test(want.challenge) && /^[\w-]{16,128}$/.test(want.state);
+  const back = (q) => location.assign(`${want.redirect}://signin?${new URLSearchParams({ ...q, state: want.state })}`);
+  const appCard = (...kids) => {
+    app.replaceChildren(h('main', { class: 'login' }, loginHero(t('Sign in to the Cloudy app')), h('div', { class: 'login-card' }, ...kids.filter(Boolean))));
+  };
+  if (!valid) {
+    return appCard(h('h2', { class: 'card-title', role: 'alert' }, t('This sign-in link is not valid')),
+      h('p', { class: 'card-lead' }, t('Start again from the Cloudy app.')));
+  }
+  const cancel = h('button', { class: 'btn ghost block', type: 'button', onclick: () => back({ error: 'cancelled' }) }, t('Cancel'));
+  if (!passkeysSupported() || ipAddressHost()) {
+    return appCard(h('h2', { class: 'card-title', role: 'alert' }, t('Passkeys can’t be used here')),
+      h('p', { class: 'card-lead' }, ipAddressHost()
+        ? t('Passkeys need the server’s name (for example cloud.example.com), not an IP address. Sign in with your password in the app.')
+        : t('Passkeys need HTTPS and a recent system. Sign in with your password in the app.')),
+      h('button', { class: 'btn primary block', type: 'button', onclick: () => back({ error: 'unsupported' }) }, t('Back to the app')));
+  }
+  const error = h('p', { class: 'error', role: 'alert', hidden: true });
+  const go = async (auto = false) => {
+    btn.disabled = true;
+    error.textContent = '';
+    error.hidden = true;
+    try {
+      const options = await post('/api/passkeys/login/options');
+      const cred = await getPasskey(options);
+      const { code } = await post('/api/passkeys/app', { ...cred, codeChallenge: want.challenge, device: want.device });
+      appCard(h('h2', { class: 'card-title' }, t('Signed in')), h('p', { class: 'card-lead' }, t('Returning to the Cloudy app…')));
+      back({ code });
+      return;
+    } catch (e) {
+      // Cancelled, or the first automatic try that the browser refused without a tap: the button stays for another go.
+      if (!isPasskeyCancel(e) && !auto) { error.textContent = t(e?.message || String(e)); error.hidden = false; }
+    }
+    btn.disabled = false;
+  };
+  const btn = h('button', { class: 'btn primary block', type: 'button', onclick: () => go() }, icon('key'), t('Sign in with a passkey'));
+  appCard(
+    h('p', { class: 'card-lead' }, want.device
+      ? t('Use the passkey for your account on this server to sign in the Cloudy app on {device}.', { device: want.device })
+      : t('Use the passkey for your account on this server to sign in the Cloudy app.')),
+    btn, error, cancel,
+    h('p', { class: 'muted small' }, t('Continue only if you started this sign-in in the Cloudy app.')));
+  go(true);
+}
+
 /** Administration requires two-step verification for this account and it is not on yet. */
 function renderTwoStepRequired() {
   document.title = t('Set up two-step verification – Cloudy');
@@ -844,11 +904,24 @@ function renderTwoStepRequired() {
     } catch (e) { showError(e); }
     setUp.disabled = false;
   } }, icon('lock'), t('Set up two-step verification'));
+  // A passkey counts as two-step sign-in as well (it needs the device and Face ID, a fingerprint or a PIN).
+  const passkey = passkeysSupported() && !ipAddressHost() && h('button', { class: 'btn block', type: 'button', onclick: async () => {
+    passkey.disabled = true;
+    try {
+      if (await addPasskey()) {
+        toast(t('Passkey added'));
+        await refreshMe();
+        return;
+      }
+    } catch (e) { showError(e); }
+    passkey.disabled = false;
+  } }, icon('key'), t('Add a passkey instead'));
   authCard(
     h('h2', { class: 'card-title' }, t('Set up two-step verification')),
-    h('p', { class: 'card-lead' }, t('The administrator of this server asks {name} to sign in with a code from an authenticator app as well as the password. It takes a minute: you need the app on your phone.',
+    h('p', { class: 'card-lead' }, t('The administrator of this server asks {name} to sign in with a code from an authenticator app as well as the password, or with a passkey. It takes a minute.',
       { name: ctx.me.displayName || ctx.me.id })),
     setUp,
+    passkey || null,
     h('button', { class: 'btn ghost block', type: 'button', onclick: logOut }, icon('logout'), t('Log out')));
 }
 

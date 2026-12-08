@@ -233,7 +233,8 @@ export async function expirePasswordResets(): Promise<void> {
 export function registerMail(r: Router, authed: Wrap, admin: Wrap) {
   // What the login page offers (no account information).
   r.get('/api/auth/options', async ({ res }) => {
-    json(res, { passwordReset: await mailEnabled() });
+    // appPasskeys: the phone apps may offer "Sign in with a passkey" (/app-signin + POST /api/auth/code, server 2.7+).
+    json(res, { passwordReset: await mailEnabled(), appPasskeys: true });
   });
 
   // Step 1: always answers 204, whether or not the account exists, so it can't be used to find accounts.
