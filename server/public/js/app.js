@@ -878,8 +878,13 @@ function renderAppSignIn() {
       location.assign(to);
       return;
     } catch (e) {
-      // Cancelled: the button stays for another go.
-      if (!isPasskeyCancel(e)) { error.textContent = t(e?.message || String(e)); error.hidden = false; }
+      // Cancelled: the button stays for another go. The server's answers have a status and are shown as they are; what
+      // the browser itself reports (no screen lock, no passkey manager: "An unknown error occurred while talking to the
+      // credential manager") gets a line people can act on.
+      if (!isPasskeyCancel(e)) {
+        error.textContent = e?.status ? t(e.message) : t('This device couldn’t use a passkey here. Check that it has a screen lock and your passkey, or sign in with your password in the app.');
+        error.hidden = false;
+      }
     }
     btn.disabled = false;
   };
