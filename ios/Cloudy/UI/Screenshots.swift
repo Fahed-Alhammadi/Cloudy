@@ -11,7 +11,7 @@ import UIKit
 /// through the app for the App Store preview video; screens follow it via `.tour` notifications.
 /// `CLOUDY_SCRIPT` = `<seconds>:<step>;…` plays any steps, to look at states and motion without tapping:
 /// `tab:<n>`, `folder:<id>:<name>` and `text:<id>:<name>` (on the Files tab), `route:favorites|recent` (Home's "See
-/// All" lists), `settings` (the More tab), `route:account|trash|offline|backup|about|devices|password|server|appearance|applock|transfers`
+/// All" lists), `settings` (the More tab), `route:account|trash|offline|backup|about|whatsnew|license|devices|password|server|appearance|applock|transfers`
 /// (that screen on the More tab), `close` (More back to its first screen), `shared:with|by|links` (the Shared tab's side),
 /// `search:<text>` (Home's search field), `pop` (every stack back to its first screen),
 /// `pin:<name>` and `unpin:<name>` (makes the top folder's file or folder of that name available offline, or removes
@@ -191,6 +191,7 @@ enum Screenshots {
             case "route":
                 // Account, and what is reached through it, are screens of the More tab; Recent and Favorites of Home.
                 let inMore: [String: [Route]] = ["account": [.account], "trash": [.trash], "offline": [.offline], "backup": [.backup], "about": [.about],
+                                                 "whatsnew": [.about, .whatsNew], "license": [.about, .license],
                                                  "devices": [.account, .devices], "password": [.account, .password], "server": [.server],
                                                  "appearance": [.appearance], "applock": [.appLock],
                                                  "transfers": [.transfers]]

@@ -15,6 +15,9 @@ enum Route: Hashable {
     case devices
     case password
     case about
+    /// About → What's new (the installed version's release notes) and Software license.
+    case whatsNew
+    case license
     /// Home → "See All" under Recent / Favorites.
     case recent
     case favorites
@@ -87,6 +90,8 @@ extension View {
             case .devices: DevicesView()
             case .password: ChangePasswordView()
             case .about: AboutView()
+            case .whatsNew: WhatsNewView()
+            case .license: LicenseView()
             case .recent: NodeListView(kind: .recent)
             case .favorites: NodeListView(kind: .favorites)
             case .server: ServerConnectionView()

@@ -146,7 +146,7 @@ boot deleted device"), so it can no longer be started to sign out; only `sudo rm
 `~/Library/Developer/CoreSimulator/Devices/` may remove it then.
 Looking at states and motion without tapping (all in `Cloudy/UI/Screenshots.swift`): `SIMCTL_CHILD_CLOUDY_SCRIPT=<seconds>:<step>;…`
 plays steps such as `tab:1`, `folder:<id>:<name>` (in Files), `route:favorites` / `route:recent` (Home's "See All" lists),
-`settings` (the More tab) and `route:account` (or `trash`, `offline`, `backup`, `about`, `devices`, `password`, `server`,
+`settings` (the More tab) and `route:account` (or `trash`, `offline`, `backup`, `about`, `whatsnew`, `license`, `devices`, `password`, `server`,
 `appearance`, `applock`, `transfers`: that screen on the More tab), `close` (More back to its first screen), `shared:by` (or `with`,
 `links`: the Shared tab's side), `add` (the "+" sheet of the folder on screen), `open:<name>` (opens that file of the top folder
 in Cloudy's viewer), `actions` (the viewer's ⋯ sheet), `share:<name>` (the sharing sheet of that item of the top folder),

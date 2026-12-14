@@ -8,8 +8,8 @@ options:
   developmentLanguage: en
 settings:
   base:
-    MARKETING_VERSION: "1.27.0"
-    CURRENT_PROJECT_VERSION: "32"
+    MARKETING_VERSION: "1.28.0"
+    CURRENT_PROJECT_VERSION: "33"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: "JEXQBK3SQ5"          # your Apple Team ID (or pick the team in Xcode → Signing & Capabilities)
     CODE_SIGN_STYLE: Automatic
@@ -19,6 +19,13 @@ targets:
     platform: iOS
     sources:
       - path: Cloudy
+      # About → What's new and Software license show these files themselves (never a second copy of the text):
+      # the App Store notes as whatsnew/en-US.txt, and the repository's LICENSE.
+      - path: whatsnew
+        type: folder
+        buildPhase: resources
+      - path: ../LICENSE
+        buildPhase: resources
     dependencies:
       - target: CloudyShare
         embed: true
