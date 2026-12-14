@@ -1,1 +1,3 @@
+• A new About Cloudy screen: tap the version to copy it, and read what's new, the software license and third-party licenses right in the app.
+• Recent now shows the files you open, not only the ones you add or change (needs server 2.8 or later).
 • Updated app components (Kotlin, Jetpack Compose, biometric sign-in) for smoother, more reliable use.

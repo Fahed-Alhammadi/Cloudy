@@ -24,8 +24,8 @@ android {
         applicationId = "io.cloudy.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 53
-        versionName = "1.28.1"
+        versionCode = 54
+        versionName = "1.29.0"
     }
 
     signingConfigs {
@@ -63,6 +63,30 @@ android {
     androidResources {
         localeFilters += listOf("en")
     }
+}
+
+// About Cloudy → What's new and Software license show the store notes (android/whatsnew) and the repository's LICENSE,
+// copied into the app's assets at build time (assets/about/), so neither text is kept twice.
+abstract class AboutAssets : DefaultTask() {
+    @get:InputFiles abstract val sources: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val dir = outputDir.get().asFile.resolve("about")
+        dir.deleteRecursively()
+        dir.mkdirs()
+        sources.forEach { it.copyTo(dir.resolve(it.name), overwrite = true) }
+    }
+}
+
+val aboutAssets = tasks.register<AboutAssets>("aboutAssets") {
+    sources.from(rootProject.file("../LICENSE"), rootProject.file("whatsnew/whatsnew-en-US"))
+    outputDir.set(layout.buildDirectory.dir("generated/aboutAssets"))
+}
+
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(aboutAssets, AboutAssets::outputDir) }
 }
 
 // AGP 9 compiles Kotlin itself (built-in Kotlin): no org.jetbrains.kotlin.android plugin, options live here.

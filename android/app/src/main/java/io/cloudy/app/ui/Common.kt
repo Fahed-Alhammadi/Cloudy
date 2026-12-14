@@ -542,7 +542,7 @@ fun PasswordField(
 }
 
 // Links shown in the app (same targets as the iPhone app).
-const val HELP_URL = "https://github.com/Fahed-Alhammadi/Cloudy#readme"
+const val HELP_URL = "https://fahed-alhammadi.github.io/Cloudy/support.html"
 const val INSTALL_URL = "https://github.com/Fahed-Alhammadi/Cloudy#install"
 const val FEEDBACK_URL = "https://github.com/Fahed-Alhammadi/Cloudy/issues"
 

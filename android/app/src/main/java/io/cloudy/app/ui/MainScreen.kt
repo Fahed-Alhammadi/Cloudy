@@ -272,6 +272,9 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
                 composable("devices") { DevicesScreen(nav) }
                 composable("password") { ChangePasswordScreen(nav) }
                 composable("about") { AboutScreen(nav) }
+                composable("about/whatsnew") { WhatsNewScreen(nav) }
+                composable("about/license") { SoftwareLicenseScreen(nav) }
+                composable("about/thirdparty") { ThirdPartyLicensesScreen(nav) }
                 composable("transfers") { TransfersScreen(nav) }
             }
         }

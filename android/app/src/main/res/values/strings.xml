@@ -240,7 +240,7 @@
     <string name="show_password">Show password</string>
     <string name="hide_password">Hide password</string>
     <string name="login_no_server">Don\'t have a server yet?</string>
-    <string name="help">Help</string>
+    <string name="help">Help and documentation</string>
     <string name="send_feedback">Send feedback</string>
     <string name="rate_app">Rate Cloudy</string>
     <string name="try_again">Try again</string>
@@ -273,11 +273,24 @@
     <string name="picture_unsupported">This server can\'t store profile pictures yet. Ask its operator to update Cloudy.</string>
     <string name="about">About Cloudy</string>
     <string name="about_summary">Help, feedback and version</string>
-    <string name="website">Website</string>
+    <string name="website">Official website</string>
     <string name="privacy_policy">Privacy policy</string>
-    <!-- Same line as the README's footer. -->
-    <string name="copyright">© 2026 Fahed Alhammadi. All rights reserved.</string>
-    <string name="license_note">Open source under the MIT License.</string>
+    <string name="developed_by">Developed by Fahed Alhammadi</string>
+    <string name="copied">Copied</string>
+    <string name="copy">Copy</string>
+    <string name="version_copied">Version copied</string>
+    <string name="about_support">Support</string>
+    <string name="about_project">Project</string>
+    <string name="about_legal">Legal</string>
+    <string name="source_code">Source code</string>
+    <string name="whats_new">What\'s new</string>
+    <string name="software_license">Software license</string>
+    <string name="third_party_licenses">Third-party licenses</string>
+    <string name="third_party_intro">Cloudy uses these libraries. Their licenses ask for this notice.</string>
+    <string name="apache_license">Apache License 2.0</string>
+    <string name="google_play_terms">Google Play services terms</string>
+    <!-- The About screen's footer; the year is filled in when the screen is shown. -->
+    <string name="footer_copyright">© %1$d Fahed Alhammadi</string>
     <!-- 2026-12 redesign: Home · Files · Photos · Shared · More -->
     <string name="tab_home">Home</string>
     <string name="tab_photos">Photos</string>
