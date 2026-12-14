@@ -291,13 +291,21 @@ dialog.sheet .txt small { font: var(--type-metadata); color: var(--c-text-muted)
 .set .r .txt small { display: block; font: var(--type-metadata); color: var(--c-text-muted); margin-top: 2px; }
 .set label.r { cursor: pointer; }
 .narrow { width: min(560px, 100%); align-self: center; display: flex; flex-direction: column; gap: 16px; }
-.brand-panel { position: relative; overflow: hidden; border-radius: var(--radius-card); background: #0B1120; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 24px 24px; border: 1px solid var(--c-border); }
+.brand-panel { position: relative; overflow: hidden; border-radius: 24px; background: #0B1120; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 20px 24px 18px; border: 1px solid var(--c-border); text-align: center; }
 .brand-panel .motif { position: absolute; right: -60px; top: 10px; width: 380px; opacity: .05; }
 .brand-panel .motif.b { left: -90px; right: auto; top: auto; bottom: -70px; width: 260px; }
-.brand-panel img.tile { width: 72px; height: 72px; border-radius: 16px; box-shadow: 0 6px 16px rgba(0,0,0,.35); position: relative; }
-.brand-panel h2 { margin-top: 6px; font: 700 26px/32px var(--font-ui); letter-spacing: -0.01em; position: relative; }
-.brand-panel p { color: #CBD5E1; position: relative; }
-.brand-panel .pill-v { position: relative; margin-top: 4px; font: 600 12px/16px var(--font-ui); color: #0B1120; background: #93C5FD; padding: 4px 10px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.brand-panel img.tile { width: 56px; height: 56px; border-radius: 13px; box-shadow: 0 6px 16px rgba(0,0,0,.35); position: relative; }
+.brand-panel h2 { margin-top: 4px; font: 700 24px/30px var(--font-ui); letter-spacing: -0.01em; position: relative; }
+.brand-panel p { color: #CBD5E1; position: relative; font: var(--type-metadata); }
+.brand-panel .pill-v { position: relative; margin-top: 2px; font: 600 12px/16px var(--font-ui); color: #0B1120; background: #93C5FD; padding: 6px 12px; min-height: 28px; border: 0; border-radius: 999px; font-variant-numeric: tabular-nums; cursor: copy; }
+.brand-panel .pill-v:hover { background: #BFDBFE; }
+.brand-panel .pill-v:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.about .grp-t, .about .foot-note { margin-left: 2px; }
+.lrow .detail { color: var(--c-text-muted); font: var(--type-metadata); }
+.legal .back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
+.legal h2 { font: 600 20px/28px var(--font-ui); }
+.legal pre { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--c-text); max-height: none; }
+.legal .pad { padding: 16px; }
 .lrow { display: flex; align-items: center; gap: 12px; padding: 11px 16px; border: 0; border-bottom: 1px solid var(--c-border); width: 100%; background: none; text-align: left; cursor: pointer; }
 .lrow:last-child { border-bottom: 0; }
 .lrow:hover { background: var(--c-elevated); }

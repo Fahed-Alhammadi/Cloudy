@@ -22,6 +22,8 @@ const ui = {
   transfers: 'all', // all | active | waiting | failed | done
   conflict: null, // the conflict shown (its path)
   choice: 'both',
+  copied: false, // About: the version was just copied
+  legal: null, // About: the license page shown ('license' | 'third-party')
 };
 let view = ''; // what is drawn: "<page>:<account>" (redrawn from scratch when it changes)
 let announced = '';
@@ -919,7 +921,7 @@ function settingsPage() {
     h('div', {}, h('h1', {}, t('Settings')), h('p', {}, t('For Cloudy on this computer, all accounts.'))),
     h('div', { class: 'actions' }, h('div', { class: 'seg', role: 'tablist', 'aria-label': t('Settings') },
       [['general', 'General'], ['sync', 'Sync'], ['about', 'About']].map(([k, label]) => h('button', {
-        role: 'tab', 'aria-selected': String(ui.tab === k), 'data-key': `tab:${k}`, onclick: () => { ui.tab = k; render(); },
+        role: 'tab', 'aria-selected': String(ui.tab === k), 'data-key': `tab:${k}`, onclick: () => { ui.tab = k; ui.legal = null; render(); },
       }, t(label)))))));
   const body = ui.tab === 'about' ? aboutTab() : ui.tab === 'sync' ? syncTab() : generalTab();
   return pageBox('page tight', head, body);
@@ -1057,24 +1059,66 @@ function syncTab() {
 }
 
 function aboutTab() {
-  return part('about', [state.version], () => {
-    const link = (key, ic, title, detail) => h('button', { class: 'lrow', 'data-key': `link:${key}`, onclick: () => cloudy.call('openLink', key) },
-      icon(ic), h('span', { class: 'txt' }, h('b', {}, title), detail && h('small', {}, detail)), icon('arrow-up-right'));
+  if (ui.legal) return legalPage();
+  return part('about', [state.version, ui.copied], () => {
+    // ↗ leaves the app (a link in the browser), › opens a page here.
+    const row = (key, ic, title, { detail, inside, onclick } = {}) => h('button', { class: 'lrow', 'data-key': key, onclick },
+      icon(ic), h('span', { class: 'txt' }, h('b', {}, title)), detail && h('span', { class: 'detail' }, detail),
+      icon(inside ? 'chevron-right' : 'arrow-up-right'));
+    const link = (key, ic, title) => row(`link:${key}`, ic, title, { onclick: () => cloudy.call('openLink', key) });
+    const inside = (key, ic, title, detail) => row(`legal:${key}`, ic, title, { detail, inside: true, onclick: () => openLegal(key) });
+    const section = (title, ...rows) => h('div', {}, h('h2', { class: 'grp-t' }, title), h('section', { class: 'card' }, rows));
     const motif = (cls) => {
       const el = h('span', { class: `motif ${cls}`, 'aria-hidden': 'true' });
       el.innerHTML = '<svg viewBox="0 0 113.779 75.75" fill="#fff"><path d="M25.535 75.704a24 24 0 0 1 -3 -48a35 35 0 0 1 67 -5a27 27 0 0 1 4 53Z"/></svg>';
       return el;
     };
-    return h('div', { class: 'narrow' },
+    const version = t('Version {version}', { version: state.version });
+    return h('div', { class: 'narrow about' },
       h('section', { class: 'brand-panel', 'aria-label': t('About Cloudy') }, motif('a'), motif('b'),
         h('img', { class: 'tile', src: 'brand/app-tile.svg', alt: '' }),
         h('h2', {}, 'Cloudy'),
-        h('p', {}, `© ${new Date().getFullYear()} Fahed Alhammadi. All rights reserved.`),
-        h('span', { class: 'pill-v' }, t('Version {version}', { version: state.version }))),
-      h('section', { class: 'card' }, link('help', 'life-buoy', t('Help'), t('Install, sync and sign-in questions')), link('feedback', 'message-square', t('Send feedback'), t('GitHub Issues'))),
-      h('section', { class: 'card' }, link('website', 'globe', t('Website'), 'fahed-alhammadi.github.io/Cloudy'), link('privacy', 'shield', t('Privacy policy'))),
-      h('p', { class: 'foot-note' }, t('Open source under the MIT License.')));
+        h('button', { class: 'pill-v', type: 'button', 'data-key': 'copy-version', 'aria-label': t('{version}, copy', { version }), onclick: copyVersion },
+          ui.copied ? t('Copied') : version),
+        h('p', {}, t('Developed by Fahed Alhammadi'))),
+      section(t('Support'), link('help', 'life-buoy', t('Help and documentation')), link('feedback', 'message-square', t('Send feedback'))),
+      section(t('Project'), link('website', 'globe', t('Official website')), link('source', 'code', t('Source code')),
+        link('whatsnew', 'newspaper', t('What’s new'))),
+      section(t('Legal'), link('privacy', 'shield', t('Privacy policy')), inside('license', 'file-text', t('Software license'), 'MIT'),
+        inside('third-party', 'library', t('Third-party licenses'))),
+      h('p', { class: 'foot-note' }, `© ${new Date().getFullYear()} Fahed Alhammadi`));
   });
+}
+
+let copiedTimer = 0;
+async function copyVersion() {
+  await cloudy.call('copyVersion');
+  ui.copied = true;
+  live.textContent = t('Version copied');
+  render();
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => { ui.copied = false; render(); }, 1500);
+}
+
+const legalTexts = {};
+async function openLegal(key) {
+  ui.legal = key;
+  render();
+  if (!legalTexts[key]) {
+    legalTexts[key] = await cloudy.call('legalText', key).catch((e) => cleanError(e));
+    render();
+  }
+}
+
+/** About → Software license / Third-party licenses: the text shipped with the app. */
+function legalPage() {
+  const key = ui.legal;
+  const text = legalTexts[key];
+  return part('legal', [key, text], () => h('div', { class: 'narrow legal' },
+    h('button', { class: 'link back', type: 'button', 'data-key': 'legal-back', onclick: () => { ui.legal = null; render(); } }, icon('arrow-left'), t('About')),
+    h('h2', {}, key === 'license' ? t('Software license') : t('Third-party licenses')),
+    key === 'license' && h('p', { class: 'muted' }, t('Cloudy is open source under the MIT License.')),
+    h('section', { class: 'card' }, text === undefined ? h('p', { class: 'muted pad' }, t('Loading…')) : h('pre', { tabindex: '0' }, text))));
 }
 
 // ---------------------------------------------------------------- sign-in (Server → Sign in → Folders) and setup

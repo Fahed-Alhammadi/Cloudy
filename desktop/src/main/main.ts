@@ -1,11 +1,11 @@
 // Cloudy desktop: a tray (menu bar) app that keeps a local folder in sync with the user's Cloudy files, for one or
 // several accounts (each its own folder, by default ~/Cloudy/<username>, and its own sync engine).
 // The settings window (src/ui) talks to this process through the `cloudy` IPC channel (src/preload/preload.ts).
-import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, ipcMain, shell, dialog, Notification, powerMonitor, net, screen } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, ipcMain, shell, dialog, Notification, powerMonitor, net, screen, clipboard } from 'electron';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { constants as fsc } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import { Api, ApiError, normalizeServer } from './api.ts';
@@ -1065,9 +1065,22 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
 
   /** The About page's links: fixed addresses only. */
   openLink(name: unknown) {
+    if (name === 'whatsnew') return shell.openExternal(`https://github.com/Fahed-Alhammadi/Cloudy/releases/tag/desktop-${app.getVersion()}`);
     const url = LINKS[name as keyof typeof LINKS];
     if (typeof name !== 'string' || !Object.hasOwn(LINKS, name)) throw new Error('bad argument');
     return shell.openExternal(url);
+  },
+
+  /** About → Software license / Third-party licenses: the texts written by scripts/notices.mjs at build time. */
+  async legalText(name: unknown) {
+    const file = name === 'license' ? 'LICENSE.txt' : name === 'third-party' ? 'third-party.txt' : null;
+    if (!file) throw new Error('bad argument');
+    return readFile(path.join(OUT, 'legal', file), 'utf8');
+  },
+
+  /** About → the version capsule: copies the version number. */
+  copyVersion() {
+    clipboard.writeText(app.getVersion());
   },
 
   async folderHasFiles(folder: unknown) {
@@ -1312,6 +1325,7 @@ const LINKS = {
   help: 'https://fahed-alhammadi.github.io/Cloudy/support.html',
   feedback: 'https://github.com/Fahed-Alhammadi/Cloudy/issues',
   privacy: 'https://fahed-alhammadi.github.io/Cloudy/privacy-policy.html',
+  source: 'https://github.com/Fahed-Alhammadi/Cloudy',
   install: 'https://github.com/Fahed-Alhammadi/Cloudy#install',
 };
 

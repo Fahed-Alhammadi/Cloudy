@@ -1,6 +1,8 @@
-// Bundles the main process and preload with esbuild into out/ and copies the window (src/ui) and icons.
+// Bundles the main process and preload with esbuild into out/, copies the window (src/ui) and icons, and writes the
+// license texts shown in Settings → About (out/legal).
 import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { build } from 'esbuild';
+import { writeNotices } from './notices.mjs';
 
 const production = process.env.NODE_ENV !== 'development';
 rmSync('out', { recursive: true, force: true });
@@ -23,4 +25,5 @@ await build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'out/main.c
 await build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'out/preload.cjs' });
 cpSync('src/ui', 'out/ui', { recursive: true });
 cpSync('assets/icons', 'out/icons', { recursive: true });
+writeNotices();
 console.log('Built to out/');
