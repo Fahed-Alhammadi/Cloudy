@@ -1,6 +1,5 @@
 // Writes out/legal/LICENSE.txt (Cloudy's own MIT license, the repository's LICENSE) and out/legal/third-party.txt (the
 // license of every piece of third-party code or font the app ships), shown in Settings → About. Run by build.mjs.
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -31,9 +30,25 @@ export function writeNotices(out = 'out/legal') {
     '\n\nElectron includes Chromium, Node.js and other components under their own licenses. Their full list comes with ' +
     'Cloudy in the file LICENSES.chromium.html, in the app\'s folder (on a Mac: Cloudy.app → Contents → Resources).');
 
-  // Packages the app loads at run time (dependencies, not devDependencies).
-  const dirs = execFileSync('npm', ['ls', '--omit=dev', '--all', '--parseable'], { encoding: 'utf8' })
-    .split('\n').map((l) => l.trim()).filter((l) => l.includes(`${path.sep}node_modules${path.sep}`));
+  // Packages the app loads at run time: the dependencies (not devDependencies) of package.json, and theirs, found the
+  // way Node finds them (the nearest node_modules folder up from the package that asks). No npm call: on Windows npm
+  // is a .cmd file that execFileSync cannot start.
+  const dirs = [];
+  const visit = (from, name) => {
+    for (let at = from; ; at = path.dirname(at)) {
+      const dir = path.join(at, 'node_modules', name);
+      if (existsSync(path.join(dir, 'package.json'))) {
+        if (dirs.includes(dir)) return;
+        dirs.push(dir);
+        const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+        for (const dep of Object.keys(pkg.dependencies ?? {})) visit(dir, dep);
+        return;
+      }
+      if (path.dirname(at) === at) throw new Error(`${name} (needed by ${from}) is not installed`);
+    }
+  };
+  const root = path.resolve('.');
+  for (const dep of Object.keys(JSON.parse(readFileSync('package.json', 'utf8')).dependencies ?? {})) visit(root, dep);
   for (const dir of [...new Set(dirs)].sort()) {
     const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
     const file = licenseFile(dir);
