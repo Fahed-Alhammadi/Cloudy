@@ -1609,3 +1609,29 @@ a.state:hover { text-decoration: underline; }
 .transfers-btn.paused .tr-ring { background: conic-gradient(var(--warning) var(--p, 0%), var(--border) 0); }
 .transfers-btn.paused .tr-ring .icon { color: var(--warning); }
 .transfers-btn.paused .tr-count { color: var(--warning); }
+
+/* Settings → About (the owner's About design, 2026-12-14): one dark brand panel, then Support, Project and Legal. */
+.about { width: 100%; max-width: 620px; margin: 20px auto 0; display: flex; flex-direction: column; gap: 20px; }
+.about-panel { position: relative; overflow: hidden; border-radius: 24px; border: 1px solid var(--border); background: #0B1120; color: #fff; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 20px 24px 18px; }
+.about-panel .motif { position: absolute; inset-inline-end: -60px; top: 10px; width: 380px; opacity: .05; pointer-events: none; }
+.about-panel .motif + .motif { inset-inline-start: -90px; inset-inline-end: auto; top: auto; bottom: -70px; width: 260px; }
+.about-panel .about-tile { position: relative; border-radius: 13px; box-shadow: 0 6px 16px rgba(0,0,0,.35); }
+.about-panel h2 { position: relative; margin: 4px 0 0; font-size: 24px; line-height: 30px; font-weight: 700; color: #fff; }
+.about-panel p { position: relative; margin: 0; color: #CBD5E1; font-size: var(--fs-sm, 13px); }
+.about-version { position: relative; margin-top: 2px; min-height: 28px; padding: 6px 12px; border: 0; border-radius: 999px; background: #93C5FD; color: #0B1120; font: inherit; font-size: 12px; font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; cursor: copy; }
+.about-version:hover { background: #BFDBFE; }
+.about-version:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.about-group h2 { margin: 0 0 8px 2px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
+.about-card { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+.about-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; color: var(--text); text-decoration: none; border-top: 1px solid var(--border-soft); }
+.about-row:first-child { border-top: 0; }
+.about-row:hover { background: var(--bg-soft); }
+.about-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.about-row > .icon:first-child { color: var(--accent); }
+.about-row .grow { flex: 1; min-width: 0; }
+.about-row .detail { color: var(--muted); font-size: 13px; }
+.about-row .end { color: var(--muted); }
+.about-foot { margin: 0 0 24px; text-align: center; color: var(--muted); font-size: 13px; }
+.about.legal { gap: 12px; }
+.about-back { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; color: var(--accent); text-decoration: none; }
+.about-text { margin: 0 0 24px; padding: 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/18px "IBM Plex Mono", ui-monospace, monospace; color: var(--text); }

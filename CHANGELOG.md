@@ -11,6 +11,14 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.9.0 (2026-12-14)
+
+**About Cloudy in the web app.** Nothing to do before updating.
+
+- *Settings → About* is new: the version (click it to copy), help, feedback, the website, the source code, what's new,
+  the privacy policy, and the software license and third-party licenses, readable without leaving the app.
+- The server now serves `.txt` files as plain text (the license files under `/legal/`).
+
 ## 2.8.1 (2026-12-08)
 
 **Library updates only.** Nothing to do before updating.

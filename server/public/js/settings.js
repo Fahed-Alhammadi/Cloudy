@@ -62,11 +62,13 @@ export async function withPasswordDialog({ title, okLabel, danger = false, intro
   return result;
 }
 
-const SETTINGS_TABS = [['', 'Account'], ['security', 'Security']];
+const SETTINGS_TABS = [['', 'Account'], ['security', 'Security'], ['about', 'About']];
 
 export async function renderSettings(main, ctx, tab = '') {
   // Signed-in devices moved into Security; the old address still opens it.
   if (tab === 'devices') { tab = 'security'; history.replaceState(history.state, '', '/settings/security'); }
+  if (tab === 'license' || tab === 'third-party') return renderLegal(main, tab);
+  if (tab === 'about') return renderAbout(main);
   if (!SETTINGS_TABS.some(([k]) => k === tab)) tab = '';
   const me = await get('/api/me');
   const rerender = () => renderSettings(main, ctx, tab).catch(showError);
@@ -485,4 +487,70 @@ export function twoFactorCard(me, rerender) {
       : [h('p', { class: 'sec-lead' }, t('Ask for a code from your phone as well as your password when someone signs in.')),
           h('div', { class: 'sec-foot' }, h('button', { class: 'btn primary', type: 'button', onclick: enable }, icon('lock'), t('Turn on two-step verification')))],
   );
+}
+
+// ---------------------------------------------------------------- About Cloudy
+
+const LINKS = {
+  help: 'https://fahed-alhammadi.github.io/Cloudy/support.html',
+  feedback: 'https://github.com/Fahed-Alhammadi/Cloudy/issues',
+  website: 'https://fahed-alhammadi.github.io/Cloudy/',
+  source: 'https://github.com/Fahed-Alhammadi/Cloudy',
+  whatsNew: 'https://github.com/Fahed-Alhammadi/Cloudy/blob/main/CHANGELOG.md',
+  privacy: 'https://fahed-alhammadi.github.io/Cloudy/privacy-policy.html',
+};
+
+/** Settings → About: the brand panel, then Support, Project and Legal, then the copyright line. */
+async function renderAbout(main) {
+  const { version = '' } = await get('/status').catch(() => ({}));
+  const cloud = () => {
+    const el = h('span', { class: 'motif', 'aria-hidden': 'true' });
+    el.innerHTML = '<svg viewBox="0 0 113.779 75.75" fill="#fff"><path d="M25.535 75.704a24 24 0 0 1 -3 -48a35 35 0 0 1 67 -5a27 27 0 0 1 4 53Z"/></svg>';
+    return el;
+  };
+  // ↗ opens a page in a new tab, › a page of this app.
+  const row = (ic, title, { href, detail, inside }) => h('a', inside ? { class: 'about-row', href } : { class: 'about-row', href, target: '_blank', rel: 'noopener' },
+    icon(ic), h('span', { class: 'grow' }, title), detail && h('span', { class: 'detail' }, detail),
+    icon(inside ? 'right' : 'external', 'end'));
+  const section = (title, ...rows) => h('section', { class: 'about-group' }, h('h2', {}, title), h('div', { class: 'about-card' }, rows));
+  const label = t('Version {version}', { version });
+  const pill = h('button', { type: 'button', class: 'about-version', 'aria-label': t('{version}, copy', { version: label }) }, label);
+  let timer = 0;
+  pill.addEventListener('click', () => {
+    copyText(version);
+    pill.textContent = t('Copied');
+    clearTimeout(timer);
+    timer = setTimeout(() => { pill.textContent = label; }, 1500);
+  });
+  main.replaceChildren(h('section', { class: 'settings-view personal' },
+    h('div', { class: 'page-head' }, h('h1', { class: 'view-title' }, icon('settings'), t('Settings'))),
+    tabs('/settings', SETTINGS_TABS, 'about', t('Settings')),
+    h('div', { class: 'about' },
+      h('section', { class: 'about-panel', 'aria-label': t('About Cloudy') }, cloud(), cloud(),
+        h('img', { class: 'about-tile', src: '/icon-192.png', alt: '', width: 56, height: 56 }),
+        h('h2', {}, 'Cloudy'),
+        version && pill,
+        h('p', {}, t('Developed by Fahed Alhammadi'))),
+      section(t('Support'), row('lifeBuoy', t('Help and documentation'), { href: LINKS.help }),
+        row('message', t('Send feedback'), { href: LINKS.feedback })),
+      section(t('Project'), row('globe', t('Official website'), { href: LINKS.website }),
+        row('code', t('Source code'), { href: LINKS.source }),
+        row('newspaper', t('What’s new'), { href: LINKS.whatsNew })),
+      section(t('Legal'), row('shield', t('Privacy policy'), { href: LINKS.privacy }),
+        row('fileText', t('Software license'), { href: '/settings/license', detail: 'MIT', inside: true }),
+        row('library', t('Third-party licenses'), { href: '/settings/third-party', inside: true })),
+      h('p', { class: 'about-foot' }, `© ${new Date().getFullYear()} Fahed Alhammadi`))));
+}
+
+/** About → Software license / Third-party licenses: the texts this server ships (public/legal). */
+async function renderLegal(main, which) {
+  const res = await fetch(which === 'license' ? '/legal/LICENSE.txt' : '/legal/third-party.txt');
+  if (!res.ok) throw new Error(t('Could not load this page.'));
+  const text = await res.text();
+  main.replaceChildren(h('section', { class: 'settings-view personal' },
+    h('div', { class: 'about legal' },
+      h('a', { class: 'about-back', href: '/settings/about' }, icon('left'), t('About')),
+      h('h1', { class: 'view-title' }, which === 'license' ? t('Software license') : t('Third-party licenses')),
+      which === 'license' && h('p', { class: 'muted' }, t('Cloudy is open source under the MIT License.')),
+      h('pre', { class: 'about-text', tabindex: '0' }, text))));
 }

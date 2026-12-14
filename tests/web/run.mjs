@@ -1194,6 +1194,23 @@ console.log('== settings: security');
   await dlg.getByRole('button', { name: 'Cancel' }).click();
 }
 
+console.log('== settings: about');
+{
+  // About Cloudy (the owner's About design): brand panel, Support / Project / Legal, licenses inside the app.
+  await page.goto(`${BASE}/settings/about`); await page.waitForSelector('.about-panel');
+  const about = await page.locator('.about').innerText();
+  check('About shows the version without a build number', /Version \d+\.\d+\.\d+\n/.test(about + '\n'), about.slice(0, 80));
+  check('...the developer and the three sections', /Developed by Fahed Alhammadi/.test(about) && ['Support', 'Project', 'Legal'].every((x) => about.includes(x)));
+  check('...and only the copyright line at the bottom', /© \d{4} Fahed Alhammadi$/.test(about.trim()) && !/All rights reserved/.test(about));
+  await page.locator('.about-version').click();
+  check('tapping the version says it was copied', (await page.locator('.about-version').innerText()) === 'Copied');
+  await page.getByRole('link', { name: /Software license/ }).click(); await page.waitForSelector('.about-text');
+  check('Software license opens the MIT text inside the app', new URL(page.url()).pathname === '/settings/license' && /Permission is hereby granted/.test(await page.locator('.about-text').innerText()));
+  await page.locator('.about-back').click(); await page.waitForSelector('.about-panel');
+  await page.getByRole('link', { name: /Third-party licenses/ }).click(); await page.waitForSelector('.about-text');
+  check('Third-party licenses lists the fonts and icons', /Inter/.test(await page.locator('.about-text').innerText()) && /Lucide/.test(await page.locator('.about-text').innerText()));
+}
+
 console.log('== log out');
 {
   // Logging out leaves the folder's address: the sign-in page is at "/", and signing in starts at the files.
