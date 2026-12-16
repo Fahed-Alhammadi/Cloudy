@@ -306,8 +306,10 @@ test('paths the scan cannot read are left alone on the server', { skip: skip || 
   await symlink(path.join(elsewhere, 'Photos'), path.join(a.dir, 'Photos'));
   await chmod(path.join(a.dir, 'Locked'), 0o000);
   try {
+    // Windows: chmod only sets the read-only flag, the folder stays readable; then there is nothing to report.
+    const locked = await readdir(path.join(a.dir, 'Locked')).then(() => false, () => true);
     const problems = await a.sync();
-    assert.ok(problems.some((p) => p.path === 'Locked'), 'unreadable folder is reported');
+    if (locked) assert.ok(problems.some((p) => p.path === 'Locked'), 'unreadable folder is reported');
   } finally {
     await chmod(path.join(a.dir, 'Locked'), 0o755);
   }
