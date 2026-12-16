@@ -438,11 +438,29 @@ secrets:
 | Task | Command |
 |---|---|
 | Type-check the server | `cd server && npm install && npm run typecheck` |
+| Server unit tests | `cd server && npm test` (fails when it finds no tests) |
 | End-to-end tests (stack running) | `python3 tests/e2e.py http://localhost:8080 admin '<admin password>'` |
 | Container smoke test (PUID, capabilities, restart, stop) | `tests/docker_smoke.sh cloudy:local` |
 | Android debug build | `cd android && ./gradlew assembleDebug` (JDK 17+, Android SDK 37) |
 | iOS simulator build | `ios/build.sh` (Xcode 27, `brew install xcodegen`) |
 | Desktop app | `cd desktop && npm install && npm start` (tests and packages: [desktop/README.md](desktop/README.md)) |
+
+**Running the server without Docker** (for development; the Docker image is the supported way to run it). You
+need Node.js 24 or later and PostgreSQL 17, then:
+
+```sh
+cd server && npm ci
+PORT=8080 DATA_DIR=/path/to/data DATABASE_URL=postgres://user:password@localhost:5432/cloudy \
+  CLOUDY_ADMIN_USERNAME=admin CLOUDY_ADMIN_PASSWORD='<a long password>' node src/server.ts
+```
+
+What the image adds, and what you miss without it:
+
+- **Office previews** need LibreOffice (`soffice` on the `PATH`, or set `SOFFICE_PATH`). Without it, opening a Word, Excel or PowerPoint
+  file shows an error instead of a preview.
+- **Thumbnails** need libvips (`/usr/bin/vipsthumbnail`, or set `VIPSTHUMBNAIL_PATH`). Without it, the apps show file icons or the full pictures.
+- **Windows:** creating symlinks needs Developer Mode or an administrator account. Cloudy falls back to a hard link
+  or a copy, so previews still work. Some desktop sync tests need symlinks and are skipped without them.
 
 See [Website/ARCHITECTURE.md](Website/ARCHITECTURE.md) for how Cloudy works inside.
 

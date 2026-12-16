@@ -81,6 +81,60 @@ jobs:
           python3 -m py_compile linux/cloudy-badges.py
           bash -n linux/deb/after-install.sh && bash -n linux/deb/after-remove.sh
 
+  # The same sync tests on Windows (NTFS: case-insensitive, backslash paths, no symlinks without Developer Mode),
+  # against a server running natively on the runner with the image's preinstalled PostgreSQL. An audit (2026-12-16)
+  # found 13 failures here that the Ubuntu job could not show.
+  test-windows:
+    runs-on: windows-2025
+    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            desktop/package-lock.json
+      - name: Start PostgreSQL (preinstalled on the runner)
+        shell: pwsh
+        run: |
+          $pg = Get-Service -Name postgresql*
+          Set-Service -InputObject $pg -Status running -StartupType automatic
+          & "$env:PGBIN\pg_isready.exe" -h localhost -t 60
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Start a Cloudy server
+        shell: pwsh
+        env:
+          PORT: '8080'
+          DATABASE_URL: postgres://postgres:root@localhost:5432/postgres # the runner image's documented defaults
+          ADMIN_USER: admin
+          ADMIN_PASSWORD: ci-admin-password
+        run: |
+          Set-Location server
+          npm ci --omit=dev
+          $env:DATA_DIR = Join-Path $env:RUNNER_TEMP 'data'
+          New-Item -ItemType Directory -Force $env:DATA_DIR | Out-Null
+          Start-Process node -ArgumentList 'src/server.ts' -NoNewWindow `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -RedirectStandardError "$env:RUNNER_TEMP\server.err"
+          for ($i = 0; $i -lt 60; $i++) {
+            try { Invoke-WebRequest -UseBasicParsing http://localhost:8080/api/auth/options | Out-Null; exit 0 } catch { Start-Sleep 1 }
+          }
+          Get-Content "$env:RUNNER_TEMP\server.log", "$env:RUNNER_TEMP\server.err"; exit 1
+      - name: Type-check and sync tests
+        working-directory: desktop
+        shell: bash
+        env:
+          CLOUDY_TEST_URL: http://localhost:8080
+          CLOUDY_TEST_USER: admin
+          CLOUDY_TEST_PASSWORD: ci-admin-password
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
   # Dolphin (KDE) plugin for the Linux packages, built on each architecture in Debian 13 (linux/dolphin/build.sh).
   dolphin:
     needs: test
