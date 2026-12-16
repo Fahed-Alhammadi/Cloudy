@@ -157,13 +157,23 @@ export async function canonical(p: string, platform: string = process.platform):
   }
 }
 
+/**
+ * `child` is `parent` or inside it, comparing the strings exactly. For canonical paths, which are already lower-cased
+ * where the system ignores case: `inside` uses path.relative, which ignores case on Windows whatever `platform` says.
+ */
+function within(child: string, parent: string): boolean {
+  if (child === parent) return true;
+  const prefix = /[\\/]$/.test(parent) ? parent : parent + path.sep;
+  return child.startsWith(prefix);
+}
+
 /** Two sync folders must never be the same or one inside the other (each would sync the other's files). */
 export async function overlaps(folder: string, others: (string | undefined)[], platform: string = process.platform): Promise<boolean> {
   const f = await canonical(folder, platform);
   for (const o of others) {
     if (!o) continue;
     const c = await canonical(o, platform);
-    if (inside(f, c) || inside(c, f)) return true;
+    if (within(f, c) || within(c, f)) return true;
   }
   return false;
 }

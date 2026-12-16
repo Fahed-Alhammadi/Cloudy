@@ -1853,8 +1853,10 @@ export class SyncEngine extends EventEmitter {
       this.log(p, 'conflict', { copy: await this.keepAside(p) });
       kept = true;
     }
-    await rename(tmp, dest);
+    // Replacing a file spelled differently here ("report.txt" for the server's "Report.txt"): written under the
+    // spelling it has here. APFS kept that spelling by itself, NTFS took the new one, so the two systems differed.
     const inPlace = !!now && !kept && !!scanned && scanned.name !== nameOf(p);
+    await rename(tmp, inPlace ? path.join(path.dirname(dest), scanned!.name) : dest);
     return { kept, disk: inPlace ? await this.diskName(p) : nameOf(p) };
   }
 

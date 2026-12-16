@@ -165,7 +165,7 @@ test('an old folder chosen as "~/cloudy" on macOS is moved too', async () => {
 });
 
 test('a place chosen with "Change…" gets Cloudy/<username>, unless it is already that folder', () => {
-  const p = (...s: string[]) => path.join('/Users/me', ...s);
+  const p = (...s: string[]) => path.resolve('/Users/me', ...s); // with the drive on Windows, like folderIn
   assert.equal(folderIn(p('Documents'), 'fahed', 'darwin'), p('Documents', 'Cloudy', 'fahed'));
   assert.equal(folderIn(p('Documents', 'Cloudy'), 'fahed', 'darwin'), p('Documents', 'Cloudy', 'fahed'));
   assert.equal(folderIn(p('Documents', 'cloudy'), 'fahed', 'darwin'), p('Documents', 'cloudy', 'fahed'));

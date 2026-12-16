@@ -6,9 +6,10 @@ import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { APP_ID, MANIFEST, UPDATE_PUBLIC_KEY, checkFiles, checkManifest, verifyUpdate } from '../src/main/updateSignature.ts';
 
-const SCRIPT = new URL('../../scripts/sign-update.mjs', import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL('../../scripts/sign-update.mjs', import.meta.url)); // .pathname is /C:/… on Windows
 
 function keyPair() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');

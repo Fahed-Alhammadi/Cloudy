@@ -36,7 +36,7 @@ async function setup(name: string, opts: { confirm?: (n: number) => boolean; now
     const engine = new SyncEngine({
       api: new Api(URL!, token), root: dir, rootId: folder.id, live: false, now: opts.now,
       saveState: async (s) => { state = structuredClone(s); },
-      trash: async (f) => { trashed.push(path.relative(dir, f)); await rm(f, { recursive: true, force: true }); },
+      trash: async (f) => { trashed.push(path.relative(dir, f).split(path.sep).join('/')); await rm(f, { recursive: true, force: true }); },
       confirmDeletes: async (n) => { confirms.push(n); return opts.confirm ? opts.confirm(n) : true; },
     });
     if (opts.batch === false) engine.api.batchLimits = async () => null;
