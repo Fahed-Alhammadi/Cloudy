@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/server.ts",
     "typecheck": "tsc -p .",
-    "test": "node --test 'test/*.test.ts'"
+    "test": "node test/run.mjs"
   },
   "dependencies": {
     "nodemailer": "10.6.6",

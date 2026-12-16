@@ -4,7 +4,7 @@
 // converted once after each change. One conversion runs at a time; LibreOffice is started per file.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Router, Ctx } from './http.ts';
 import { json, HttpError } from './http.ts';
@@ -94,6 +94,23 @@ function runSoffice(input: string, outDir: string): Promise<void> {
   });
 }
 
+/**
+ * Puts the blob in the work folder under a name with the right extension. A symlink where the system allows one;
+ * Windows refuses symlinks to ordinary accounts (EPERM), so a hard link there (blobs and work folders are both in
+ * DATA_DIR, one filesystem), and a copy as the last resort.
+ */
+async function stage(blob: string, input: string): Promise<void> {
+  try {
+    await symlink(blob, input);
+  } catch {
+    try {
+      await link(blob, input);
+    } catch {
+      await copyFile(blob, input);
+    }
+  }
+}
+
 async function convert(node: F.Node): Promise<string> {
   const out = path.join(cacheDir(), `${node.id}-${node.etag}.pdf`);
   if (await stat(out).then(() => true, () => false)) return out;
@@ -107,7 +124,7 @@ async function convert(node: F.Node): Promise<string> {
     try {
       // LibreOffice picks the import filter from the extension; blobs have none, so link with the real one.
       const input = path.join(work, `${node.id}.${ext(node.name)}`);
-      await symlink(F.blobPath(node.blob!), input);
+      await stage(F.blobPath(node.blob!), input);
       await runSoffice(input, work);
       const pdf = path.join(work, `${node.id}.pdf`);
       if (!(await stat(pdf).catch(() => null))?.size) throw new Error('LibreOffice produced no PDF');

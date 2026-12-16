@@ -11,6 +11,13 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## Unreleased
+
+- Office previews also work where the server may not create symlinks (Windows without developer mode): the
+  file is linked or copied into the conversion folder instead.
+- Development: `npm test` lists the test files itself and fails when it finds none (on Windows it used to run 0
+  tests and pass).
+
 ## 2.9.0 (2026-12-14)
 
 **About Cloudy in the web app.** Nothing to do before updating.
