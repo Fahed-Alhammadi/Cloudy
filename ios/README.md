@@ -82,6 +82,9 @@ SIMCTL_CHILD_CLOUDY_SERVER=http://localhost:8080 SIMCTL_CHILD_CLOUDY_TOKEN=<devi
 
 Settings are the More tab: `SIMCTL_CHILD_CLOUDY_SCRIPT='1:settings'` opens it and `'1:route:account'` its Account page
 (the profile picture on Home opens Account too; see the steps below).
+A Keychain that refuses to store the sign-in (as on a locked iPhone): `SIMCTL_CHILD_CLOUDY_KEYCHAIN_FAIL=1`. Signing in
+then shows an error and leaves the account that was there as it was.
+
 Account deletion without tapping: add `SIMCTL_CHILD_CLOUDY_DELETE_TEST=<password>` (with `CLOUDY_SCRIPT='1:route:account'`) to
 open the *Delete account* prompt filled in, or `go:<password>` to submit it (Debug builds only; it really deletes the account).
 Password change without typing: `SIMCTL_CHILD_CLOUDY_SCRIPT='1:route:password'` opens *Change password*, and

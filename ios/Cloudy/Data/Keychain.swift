@@ -47,6 +47,10 @@ enum Keychain {
     /// Stores `value`, replacing what is there in place. It used to delete the item first and ignore the answer of
     /// the add: a failed write then left no sign-in at all while the app went on as signed in until the next launch.
     static func set(_ key: String, _ value: String) throws {
+        #if DEBUG
+        // Simulator testing: `SIMCTL_CHILD_CLOUDY_KEYCHAIN_FAIL=1` makes every write fail like a locked Keychain.
+        if ProcessInfo.processInfo.environment["CLOUDY_KEYCHAIN_FAIL"] == "1" { throw WriteError(status: errSecInteractionNotAllowed) }
+        #endif
         let data = Data(value.utf8)
         let attrs: [String: Any] = [kSecValueData as String: data,
                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
