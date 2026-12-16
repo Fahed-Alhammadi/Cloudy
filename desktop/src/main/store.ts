@@ -65,7 +65,9 @@ export async function loadSettings(): Promise<Settings> {
   return settings;
 }
 
-export const saveSettings = (s: Settings) => writeJson('settings.json', s);
+/** A session-only account's token stays out of the file (see `Account.sessionOnly`). */
+export const saveSettings = (s: Settings) =>
+  writeJson('settings.json', { ...s, accounts: s.accounts.map((a) => (a.sessionOnly ? { ...a, token: undefined, tokenEncrypted: undefined } : a)) });
 
 /**
  * Linux without a keyring (no GNOME Keyring or KWallet for this desktop session): the sign-in cannot really be
@@ -83,7 +85,9 @@ export function weakTokenStorage(): boolean {
   }
 }
 
-export function encodeToken(a: Account, token: string): void {
+/** `persist` false: the token is for this session only (kept in memory; `saveSettings` leaves it out). */
+export function encodeToken(a: Account, token: string, persist = true): void {
+  if (persist) delete a.sessionOnly; else a.sessionOnly = true;
   a.tokenEncrypted = safeStorage.isEncryptionAvailable();
   a.token = a.tokenEncrypted ? safeStorage.encryptString(token).toString('base64') : Buffer.from(token).toString('base64');
 }

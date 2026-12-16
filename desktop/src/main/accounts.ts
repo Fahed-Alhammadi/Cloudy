@@ -16,6 +16,9 @@ export interface Account {
   /** base64; encrypted when `tokenEncrypted`. Missing: signed out by the server (folder and history kept). */
   token?: string;
   tokenEncrypted?: boolean;
+  /** Signed in for this session only (no system keyring, and the user did not ask to be remembered): the token is
+   * kept in memory and never written to settings.json, so after a restart this account asks to sign in again. */
+  sessionOnly?: boolean;
   rootId?: number;
   /** Missing until the user chose it (setup). */
   folder?: string;

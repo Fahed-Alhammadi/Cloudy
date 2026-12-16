@@ -12,6 +12,22 @@ import { SyncEngine, stateFitsServer, packState, unpackState, type SyncState } f
 
 const URL = process.env.CLOUDY_TEST_URL;
 const skip = !URL && 'CLOUDY_TEST_URL not set';
+
+/** Whether this account may create symlinks (Windows: only with Developer Mode or as administrator). Without it the
+ * tests that need one are skipped and say why, instead of failing with EPERM while setting up. */
+async function symlinksAllowed(): Promise<boolean> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cloudy-link-'));
+  try {
+    await mkdir(path.join(dir, 'to'));
+    await symlink(path.join(dir, 'to'), path.join(dir, 'from'), 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+const noLinks = !(await symlinksAllowed()) && 'this account may not create symlinks (Windows without Developer Mode)';
 let api: Api;
 let token: string;
 let rootId: number;
@@ -275,7 +291,7 @@ test('sync folder missing (drive not mounted): stops instead of deleting on the 
   assert.equal(deleted, false);
 });
 
-test('paths the scan cannot read are left alone on the server', { skip }, async () => {
+test('paths the scan cannot read are left alone on the server', { skip: skip || noLinks }, async () => {
   const { a, b } = await setup('unknown');
   await mkdir(path.join(a.dir, 'Photos'));
   await writeFile(path.join(a.dir, 'Photos/p.txt'), 'p');
@@ -615,7 +631,7 @@ test('a decomposed (NFD) local name takes the server\'s composed spelling once, 
   assert.deepEqual(a.trashed, []);
 });
 
-test('a local symlink spelled differently from a server folder is never written through', { skip: noCaseFold }, async () => {
+test('a local symlink spelled differently from a server folder is never written through', { skip: noCaseFold || noLinks }, async () => {
   const { a, b } = await setup('case-symlink');
   const outside = await mkdtemp(path.join(tmpdir(), 'cloudy-outside-'));
   await symlink(outside, path.join(a.dir, 'Photos'));
@@ -628,7 +644,7 @@ test('a local symlink spelled differently from a server folder is never written 
   assert.deepEqual(await tree(b.dir), { 'photos/': '', 'photos/x.txt': 'x' }, 'and nothing deleted on the server');
 });
 
-test('a folder replaced by a symlink after the scan is not written through', { skip }, async () => {
+test('a folder replaced by a symlink after the scan is not written through', { skip: skip || noLinks }, async () => {
   const { a, b } = await setup('swap-symlink');
   await mkdir(path.join(a.dir, 'Sub'));
   await a.sync();
@@ -692,7 +708,7 @@ test('an interrupted first sync keeps the server spelling of a folder spelled di
   assert.deepEqual(await names(photos.id), ['a.txt', 'b.txt']);
 });
 
-test('a folder two levels up replaced by a symlink after the scan gets nothing created through it', { skip }, async () => {
+test('a folder two levels up replaced by a symlink after the scan gets nothing created through it', { skip: skip || noLinks }, async () => {
   const { a, b } = await setup('swap-symlink-deep');
   await mkdir(path.join(a.dir, 'Top/Sub'), { recursive: true });
   await a.sync();

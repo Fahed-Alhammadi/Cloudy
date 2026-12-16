@@ -814,7 +814,7 @@ function accountsPage() {
     const n = a.configured ? wantNumbers(a) : null;
     const sum = n?.summary;
     const shown = a.id === acc()?.id;
-    return part(`ac:${a.id}`, [a.label, a.user, a.host, a.avatar, shown, tone(a), a.statusText, a.folder, sum?.bytes, sum?.files, a.storage?.used, a.storage?.quota, a.paused, a.configured, a.signedIn, state.computer, state.weakStore], () => {
+    return part(`ac:${a.id}`, [a.label, a.user, a.host, a.avatar, shown, tone(a), a.statusText, a.folder, sum?.bytes, sum?.files, a.storage?.used, a.storage?.quota, a.paused, a.configured, a.signedIn, a.sessionOnly, state.computer, state.weakStore], () => {
       const st = tone(a);
       const chip = !a.signedIn ? h('span', { class: 'chip danger' }, icon('circle-alert'), t('Signed out'))
         : !a.configured ? h('span', { class: 'chip neutral' }, t('Not set up yet'))
@@ -831,7 +831,8 @@ function accountsPage() {
           h('div', {}, h('dt', {}, t('On this computer')), h('dd', {}, sum ? `${size(sum.bytes)} · ${plural(sum.files, '{count} file', '{count} files')}` : '—')),
           h('div', {}, h('dt', {}, t('Storage on the server')), h('dd', {}, a.storage ? (a.storage.quota ? t('{used} of {quota}', { used: size(a.storage.used), quota: size(a.storage.quota) }) : t('{used} used', { used: size(a.storage.used) })) : '—')),
           h('div', {}, h('dt', {}, t('This computer')), h('dd', { title: state.computer }, state.computer))),
-        state.weakStore && h('p', { class: 'note' }, t('No system keyring: the sign-in is stored without real encryption.')),
+        state.weakStore && h('p', { class: 'note' }, a.sessionOnly ? t('No system keyring: you stay signed in until Cloudy quits.')
+          : t('No system keyring: the sign-in is stored without real encryption.')),
         h('div', { class: 'af' },
           shown || state.accounts.length === 1
             ? a.folder && h('button', { class: 'btn secondary sm', onclick: () => cloudy.call('openFolder', a.id) }, icon('folder-open'), t('Open folder'))
@@ -1193,12 +1194,16 @@ function signInPage() {
     const code = h('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', placeholder: '123456', dir: 'ltr' });
     const codeRow = h('label', { class: `field ${ob.twoFactor ? '' : 'hidden'}` }, h('span', {}, t('Two-factor code')), h('span', { class: 'input' }, icon('lock'), code));
     const button = h('button', { class: 'btn primary block', type: 'submit' }, t('Sign in'));
+    // No system keyring (Linux): the sign-in can't be stored safely. It lasts until Cloudy quits, unless asked.
+    const remember = h('input', { type: 'checkbox', class: 'check', name: 'remember' });
+    const rememberRow = state.weakStore && h('label', { class: 'opt top' }, remember,
+      h('span', {}, t('Stay signed in after Cloudy quits'), h('small', { class: 'hint' }, t('This computer has no system keyring, so the sign-in would be stored without real encryption. Without this, you sign in again each time Cloudy starts.'))));
     const form = h('form', { class: 'card', async onsubmit(e) {
       e.preventDefault();
       button.disabled = true;
       button.textContent = t('Signing in…');
       error.textContent = '';
-      const r = await cloudy.call('login', ob.server, user.value, password.value, code.value || undefined, a?.id)
+      const r = await cloudy.call('login', ob.server, user.value, password.value, code.value || undefined, a?.id, !!remember.checked)
         .catch((err) => ({ error: cleanError(err) }));
       button.disabled = false;
       button.textContent = t('Sign in');
@@ -1222,16 +1227,20 @@ function signInPage() {
         ob.secure ? t('Cloudy server {version} · secure connection', { version: ob.version }) : t('Cloudy server {version} · on your local network', { version: ob.version })) : null),
     h('label', { class: 'field' }, h('span', {}, t('Username')), h('span', { class: 'input' }, user)),
     h('label', { class: 'field' }, h('span', {}, t('Password')), h('span', { class: 'input' }, password, eye)),
-    codeRow, error, button,
+    codeRow, rememberRow, error, button,
     h('p', { class: 'hint' }, t('If your account uses two-factor codes, Cloudy asks for one next.')),
     (cancel || a) && h('div', { class: 'foot' },
       a && h('button', { type: 'button', class: 'btn danger-text sm', onclick: () => cloudy.call('logout', a.id) }, t('Remove this account')),
       h('span', { class: 'grow' }), cancel));
     wrap.replaceChildren(
-      a ? brandHead(t('Sign in again'), a.folder ? t('The server signed you out. Sign in again as {user} to keep syncing {path}.', { user: a.user, path: tilde(a.folder) }) : t('Sign in to finish setting up {user}.', { user: a.user }))
+      a ? brandHead(t('Sign in again'), a.folder
+        ? (a.sessionOnly ? t('You were signed in until Cloudy quit. Sign in again as {user} to keep syncing {path}.', { user: a.user, path: tilde(a.folder) })
+          : t('The server signed you out. Sign in again as {user} to keep syncing {path}.', { user: a.user, path: tilde(a.folder) }))
+        : t('Sign in to finish setting up {user}.', { user: a.user }))
         : brandHead(first ? t('Sign in to your Cloudy') : t('Add an account'), first ? t('Keep a folder on this computer in sync with your Cloudy files.') : t('Each account gets its own folder, next to the others.')),
       steps(1), form,
-      !a && h('p', { class: 'below' }, t('No server yet?'), ' ', h('button', { class: 'link', type: 'button', onclick: () => cloudy.call('openLink', 'install') }, t('Set one up'), icon('arrow-up-right'))));
+      // replaceChildren (unlike h) would show a `false` here as text when signing in again.
+      a ? '' : h('p', { class: 'below' }, t('No server yet?'), ' ', h('button', { class: 'link', type: 'button', onclick: () => cloudy.call('openLink', 'install') }, t('Set one up'), icon('arrow-up-right'))));
     queueMicrotask(() => (user.value ? password : user).focus());
   };
   draw();
@@ -1241,9 +1250,10 @@ function signInPage() {
 let setupFolder = null;
 let setupExcluded = [];
 let setupFor = null;
+let setupFilter = '';
 function setupPage() {
   const a = acc();
-  if (setupFor !== a.id) { setupFor = a.id; setupFolder = a.folder ?? a.defaultFolder; setupExcluded = []; }
+  if (setupFor !== a.id) { setupFor = a.id; setupFolder = a.folder ?? a.defaultFolder; setupExcluded = []; setupFilter = ''; }
   const wrap = h('div', { class: 'ob wide' });
   const draw = async () => {
     const sf = serverFolders.get(a.id);
@@ -1255,13 +1265,30 @@ function setupPage() {
       start.disabled = false;
       if (r?.error) error.textContent = r.error;
     } }, t('Start syncing'));
+    // Many folders: a filter and a count. Filtering only hides rows; choices made under one filter stay under the next.
+    const all = sf?.list ?? [];
+    const count = h('span', { class: 'muted small tnum', 'aria-live': 'polite' });
+    const counted = () => { count.textContent = t('{n} of {total} folders selected', { n: all.filter((f) => !setupExcluded.includes(f.name)).length, total: all.length }); };
+    const rows = h('div', { class: 'folders' });
+    const fold = (s) => s.normalize('NFC').toLocaleLowerCase();
+    const drawRows = () => {
+      const q = fold(setupFilter.trim());
+      const shown = q ? all.filter((f) => fold(f.name).includes(q)) : all;
+      rows.replaceChildren(...(shown.length ? shown.map((f) => h('label', {},
+        h('input', { type: 'checkbox', class: 'check', checked: !setupExcluded.includes(f.name), onchange: (e) => {
+          setupExcluded = e.target.checked ? setupExcluded.filter((n) => n !== f.name) : [...setupExcluded, f.name];
+          counted();
+        } }), fileIcon(f.name, true), h('span', { class: 'grow ellipsis', dir: 'auto' }, f.name), h('span', { class: 'muted small tnum' }, size(f.size))))
+        : [h('p', { class: 'muted empty-filter' }, t('No folder matches “{text}”.', { text: setupFilter.trim() }))]));
+    };
+    const filter = all.length > 6 && h('label', { class: 'search block' }, icon('search'),
+      h('input', { type: 'search', value: setupFilter, placeholder: t('Filter folders'), 'aria-label': t('Filter folders'),
+        oninput: (e) => { setupFilter = e.target.value; drawRows(); } }));
+    if (all.length) { drawRows(); counted(); }
     const list = !sf ? h('p', { class: 'muted' }, t('Loading folders…'))
       : sf.error ? h('p', { class: 'muted' }, t('Could not load the folders: {message}', { message: sf.error }), ' ', h('button', { class: 'link', onclick: () => { wantFolders(a, true); later(); } }, t('Try again')))
-        : !sf.list.length ? h('p', { class: 'muted' }, t('There are no folders in My files yet. Everything will be synced.'))
-          : h('div', { class: 'folders' }, sf.list.map((f) => h('label', {},
-            h('input', { type: 'checkbox', class: 'check', checked: !setupExcluded.includes(f.name), onchange: (e) => {
-              setupExcluded = e.target.checked ? setupExcluded.filter((n) => n !== f.name) : [...setupExcluded, f.name];
-            } }), fileIcon(f.name, true), h('span', { class: 'grow ellipsis', dir: 'auto' }, f.name), h('span', { class: 'muted small tnum' }, size(f.size)))));
+        : !all.length ? h('p', { class: 'muted' }, t('There are no folders in My files yet. Everything will be synced.'))
+          : h('div', { class: 'pick' }, filter, rows, count);
     wrap.replaceChildren(
       brandHead(t('Choose your folders'), t('Where {name}’s files go on this computer, and which folders to sync.', { name: a.label })),
       steps(2),
@@ -1277,7 +1304,8 @@ function setupPage() {
         h('label', { class: 'opt' }, h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: state.openAtLogin, onchange: (e) => cloudy.call('setOpenAtLogin', e.target.checked) }),
           h('span', {}, t('Start Cloudy when I log in'))),
         error,
-        h('div', { class: 'foot' },
+        // Stays in view while the page scrolls (the destination and Change… are above the list).
+        h('div', { class: 'foot stick' },
           h('button', { class: 'btn danger-text sm', onclick: () => cloudy.call('logout', a.id) }, t('Remove this account')),
           h('span', { class: 'grow' }), start)));
   };

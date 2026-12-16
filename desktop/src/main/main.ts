@@ -845,6 +845,7 @@ function accountSnapshot(a: Account) {
     displayName: a.displayName,
     avatar: (a.avatar && r.avatar?.version === a.avatar ? r.avatar.data : null) as string | null,
     signedIn: signedIn(a),
+    sessionOnly: !!a.sessionOnly,
     configured: configured(a),
     folder: a.folder,
     defaultFolder: r.defaultFolder,
@@ -994,7 +995,7 @@ const handlers: Record<string, (...args: any[]) => unknown> = {
    * keeps its folder and sync history; anyone else becomes a new account. `forId`: signing in again to that
    * account, so it must be that one.
    */
-  login: (...args: unknown[]) => exclusive(() => login(...(args as [unknown, unknown, unknown, unknown?, unknown?]))),
+  login: (...args: unknown[]) => exclusive(() => login(...(args as [unknown, unknown, unknown, unknown?, unknown?, unknown?]))),
   setup: (...args: unknown[]) => exclusive(() => setup(...(args as [unknown, unknown, unknown]))),
   setExcluded: (...args: unknown[]) => exclusive(() => setExcluded(...(args as [unknown, unknown]))),
   signInAgain: (id: unknown) => exclusive(() => signInAgain(id)),
@@ -1378,7 +1379,9 @@ async function refreshMe(a: Account): Promise<void> {
  * keeps its folder and sync history; anyone else becomes a new account. `forId`: signing in again to that
  * account, so it must be that one.
  */
-async function login(server: unknown, user: unknown, password: unknown, code?: unknown, forId?: unknown) {
+/** `remember`: only asked without a system keyring (`weakStore`): keep the sign-in after Cloudy quits, stored without
+ * real encryption. Without it the sign-in lasts until Cloudy quits (it used to be stored as plain Base64 always). */
+async function login(server: unknown, user: unknown, password: unknown, code?: unknown, forId?: unknown, remember?: unknown) {
   try {
     const url = normalizeServer(str(server, 2048));
     const r = await Api.login(url, str(user, 256).trim(), str(password, 1024), code ? str(code, 64) : undefined, `Desktop (${hostname()})`, userAgent, net.fetch);
@@ -1410,7 +1413,7 @@ async function login(server: unknown, user: unknown, password: unknown, code?: u
     a.displayName = r.user.displayName;
     a.avatar = r.user.avatar ?? null;
     a.rootId = r.user.rootId;
-    encodeToken(a, r.token);
+    encodeToken(a, r.token, !weakStore || remember === true);
     if (!a.folder) {
       const suggested = run(a).defaultFolder = await defaultFolder(home, a.user, otherFolders(a));
       // The window may still show an earlier suggestion (signing in again while its setup page is open): that one
@@ -1628,7 +1631,8 @@ app.whenReady().then(async () => {
       r.conflicts = r.conflicts.filter((_, i) => there[i]);
     }
   }
-  weakStore = weakTokenStorage();
+  // Development runs can act as a Linux desktop without a keyring (CLOUDY_TEST_WEAK_STORE=1) to test that path.
+  weakStore = weakTokenStorage() || (!app.isPackaged && process.env.CLOUDY_TEST_WEAK_STORE === '1');
   if (weakStore) console.warn('Cloudy: no system keyring: the sign-in is stored without real encryption');
   await moveOldFolders();
   for (const a of settings.accounts) {
