@@ -33,8 +33,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** [twoFactor] is true when the server asks for (or rejected) a two-factor code. */
-class ApiException(val status: Int, message: String, val twoFactor: Boolean = false) : Exception(message)
+/**
+ * [twoFactor] is true when the server asks for (or rejected) a two-factor code. [said]: the answer was Cloudy's own
+ * JSON error (`{"error": …}`), not whatever else answered at the address (a proxy's HTML page, a captive portal).
+ */
+class ApiException(val status: Int, message: String, val twoFactor: Boolean = false, val said: Boolean = false) : Exception(message)
 
 /** The file being uploaded could not be read to its end: a problem of that file, not of the network. */
 class SourceException(message: String) : IOException(message)
@@ -108,9 +111,10 @@ class Api(private val session: Session) {
                         // logging out and in again must not sign the new session out.
                         if (res.code == 401 && !path.startsWith("/api/auth/") && sentToken != null && sentToken == session.token) onUnauthorized()
                         val body = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                        val msg = body?.get("error")?.jsonPrimitive?.content
+                        val error = body?.get("error") as? kotlinx.serialization.json.JsonPrimitive
+                        val msg = error?.takeIf { it.isString }?.content
                         val twoFactor = body?.get("twoFactor")?.jsonPrimitive?.content == "true"
-                        throw ApiException(res.code, msg ?: "HTTP ${res.code}", twoFactor)
+                        throw ApiException(res.code, msg ?: "HTTP ${res.code}", twoFactor, said = msg != null)
                     }
                     text
                 }

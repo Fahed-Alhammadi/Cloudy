@@ -18,9 +18,14 @@ import java.io.File
  *   files/<nodeId>/<name>     downloaded content
  *   dirs/<nodeId>.json        cached folder listing (for browsing without network)
  *   state.json                pinned ids + etag and details of each downloaded file (to open it offline)
+ *   tmp/<nodeId>/<name>       a new version while it downloads
+ *   old/<nodeId>/<name>       the previous version while the new one is put in its place (see [commit])
  * Disk work runs on Dispatchers.IO, one change at a time ([lock]); the getters only read the in-memory state.
+ * `nodes` holds, for a file, the version whose bytes are on the device (written only when they are), so a refresh
+ * that fails half-way never hides the last good copy. [account]: the signed-in user's id, to check that a "not
+ * found" came from the server these copies belong to.
  */
-class Offline(context: Context, private val api: Api) {
+class Offline(context: Context, private val api: Api, private val account: () -> String? = { null }) {
     private val root = File(context.filesDir, "offline")
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -41,7 +46,20 @@ class Offline(context: Context, private val api: Api) {
     // state.json grows with the pinned folders (thousands of files), so it is no longer read on the UI thread while
     // the app starts. Until it is loaded nothing counts as offline; [ready] waits for it.
     private val loading = CoroutineScope(Dispatchers.IO).launch {
+        recoverReplaced()
         runCatching { json.decodeFromString<State>(stateFile.readText()) }.getOrNull()?.let { read -> update { read } }
+    }
+
+    /**
+     * A stop between moving the previous version aside and putting the new one in place (see [commit]) leaves the
+     * previous one in old/: it goes back, since the saved state still names it. Anything else there is finished.
+     */
+    private fun recoverReplaced() {
+        File(root, "old").listFiles()?.forEach { o ->
+            val dir = File(root, "files/${o.name}")
+            if (!dir.exists()) { dir.parentFile?.mkdirs(); o.renameTo(dir) }
+        }
+        File(root, "old").deleteRecursively()
     }
 
     /** Changes the state in one step: pinning and unpinning don't wait for a running download, and nothing is lost. */
@@ -66,13 +84,20 @@ class Offline(context: Context, private val api: Api) {
         if (state.etags[node.id] != node.etag) null else File(root, "files/${node.id}/${SafeName.segment(node.name)}").takeIf { it.exists() }
 
     /** The node as last seen online, if its content is on the device: lets the app open it without network. */
-    fun savedNode(id: Long): FileNode? = state.nodes[id]?.takeIf { localFile(it) != null }
+    fun savedNode(id: Long): FileNode? {
+        val n = state.nodes[id] ?: return null
+        if (localFile(n) != null) return n
+        // Saved by an older version of the app, which noted a refresh's new version before its download had worked:
+        // the bytes on the device are the version in `etags`.
+        val kept = state.etags[id]?.let { n.copy(etag = it) } ?: return null
+        return kept.takeIf { localFile(it) != null }
+    }
 
     /**
      * A pinned file or folder as last seen online, when it can be opened without network: a file with its content
      * here, a folder with its saved listing. Reads the disk (folders): call it off the UI thread.
      */
-    fun savedItem(id: Long): FileNode? = state.nodes[id]?.takeIf { if (it.isDir) hasCachedListing(id) else localFile(it) != null }
+    fun savedItem(id: Long): FileNode? = state.nodes[id]?.let { if (it.isDir) it.takeIf { hasCachedListing(id) } else savedNode(id) }
 
     fun hasCachedListing(id: Long): Boolean = File(root, "dirs/$id.json").exists()
 
@@ -113,6 +138,10 @@ class Offline(context: Context, private val api: Api) {
         // restarts, a 500): what is on the server is then not known, and nothing is removed from the device this
         // time. Every copy that was not reached used to be deleted, so one bad answer emptied a pinned folder.
         var complete = true
+        // "Not found" costs a pin or a copy only once the server shows it is the one answering for this account
+        // (see [confirmGone]): a reverse proxy that says 404 for every address used to empty everything kept offline.
+        val gone = mutableSetOf<Long>()
+        var sawGone = false
         // What has been downloaded is written down every few seconds and when the run is cut short. It used to be
         // saved only at the very end, so after a stop (the background job's time limit, the app closed) every file
         // was downloaded again.
@@ -127,7 +156,8 @@ class Offline(context: Context, private val api: Api) {
             try {
                 block()
             } catch (e: ApiException) {
-                if (e.status != 404) complete = false // 404: deleted since the listing, its copy goes with the clean-up
+                // Deleted since the listing: its copy goes with the clean-up (after [confirmGone]).
+                if (isGone(e)) sawGone = true else complete = false
             }
         }
         /** [pin]: the pinned item this belongs to. */
@@ -135,8 +165,8 @@ class Offline(context: Context, private val api: Api) {
             val listing = api.node(id)
             val n = listing.node
             keep += n.id
-            update { it.copy(nodes = it.nodes + (n.id to n)) }
             if (n.isDir) {
+                update { it.copy(nodes = it.nodes + (n.id to n)) }
                 cacheListing(listing)
                 for (c in listing.children.orEmpty()) {
                     // Unpinned meanwhile: leave the rest of it (this run then removes nothing; the next one tidies up).
@@ -153,8 +183,11 @@ class Offline(context: Context, private val api: Api) {
                 try {
                     visit(id, id)
                 } catch (e: ApiException) {
-                    if (e.status == 404) update { it.copy(pinned = it.pinned - id) } else complete = false
+                    if (isGone(e)) gone += id else complete = false
                 }
+            }
+            if (sawGone || gone.isNotEmpty()) {
+                if (confirmGone()) update { it.copy(pinned = it.pinned - gone) } else complete = false
             }
         } finally {
             save() // also when cancelled or the connection is lost
@@ -163,21 +196,82 @@ class Offline(context: Context, private val api: Api) {
         fetched
     }
 
+    /** "Not found" in the server's own words. A 404 from whatever else answers at the address is no such thing. */
+    private fun isGone(e: ApiException) = e.status == 404 && e.said
+
+    /** The server answers for the signed-in account: its "not found" can be believed. */
+    private suspend fun confirmGone(): Boolean {
+        val want = account() ?: return false
+        return try {
+            api.me().id == want
+        } catch (e: ApiException) {
+            false
+        } catch (e: kotlinx.serialization.SerializationException) {
+            false
+        }
+    }
+
     private suspend fun fetchFile(n: FileNode, keep: MutableSet<Long>): File? {
         keep += n.id
-        update { it.copy(nodes = it.nodes + (n.id to n)) }
-        if (localFile(n) != null) return null
+        if (localFile(n) != null) {
+            update { it.copy(nodes = it.nodes + (n.id to n)) }
+            return null
+        }
         // The new version goes to a side folder first: if the download fails (network lost), the previous copy
-        // stays and can still be opened offline.
+        // stays, and so does its entry in `nodes`, so it can still be opened offline.
         val tmp = File(root, "tmp/${n.id}")
         tmp.deleteRecursively()
-        api.download(n.id, File(tmp, SafeName.segment(n.name)))
+        val file = File(tmp, SafeName.segment(n.name))
+        api.download(n.id, file)
+        // Whatever answers 200 at the address (a Wi-Fi's sign-in page) is not the file unless it has its length.
+        if (file.length() != n.size) {
+            tmp.deleteRecursively()
+            throw ApiException(502, "Download failed (HTTP 502)")
+        }
+        return commit(n, tmp)
+    }
+
+    /**
+     * Puts the complete new version in `tmp` in place of the previous one, then notes it. The previous one is moved
+     * aside first and removed only after the new one is in place; a stop in between is undone at the next start
+     * ([recoverReplaced]). [persist]: save the state before the previous version goes (a sync saves every few
+     * seconds instead: state.json can be large).
+     */
+    private fun commit(n: FileNode, tmp: File, persist: Boolean = false): File {
         val dir = File(root, "files/${n.id}")
-        dir.deleteRecursively()
+        val old = File(root, "old/${n.id}")
+        old.deleteRecursively()
         dir.parentFile?.mkdirs()
-        if (!tmp.renameTo(dir)) throw java.io.IOException("Could not save ${n.name}")
-        update { it.copy(etags = it.etags + (n.id to n.etag)) }
+        if (dir.exists()) {
+            old.parentFile?.mkdirs()
+            if (!dir.renameTo(old)) throw java.io.IOException("Could not save ${n.name}")
+        }
+        if (!tmp.renameTo(dir)) {
+            old.renameTo(dir) // the previous version back
+            throw java.io.IOException("Could not save ${n.name}")
+        }
+        update { it.copy(etags = it.etags + (n.id to n.etag), nodes = it.nodes + (n.id to n)) }
+        if (persist) save()
+        old.deleteRecursively()
         return File(dir, SafeName.segment(n.name))
+    }
+
+    /**
+     * The text editor saved [bytes] as [saved] on the server: a file kept on the device gets these bytes at once,
+     * so reopening it without a connection shows the edit (it used to show the version before it until the next
+     * sync). Files that are not kept offline are left alone.
+     */
+    suspend fun savedEdit(saved: FileNode, bytes: ByteArray) {
+        ready()
+        if (state.etags[saved.id] == null) return
+        io {
+            if (state.etags[saved.id] == null) return@io // unpinned meanwhile
+            val tmp = File(root, "tmp/${saved.id}")
+            tmp.deleteRecursively()
+            tmp.mkdirs()
+            File(tmp, SafeName.segment(saved.name)).writeBytes(bytes)
+            commit(saved, tmp, persist = true)
+        }
     }
 
     /** Deletes content no longer reachable from a pinned item. */
@@ -191,6 +285,7 @@ class Offline(context: Context, private val api: Api) {
             }
         }
         File(root, "tmp").deleteRecursively() // downloads that were interrupted
+        File(root, "old").deleteRecursively()
         File(root, "files").listFiles()?.forEach { f -> if (f.name.toLongOrNull() !in live) f.deleteRecursively() }
         File(root, "dirs").listFiles()?.forEach { f -> if (f.nameWithoutExtension.toLongOrNull() !in live) f.delete() }
         update { it.copy(etags = it.etags.filterKeys { id -> id in live }, nodes = it.nodes.filterKeys { id -> id in live }) }

@@ -341,8 +341,14 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
     fun save(overwrite: Boolean) {
         saving = true
         scope.launch {
-            runCatching { Services.api.saveText(n.id, text, if (overwrite) null else etag.takeIf { it.isNotEmpty() }) }
-                .onSuccess { loaded = text; etag = it.etag; onSaved(it); toast(context, context.getString(R.string.saved)) }
+            val sent = text
+            runCatching { Services.api.saveText(n.id, sent, if (overwrite) null else etag.takeIf { it.isNotEmpty() }) }
+                .onSuccess { saved ->
+                    loaded = sent; etag = saved.etag; onSaved(saved); toast(context, context.getString(R.string.saved))
+                    // A file kept offline gets the saved text at once (it used to open the version before the edit
+                    // without a connection, until the next sync). In the app's scope: leaving the editor doesn't cut it.
+                    Services.appScope.launch { runCatching { Services.offline.savedEdit(saved, sent.toByteArray(Charsets.UTF_8)) } }
+                }
                 .onFailure {
                     if (it is io.cloudy.app.data.ApiException && it.status == 412) changedElsewhere = true
                     else toast(context, it.message ?: context.getString(R.string.save_failed))

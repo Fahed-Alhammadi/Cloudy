@@ -1,3 +1,3 @@
-• A new About Cloudy screen: tap the version to copy it, and read what's new, the software license and third-party licenses right in the app.
-• Recent now shows the files you open, not only the ones you add or change (needs server 2.8 or later).
-• Updated app components (Kotlin, Jetpack Compose, biometric sign-in) for smoother, more reliable use.
+• Files kept offline stay on your phone when a server or proxy answers with an error. Only files really deleted from your server are removed.
+• If a refresh of an offline file is interrupted, the last complete copy still opens without a connection.
+• Text you save in the editor is in the offline copy right away, so it opens with your edit even without a connection.

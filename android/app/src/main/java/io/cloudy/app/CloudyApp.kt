@@ -29,7 +29,7 @@ class CloudyApp : Application(), ImageLoaderFactory {
         if (BuildConfig.DEBUG) StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
         Services.session = Session(this)
         Services.api = Api(Services.session)
-        Services.offline = Offline(this, Services.api)
+        Services.offline = Offline(this, Services.api) { Services.session.user.value?.id?.takeIf { it.isNotEmpty() } }
         io.cloudy.app.ui.Appearance.init(this)
         // A rejected token (revoked under Devices on the web, account deleted) signs out, also when only a background
         // job (photo backup, offline sync) is running; set here so it never holds on to an old activity.
