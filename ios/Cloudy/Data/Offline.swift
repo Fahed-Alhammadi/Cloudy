@@ -493,12 +493,49 @@ final class Offline: @unchecked Sendable {
         }
         // Everything was removed while it downloaded (sign-out): nothing is put back.
         guard lock.withLock({ epoch == run.epoch }) else { throw CancellationError() }
-        let dir = copyDir(n.id)
-        try? fm.removeItem(at: dir)
-        try fm.createDirectory(at: filesDir, withIntermediateDirectories: true)
-        try fm.moveItem(at: tmp, to: dir)
+        try putInPlace(tmp, n.id)
         try update(run) { $0.etags[n.id] = n.etag ?? "" }
         return true
+    }
+
+    /// Puts the complete new version in `tmp` where the previous one is. The previous one used to be removed first,
+    /// so a stop between the two steps left no copy at all; `replaceItemAt` swaps them in one step (APFS) and keeps
+    /// the previous one when it fails.
+    private func putInPlace(_ tmp: URL, _ id: Int64) throws {
+        let dir = copyDir(id)
+        try fm.createDirectory(at: filesDir, withIntermediateDirectories: true)
+        if fm.fileExists(atPath: dir.path) {
+            _ = try fm.replaceItemAt(dir, withItemAt: tmp, backupItemName: nil, options: [])
+        } else {
+            try fm.moveItem(at: tmp, to: dir)
+        }
+    }
+
+    /// The text editor saved `data` as `saved` on the server: a file kept on this iPhone gets these bytes at once, so
+    /// reopening it without a connection shows the edit (it used to show the version before it until the next sync).
+    /// Files that are not kept offline are left alone.
+    func savedEdit(_ saved: FileNode, _ data: Data) async {
+        await ready()
+        guard lock.withLock({ state.etags[saved.id] }) != nil else { return }
+        await io {
+            guard lock.withLock({ state.etags[saved.id] }) != nil else { return } // unpinned meanwhile
+            let tmp = tmpDir.appendingPathComponent("edit-\(saved.id)", isDirectory: true)
+            try? fm.removeItem(at: tmp)
+            do {
+                try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+                try data.write(to: tmp.appendingPathComponent(safeFileName(saved.name), isDirectory: false))
+                try putInPlace(tmp, saved.id)
+            } catch {
+                try? fm.removeItem(at: tmp)
+                return // the copy from before stays; the next sync fetches the new one
+            }
+            update {
+                $0.etags[saved.id] = saved.etag ?? ""
+                $0.nodes[saved.id] = saved
+            }
+            save()
+            touched()
+        }
     }
 
     /// After a complete run: deletes content no longer reachable from a pinned item (`keep`: everything the run saw).

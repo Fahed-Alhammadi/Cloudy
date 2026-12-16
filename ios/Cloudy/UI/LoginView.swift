@@ -189,7 +189,7 @@ struct LoginView: View {
                     try await API.shared.login(server: address, user: user.trimmingCharacters(in: .whitespaces),
                                                password: password, code: needsCode ? code : nil)
                 }
-                session.signIn(server: address, token: r.token, user: r.user)
+                try session.signIn(server: address, token: r.token, user: r.user)
             } catch let e as APIError where e.twoFactor {
                 if needsCode { error = e.message }
                 needsCode = true
@@ -260,7 +260,7 @@ struct LoginView: View {
                     return
                 }
                 guard let r = try await passkey.run(server: address) else { return } // cancelled: back to the form
-                session.signIn(server: address, token: r.token, user: r.user)
+                try session.signIn(server: address, token: r.token, user: r.user)
             } catch {
                 self.error = errorText(error)
             }

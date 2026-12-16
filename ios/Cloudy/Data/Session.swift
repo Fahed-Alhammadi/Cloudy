@@ -32,7 +32,7 @@ final class Session {
         if let s = env["CLOUDY_SERVER"], let t = env["CLOUDY_TOKEN"] {
             // Stored like a real sign-in, so the Files extension (which reads them) can be tested too.
             Session.sharedDefaults.set(s, forKey: "server")
-            Keychain.set("token", t)
+            try? Keychain.set("token", t)
             server = s
             API.shared.server = s
             API.shared.token = t
@@ -90,7 +90,11 @@ final class Session {
 
     var rootId: Int64 { user?.rootId ?? 0 }
 
-    func signIn(server: String, token: String, user: User) {
+    /// Throws, changing nothing, when the sign-in can't be stored: the account that was here stays as it was.
+    func signIn(server: String, token: String, user: User) throws {
+        // Stored first: nothing about the account changes unless the token is safe in the Keychain (the share and
+        // Files extensions read it there, and so does the next launch).
+        try Keychain.set("token", token)
         waitingForKeychain = false
         // Another account (or server: node ids are per server) signed in here before: its offline copies go.
         Offline.shared.signedIn(server: server, user: user.id)
@@ -98,7 +102,6 @@ final class Session {
         MainActor.assumeIsolated { Backup.shared.signedIn(server: server, user: user) }
         self.server = server
         Session.sharedDefaults.set(server, forKey: "server")
-        Keychain.set("token", token)
         API.shared.server = server
         API.shared.token = token
         update(user)

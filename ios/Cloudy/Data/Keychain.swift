@@ -36,12 +36,27 @@ enum Keychain {
         }
     }
 
-    static func set(_ key: String, _ value: String) {
-        delete(key)
-        var q = query(key)
-        q[kSecValueData as String] = Data(value.utf8)
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+    /// The Keychain refused to store the value (`status` is Security's OSStatus).
+    struct WriteError: LocalizedError {
+        let status: OSStatus
+        var errorDescription: String? {
+            String(localized: "Cloudy couldn't save your sign-in on this iPhone. Unlock it and try again.")
+        }
+    }
+
+    /// Stores `value`, replacing what is there in place. It used to delete the item first and ignore the answer of
+    /// the add: a failed write then left no sign-in at all while the app went on as signed in until the next launch.
+    static func set(_ key: String, _ value: String) throws {
+        let data = Data(value.utf8)
+        let attrs: [String: Any] = [kSecValueData as String: data,
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var status = SecItemUpdate(query(key) as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var q = query(key)
+            q.merge(attrs) { _, new in new }
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw WriteError(status: status) }
     }
 
     static func delete(_ key: String) { SecItemDelete(query(key) as CFDictionary) }

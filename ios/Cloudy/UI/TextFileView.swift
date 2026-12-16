@@ -150,8 +150,12 @@ struct TextFileView: View {
         let content = text
         Task {
             do {
-                etag = try await API.shared.saveText(node.id, content, etag: overwrite ? nil : etag).etag
+                let stored = try await API.shared.saveText(node.id, content, etag: overwrite ? nil : etag)
+                etag = stored.etag
                 saved = content
+                // A file kept offline gets the saved text at once (without a connection it used to open the version
+                // before this edit until the next sync).
+                Task.detached { await Offline.shared.savedEdit(stored, Data(content.utf8)) }
                 saves += 1
             } catch let e as APIError where e.status == 412 {
                 changedElsewhere = true

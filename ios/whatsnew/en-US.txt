@@ -1,3 +1,3 @@
-• A new About Cloudy screen: tap the version to copy it, and read what's new and the software license right in the app.
-• Recent now shows the files you open, not only the ones you add or change (needs server 2.8 or later).
-• Better accessibility: VoiceOver reads each file as one item with its actions and announces finished uploads and copied links; icons and buttons grow with larger text; Reduce Motion is respected; file names in right-to-left scripts display correctly.
+• If your iPhone can't store your sign-in safely, Cloudy now says so and lets you try again, instead of signing you out at the next launch.
+• If a refresh of an offline file is interrupted, the last complete copy still opens without a connection.
+• Text you save in the editor is in the offline copy right away, so it opens with your edit even without a connection.
