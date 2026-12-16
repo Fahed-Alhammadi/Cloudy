@@ -11,7 +11,9 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
-## Unreleased
+## 2.9.1 (2026-12-16)
+
+**Office previews without symlinks.** Nothing to do before updating.
 
 - Office previews also work where the server may not create symlinks (Windows without developer mode): the
   file is linked or copied into the conversion folder instead.
