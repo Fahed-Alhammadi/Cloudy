@@ -104,7 +104,7 @@ The browser and every app use the JSON API (`/api/*`) and live updates (`/api/ev
 | Client | How it signs in |
 |---|---|
 | Browser | Password or passkey → session cookie (HttpOnly, SameSite=Lax, Secure behind HTTPS), plus a year-long cookie that only says "this browser signed in to this account before" (the account name, signed by the server) |
-| Android, iPhone and desktop apps | `POST /api/auth/token` (password) or the passkey sign-in below → device token, sent as `Authorization: Bearer …` (kept in app-private storage, the iOS Keychain, or encrypted with the OS keychain on desktop) |
+| Android, iPhone and desktop apps | `POST /api/auth/token` (password) or the passkey sign-in below → device token, sent as `Authorization: Bearer …` (kept in app-private storage, the iOS Keychain, or encrypted with the OS keychain on desktop; Linux without a keyring: in memory until the app quits, unless the user asks to stay signed in) |
 
 - **Two-factor authentication** uses TOTP (RFC 6238: SHA-1, 6 digits, 30 s, ±1 step), implemented in `totp.ts`.
   - Setup keeps the secret pending until a valid code confirms it. Then 10 single-use recovery codes are issued,

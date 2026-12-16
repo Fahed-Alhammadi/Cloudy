@@ -108,9 +108,11 @@ After the server signs the app out, "Sign in again" keeps the folder and its sta
 another one is added with "+ Add account").
 
 Sign-in uses `POST /api/auth/token` (a device token named "Desktop (<hostname>)"). The token is encrypted with
-`safeStorage` (the OS keychain). Linux without a keyring (no GNOME Keyring or KWallet in the session): the token is
-kept in `settings.json` (readable by this user only) without real encryption; the app logs that once at start and
-says it under the account's name.
+`safeStorage` (the OS keychain). Linux without a keyring (no GNOME Keyring or KWallet in the session): since 2.2 the
+sign-in lasts until Cloudy quits and the token is never written to disk, so each start asks to sign in again. The
+sign-in form then offers "Stay signed in after Cloudy quits": with it ticked, the token is kept in `settings.json`
+(readable by this user only) without real encryption, as before 2.2. The account card says which of the two applies.
+Development runs can act as such a desktop with `CLOUDY_TEST_WEAK_STORE=1`.
 
 ## File manager badges (1.7+)
 
