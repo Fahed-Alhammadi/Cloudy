@@ -1,3 +1,5 @@
-• Files kept offline stay on your phone when a server or proxy answers with an error. Only files really deleted from your server are removed.
-• If a refresh of an offline file is interrupted, the last complete copy still opens without a connection.
-• Text you save in the editor is in the offline copy right away, so it opens with your edit even without a connection.
+• Files kept offline stay on your phone when a server or proxy answers with an error, and one interrupted download no longer stops the others.
+• An interrupted refresh keeps the last complete copy.
+• Text you save in the editor goes into the offline copy right away.
+• When you're offline, Home has a button that opens your offline files.
+• "Copy link" in the file menu is now "Copy public link", as it makes one when needed.

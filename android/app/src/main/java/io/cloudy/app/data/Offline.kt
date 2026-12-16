@@ -77,6 +77,8 @@ class Offline(context: Context, private val api: Api, private val account: () ->
     suspend fun ready() = loading.join()
 
     fun isPinned(id: Long) = id in pinnedSeen.value
+    /** The pinned ids as Compose state: a screen that reads it redraws (and can reload) when pins come or go. */
+    val pinnedNow: Set<Long> get() = pinnedSeen.value
     val pinned: Set<Long> get() = state.pinned
 
     // The in-memory check comes first, so files that aren't offline never touch the disk (called while drawing lists).
@@ -151,13 +153,19 @@ class Offline(context: Context, private val api: Api, private val account: () ->
             onProgress(name)
             if (System.nanoTime() - savedAt > 5_000_000_000L) { save(); savedAt = System.nanoTime() }
         }
-        /** One item; a failure skips only that item, so one bad file no longer stops the files after it. */
+        /**
+         * One item; a failure skips only that item, so one bad file no longer stops the files after it. That includes
+         * a download cut off half-way (it used to end the whole run); only "the server can't be reached" ends it.
+         */
         suspend fun each(block: suspend () -> Unit) {
             try {
                 block()
             } catch (e: ApiException) {
                 // Deleted since the listing: its copy goes with the clean-up (after [confirmGone]).
                 if (isGone(e)) sawGone = true else complete = false
+            } catch (e: java.io.IOException) {
+                if (unreachable(e)) throw e
+                complete = false
             }
         }
         /** [pin]: the pinned item this belongs to. */
@@ -184,6 +192,9 @@ class Offline(context: Context, private val api: Api, private val account: () ->
                     visit(id, id)
                 } catch (e: ApiException) {
                     if (isGone(e)) gone += id else complete = false
+                } catch (e: java.io.IOException) {
+                    if (unreachable(e)) throw e
+                    complete = false
                 }
             }
             if (sawGone || gone.isNotEmpty()) {
@@ -195,6 +206,11 @@ class Offline(context: Context, private val api: Api, private val account: () ->
         if (complete) cleanup(keep)
         fetched
     }
+
+    /** No connection to the server at all: the rest of the run would fail the same way. */
+    private fun unreachable(e: java.io.IOException) =
+        e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException ||
+            e is java.net.SocketTimeoutException || e is javax.net.ssl.SSLException
 
     /** "Not found" in the server's own words. A 404 from whatever else answers at the address is no such thing. */
     private fun isGone(e: ApiException) = e.status == 404 && e.said

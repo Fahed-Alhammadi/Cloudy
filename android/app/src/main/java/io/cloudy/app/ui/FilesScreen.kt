@@ -1207,7 +1207,8 @@ fun NodeActions(
             // Links and people in one sheet (it replaced "Share link", "Share with people" and "Manage sharing").
             if (isOwner) {
                 SheetAction(stringResource(R.string.share), Icons.Outlined.Share) { dialog = "share" }
-                SheetAction(stringResource(R.string.copy_link), Icons.Outlined.Link) { dialog = "copylink" }
+                // Copies the file's public link, making one first when it has none: "public" says who can open it.
+                SheetAction(stringResource(R.string.copy_public_link), Icons.Outlined.Link) { dialog = "copylink" }
             }
             SheetAction(stringResource(if (node.isDir) R.string.download_zip else R.string.download), Icons.Outlined.Download) { saveAs.launch(node.name + if (node.isDir) ".zip" else "") }
             if (!node.isDir) SheetAction(stringResource(R.string.send_to), Icons.AutoMirrored.Outlined.Send) { onClose(); scope.launch { runCatching { sendToApp(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: failed) } } }
@@ -1407,7 +1408,10 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
             error = null
         } catch (e: Exception) { if (items == null) error = e.message }
     }
-    LaunchedEffect(kind) { load() }
+    // Available offline: read again when the pins change (a sync that found a pinned item deleted on the server used to
+    // leave it in this list until the screen was opened again).
+    val pins = if (kind == "offline") Services.offline.pinnedNow else null
+    LaunchedEffect(kind, pins) { load() }
     LaunchedEffect(kind) {
         if (kind != "offline") Live.events.filter { it.folders.isNotEmpty() || it.shares }.collectLatest { delay(400); load() }
     }

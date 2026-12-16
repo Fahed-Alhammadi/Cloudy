@@ -152,6 +152,7 @@
     <string name="offline_banner_saved">You\'re offline. This is the copy saved on this phone.</string>
     <string name="offline_banner_stale">Can\'t reach the server. This list may be out of date.</string>
     <string name="offline_banner_files">You\'re offline. Files kept on this phone still open.</string>
+    <string name="open_offline_files">Open offline files</string>
     <string name="offline_summary">%1$s on this phone · kept up to date on Wi-Fi</string>
     <string name="offline_sync_now">Update now</string>
     <string name="offline_synced">Offline files are up to date</string>
@@ -184,6 +185,7 @@
     <string name="people_and_groups">People and groups</string>
     <string name="public_link">Public link</string>
     <string name="copy_link">Copy link</string>
+    <string name="copy_public_link">Copy public link</string>
     <string name="link_copied">Link copied</string>
     <string name="link_created_copied">Link created and copied</string>
     <string name="send_link">Send link</string>

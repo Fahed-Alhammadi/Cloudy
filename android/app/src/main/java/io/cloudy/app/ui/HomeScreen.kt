@@ -131,7 +131,10 @@ fun HomeScreen(nav: NavController) {
             LazyColumn(Modifier.fillMaxSize().readableWidth(840.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                 // No connection: what still works, above the cards (the Server card says "Offline" too).
                 if (connection == io.cloudy.app.data.Connection.State.OFFLINE) item(key = "offline", contentType = "offline") {
-                    OfflineBanner(stringResource(R.string.offline_banner_files), onRetry = reload)
+                    // One tap to what still opens (it took More → Available offline), when something is kept offline.
+                    val open = stringResource(R.string.open_offline_files)
+                    OfflineBanner(stringResource(R.string.offline_banner_files), onRetry = reload,
+                        action = (open to { nav.navigate("offline") }).takeIf { Services.offline.pinnedNow.isNotEmpty() })
                 }
                 item(key = "status", contentType = "status") { StatusCards(nav) }
                 item(key = "recent-head", contentType = "head") {

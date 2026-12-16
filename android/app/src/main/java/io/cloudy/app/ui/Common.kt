@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -283,14 +284,27 @@ fun EmptyState(icon: ImageVector, text: String, title: String? = null, onRetry: 
  * last list loaded), with Try again when [onRetry] is set. Announced by TalkBack when it appears.
  */
 @Composable
-fun OfflineBanner(text: String, onRetry: (() -> Unit)? = null) =
-    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min = 48.dp).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
-        .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+fun OfflineBanner(text: String, onRetry: (() -> Unit)? = null, action: Pair<String, () -> Unit>? = null) {
+    val box = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min = 48.dp)
+        .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }
+    if (action == null) Row(box.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.CloudOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Text(text, Modifier.padding(start = 12.dp, end = 8.dp).weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         onRetry?.let { TextButton(onClick = it) { Text(stringResource(R.string.try_again)) } }
     }
+    // With an action (Home: open the files kept offline) the buttons go under the text, so both fit on a phone.
+    else Column(box.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.CloudOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Text(text, Modifier.padding(start = 12.dp, end = 10.dp).weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            onRetry?.let { TextButton(onClick = it) { Text(stringResource(R.string.try_again)) } }
+            TextButton(onClick = action.second) { Text(action.first) }
+        }
+    }
+}
 
 // ---------------------------------------------------------------- window sizes
 
