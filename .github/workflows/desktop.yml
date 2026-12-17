@@ -8,22 +8,24 @@
 #     Tauri NSIS installer (x64).
 #   - linux: the Dolphin plugin, AppImage and .deb for x64 and arm64; the AppImage must start and keep running, the
 #     .deb must install and remove cleanly.
-#   - mac: the SwiftUI Mac app (stage 4b, see the placeholder below).
+#   - mac: the SwiftUI Mac app, universal; on a tag Developer ID signed, notarized and stapled, as a dmg, the zip
+#     Sparkle installs and appcast.xml signed with the key derived from UPDATE_SIGNING_KEY (scripts/appcast.sh).
 #   - sign: the updater signatures (*.sig) of every Windows and Linux package and latest.json. On a desktop-X.Y.Z
 #     tag it runs in the `desktop-release` environment with the key derived at run time from UPDATE_SIGNING_KEY
 #     (scripts/tauri-update-key.mjs: masked, never printed, refused unless it matches the public key in
 #     desktop/app/src-tauri/tauri.conf.json). Any other run signs with a throwaway key, so signing and latest.json
 #     are checked on every change and the real key is used only for a release. No build tool runs in this job (only
 #     the Tauri CLI, installed without install scripts), so nothing a dependency builds ever sees the key.
-#   - release (tags only): the GitHub release titled vX.Y.Z, Latest, with every package and latest.json
+#   - release (tags only): the GitHub release titled vX.Y.Z, Latest, with every package, the updater signatures,
+#     latest.json and appcast.xml
 #     (scripts/github-release.sh). Installed apps update from releases/latest/download/latest.json (Windows,
 #     Linux; tauri-plugin-updater) and appcast.xml (Mac; Sparkle), never through the GitHub API.
 # Release = push the tag desktop-X.Y.Z on a commit whose files have that version (scripts/version.py check).
 # Release secrets live in the `desktop-release` environment (only desktop-* tags may use it; no approval step, owner
-# decision 2026-11-20): UPDATE_SIGNING_KEY (Ed25519, PEM), and for the Mac job MACOS_CERTIFICATE_P12,
-# MACOS_INSTALLER_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD. Repository secrets: the App Store Connect API key
-# APP_STORE_CONNECT_API_KEY_ID / _ISSUER_ID / _KEY_P8 (Mac notarization). Windows and Linux packages are not
-# code-signed (owner decision: cost).
+# decision 2026-11-20): UPDATE_SIGNING_KEY (Ed25519, PEM), and for the Mac job MACOS_CERTIFICATE_P12 (Developer ID
+# Application, base64 .p12) and MACOS_CERTIFICATE_PASSWORD (MACOS_INSTALLER_CERTIFICATE_P12 is no longer used: there
+# is no .pkg). Repository secrets: the App Store Connect API key APP_STORE_CONNECT_API_KEY_ID / _ISSUER_ID / _KEY_P8
+# (Mac notarization, given to that step only). Windows and Linux packages are not code-signed (owner decision: cost).
 name: Desktop
 
 on:
@@ -36,6 +38,7 @@ on:
       - 'scripts/version.py'
       - 'scripts/github-release.sh'
       - 'scripts/tauri-update-key.mjs'
+      - 'scripts/appcast.sh'
       - '.github/workflows/desktop.yml'
   pull_request:
     paths: *paths
@@ -299,6 +302,9 @@ jobs:
     env:
       # linuxdeploy (AppImage) and the AppImage itself run without FUSE on the runner.
       APPIMAGE_EXTRACT_AND_RUN: 1
+      # linuxdeploy's own (old) strip cannot read Ubuntu 24.04's libraries (.relr.dyn) and fails the AppImage;
+      # the release profile already strips the app (strip = true).
+      NO_STRIP: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -335,7 +341,7 @@ jobs:
         run: |
           npm ci --ignore-scripts
           printf '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/unsigned.json"
-          npx tauri build --ci --bundles appimage,deb --config src-tauri/packaging/linux-${{ matrix.arch }}.json \
+          npx tauri build --ci --verbose --bundles appimage,deb --config src-tauri/packaging/linux-${{ matrix.arch }}.json \
             --config "$RUNNER_TEMP/unsigned.json"
       # One AppImage and one .deb, named for the version; the .deb carries the Dolphin plugin, the file manager
       # extension, the emblems and the license texts, and runs its postinst/postrm (the Dolphin plugin's copy).
@@ -401,19 +407,189 @@ jobs:
           path: ${{ runner.temp }}/packages
           if-no-files-found: error
 
-  # mac: the native SwiftUI Mac app, added in stage 4b after desktop/macos is merged. Planned shape:
-  #   runs-on: xcode-27 (Xcode 27, global rule §12), environment `desktop-release` on desktop-* tags only.
-  #   Steps: core-ffi/build-swift.sh (CloudyCoreFFI.xcframework, arm64 + x86_64), XcodeGen desktop/macos/project.yml,
-  #   unit tests, then on tags: Developer ID signing from MACOS_CERTIFICATE_P12 / MACOS_CERTIFICATE_PASSWORD in a
-  #   throwaway keychain (copy the keychain steps of the Electron workflow in git history), notarization with the
-  #   App Store Connect key given to the notarize step only, stapling; the app must start (as the Electron job did).
-  #   Sparkle 2 feed: `appcast.xml` from Sparkle's generate_appcast / sign_update with the EdDSA key derived from
-  #   UPDATE_SIGNING_KEY (same key, Sparkle's form; refuse a key that does not match SUPublicEDKey in the app),
-  #   enclosure URL https://github.com/Fahed-Alhammadi/Cloudy/releases/download/desktop-X.Y.Z/<zip>.
-  #   Output: artifact `desktop-mac` = Cloudy_X.Y.Z_universal.dmg (people download it), Cloudy_X.Y.Z_mac.zip (the
-  #   Sparkle update) and appcast.xml. Non-tag runs build and test unsigned and upload nothing for the release.
-  #   Then add `mac` to the release job's `needs`, download `desktop-mac` there, and require appcast.xml, the zip
-  #   and the dmg in "Check the files".
+  # The native SwiftUI Mac app (desktop/macos): the Rust core as a universal xcframework (core-ffi/build-swift.sh),
+  # XcodeGen, Sparkle 2, a universal Release build (macos/build.sh), signed inside out (macos/sign.sh). On a
+  # desktop-X.Y.Z tag it runs in the `desktop-release` environment: Developer ID Application + hardened runtime +
+  # timestamp, notarized and stapled, then Cloudy-X.Y.Z-mac.dmg (people download it), Cloudy-X.Y.Z-mac.zip (the
+  # Sparkle update) and appcast.xml signed with the EdDSA key derived from UPDATE_SIGNING_KEY (scripts/appcast.sh).
+  # Any other run signs ad hoc (the same steps), writes the feed with a throwaway key, and keeps the app on the run.
+  # Both start the packaged app with throwaway data and home folders and check that it keeps running.
+  mac:
+    name: macOS (universal app, dmg, zip, appcast)
+    if: github.event_name != 'schedule'
+    runs-on: macos-26
+    timeout-minutes: 90 # a stuck step ends here instead of holding a runner for six hours
+    environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch, 2026-12-10)
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-about@0.9.3
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+      # macos/build.sh: the core (release, universal), the Xcode project, Sparkle, the license texts, xcodebuild.
+      - name: Build the universal app
+        run: |
+          desktop/macos/build.sh release
+          app=desktop/macos/build/Release/Cloudy.app
+          lipo -info "$app/Contents/MacOS/Cloudy"
+          lipo "$app/Contents/MacOS/Cloudy" -verify_arch arm64 x86_64
+          test -d "$app/Contents/PlugIns/CloudyFinder.appex" && test -d "$app/Contents/Frameworks/Sparkle.framework"
+          test -s "$app/Contents/Resources/legal/third-party.txt" && test -s "$app/Contents/Resources/legal/LICENSE.txt"
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.cloudy.desktop ]
+          [ -n "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")" ]
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "desktop-$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The app is $VERSION, the tag $GITHUB_REF_NAME"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      # Release builds only: the Developer ID Application certificate goes into a throwaway keychain for this run,
+      # with Apple's intermediates so the chain to the root is complete.
+      - name: Import the signing certificate
+        if: github.ref_type == 'tag'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          [ -n "$MACOS_CERTIFICATE_P12" ] || { echo "::error::The MACOS_CERTIFICATE_P12 secret is not set"; exit 1; }
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          for ca in DeveloperIDCA DeveloperIDG2CA; do
+            curl -fsSL -o "$RUNNER_TEMP/$ca.cer" "https://www.apple.com/certificateauthority/$ca.cer"
+            security import "$RUNNER_TEMP/$ca.cer" -k "$KEYCHAIN" || true
+          done
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          # shellcheck disable=SC2046 # one keychain path per word
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          NAME=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+          [ -n "$NAME" ] || { security find-identity -p codesigning "$KEYCHAIN"; echo "::error::No valid Developer ID Application identity"; exit 1; }
+          echo "SIGN_IDENTITY=$NAME" >> "$GITHUB_ENV"
+
+      # Inside out: Sparkle's helpers, the frameworks, the Finder extension (its sandbox entitlements), the app.
+      # Not a release: the same steps signed ad hoc.
+      - name: Sign the app
+        run: |
+          desktop/macos/sign.sh "${SIGN_IDENTITY:--}" desktop/macos/build/Release/Cloudy.app
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            codesign -dvv desktop/macos/build/Release/Cloudy.app 2>&1 | grep -E '^(Authority|TeamIdentifier|Timestamp|Runtime)'
+          fi
+
+      # The packaged app must start: nothing else in CI runs it. Throwaway data and home folders (the app honours
+      # CLOUDY_USER_DATA / CLOUDY_HOME in Release builds too), so it never sees a real install's data.
+      - name: The app starts and keeps running
+        run: |
+          app=desktop/macos/build/Release/Cloudy.app
+          CLOUDY_USER_DATA="$RUNNER_TEMP/cloudy-data" CLOUDY_HOME="$RUNNER_TEMP/cloudy-home" \
+            "$app/Contents/MacOS/Cloudy" > "$RUNNER_TEMP/start.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then
+            kill "$pid"; wait "$pid" 2>/dev/null || true
+            echo "The app started and kept running for 20 s."
+            ls "$RUNNER_TEMP/cloudy-data" || true
+          else
+            echo "::error::The app stopped right after starting"
+            cat "$RUNNER_TEMP/start.log"
+            exit 1
+          fi
+
+      # dmg: the app and a link to /Applications, signed. hdiutil is retried: it sometimes reports "Resource busy" on
+      # the hosted runners.
+      - name: Package (dmg, zip)
+        run: |
+          out="$RUNNER_TEMP/mac"
+          mkdir -p "$out" "$RUNNER_TEMP/dmg"
+          ditto desktop/macos/build/Release/Cloudy.app "$RUNNER_TEMP/dmg/Cloudy.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          dmg="$out/Cloudy-$VERSION-mac.dmg"
+          for try in 1 2 3; do
+            hdiutil create -volname Cloudy -srcfolder "$RUNNER_TEMP/dmg" -fs HFS+ -format UDZO -ov "$dmg" && break
+            [ $try = 3 ] && exit 1; sleep 10
+          done
+          if [ -n "${SIGN_IDENTITY:-}" ]; then codesign --force --sign "$SIGN_IDENTITY" --timestamp "$dmg"; fi
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+
+      # Notarizing the dmg notarizes the app inside (Apple records every nested binary): the dmg is stapled, then the
+      # app itself, which then goes into the zip Sparkle downloads. Stapling is retried because Apple publishes a new
+      # ticket with a delay. The App Store Connect key is given to this step only.
+      - name: Notarize and staple
+        if: github.ref_type == 'tag'
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          xcrun notarytool submit "$DMG" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait \
+            | tee "$RUNNER_TEMP/notarize.log"
+          grep -q 'status: Accepted' "$RUNNER_TEMP/notarize.log" || { echo "::error::Notarization was not accepted"; exit 1; }
+          for target in "$DMG" desktop/macos/build/Release/Cloudy.app; do
+            for try in 1 2 3 4 5 6; do xcrun stapler staple "$target" && break; [ $try = 6 ] && exit 1; sleep 30; done
+          done
+          spctl --assess --type execute -vv desktop/macos/build/Release/Cloudy.app
+          spctl --assess --type open --context context:primary-signature -vv "$DMG"
+
+      - name: Remove the signing keychain
+        if: always() && github.ref_type == 'tag'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+
+      # The Sparkle update: the (stapled) app zipped with ditto, and its feed. Release: the key derived from
+      # UPDATE_SIGNING_KEY (refused unless it matches SUPublicEDKey in the app). Other runs: a throwaway key, so
+      # generate_appcast and the signature check run on every change; that feed is never published.
+      - name: Zip and appcast.xml
+        env:
+          RELEASE: ${{ github.ref_type == 'tag' }}
+          UPDATE_SIGNING_KEY: ${{ github.ref_type == 'tag' && secrets.UPDATE_SIGNING_KEY || '' }}
+        run: |
+          out="$RUNNER_TEMP/mac"
+          zip="$out/Cloudy-$VERSION-mac.zip"
+          ditto -c -k --sequesterRsrc --keepParent desktop/macos/build/Release/Cloudy.app "$zip"
+          if [ "$RELEASE" = true ]; then
+            [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::The UPDATE_SIGNING_KEY secret is not set"; exit 1; }
+            tag="$GITHUB_REF_NAME"
+          else
+            UPDATE_SIGNING_KEY=$(node -e "process.stdout.write(require('node:crypto').generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}))")
+            export APPCAST_TEST_KEY=1
+            tag="desktop-$VERSION"
+          fi
+          export UPDATE_SIGNING_KEY
+          scripts/appcast.sh "$zip" "$tag" desktop/macos/build/Release/Cloudy.app "$out/appcast.xml"
+          unset UPDATE_SIGNING_KEY
+          cat "$out/appcast.xml"
+          ls -l "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: ${{ runner.temp }}/mac
+          if-no-files-found: error
 
   sign:
     name: Updater signatures and latest.json
@@ -484,7 +660,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [sign] # stage 4b: + mac
+    needs: [sign, mac]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # a stuck step ends here instead of holding a runner for six hours
@@ -499,16 +675,22 @@ jobs:
         with:
           name: signed-windows-linux
           path: assets
-      # stage 4b: download the `desktop-mac` artifact (dmg, zip, appcast.xml) into assets/ here.
-      # latest.json carries the signatures, so the .sig files are not published themselves.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: assets
+      # Every package, the two update feeds and the Windows/Linux updater signatures (also inside latest.json).
       - name: Check the files
         run: |
-          rm -f -- assets/*.sig
           v="${GITHUB_REF_NAME#desktop-}"
-          for f in latest.json "Cloudy_${v}_x64-setup.exe" "Cloudy_${v}_amd64.AppImage" "Cloudy_${v}_aarch64.AppImage" \
-            "Cloudy_${v}_amd64.deb" "Cloudy_${v}_arm64.deb"; do # stage 4b: + appcast.xml and the Mac dmg and zip
+          for f in latest.json appcast.xml "Cloudy-$v-mac.dmg" "Cloudy-$v-mac.zip" \
+            "Cloudy_${v}_x64-setup.exe" "Cloudy_${v}_amd64.AppImage" "Cloudy_${v}_aarch64.AppImage" \
+            "Cloudy_${v}_amd64.deb" "Cloudy_${v}_arm64.deb"; do
             test -f "assets/$f" || { echo "::error::$f is missing"; exit 1; }
+            case "$f" in Cloudy_*) test -s "assets/$f.sig" || { echo "::error::$f.sig is missing"; exit 1; } ;; esac
           done
+          grep -qF "releases/download/$GITHUB_REF_NAME/Cloudy-$v-mac.zip" assets/appcast.xml ||
+            { echo "::error::appcast.xml does not point at this release's zip"; exit 1; }
           ls -l assets
       - name: GitHub release
         env:

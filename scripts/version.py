@@ -18,8 +18,8 @@ Products: server (server/package.json), android (versionName in android/app/buil
 ios (MARKETING_VERSION in ios/project.yml), desktop (the native apps, desktop 3+: version in
 desktop/app/src-tauri/Cargo.toml, the Tauri app for Windows and Linux; a bump also sets the Rust workspace version in
 desktop/Cargo.toml (cloudy-core, cloudy-core-ffi), their entries in desktop/Cargo.lock, a "version" in
-desktop/app/src-tauri/tauri.conf.json if it has one, and MARKETING_VERSION / CURRENT_PROJECT_VERSION (+ 1) in
-desktop/macos/project.yml, the SwiftUI Mac app, when that file exists; `check` wants them all equal).
+desktop/app/src-tauri/tauri.conf.json if it has one, and MARKETING_VERSION / CURRENT_PROJECT_VERSION in
+desktop/macos/project.yml, the SwiftUI Mac app (both the version); `check` wants them all equal).
 """
 import os, re, subprocess, sys
 
@@ -45,7 +45,10 @@ ALSO = {
         ('desktop/Cargo.lock', r'^name = "cloudy-core"\nversion = "([^"]+)"', None, False),
         ('desktop/Cargo.lock', r'^name = "cloudy-core-ffi"\nversion = "([^"]+)"', None, False),
         ('desktop/app/src-tauri/tauri.conf.json', r'^  "version": "([^"]+)"', None, False),
-        ('desktop/macos/project.yml', r'MARKETING_VERSION: "?(\d+\.\d+\.\d+)"?', r'CURRENT_PROJECT_VERSION: "?(\d+)"?', True),
+        # The Mac app: macos/build.sh passes the workspace version for both at build time; the project's own
+        # defaults are kept in step (its build number is the version too, CFBundleVersion "X.Y.Z" for Sparkle).
+        ('desktop/macos/project.yml', r'MARKETING_VERSION: "?(\d+\.\d+\.\d+)"?', None, True),
+        ('desktop/macos/project.yml', r'CURRENT_PROJECT_VERSION: "?(\d+\.\d+\.\d+)"?', None, True),
     ],
 }
 # Release tag of each product: <product>-X.Y.Z. <product>-vX.Y.Z (renamed 2026-11-06) is still read.
@@ -78,7 +81,7 @@ def build_number(product):
     path, _, pattern = FILES[product]
     if pattern:
         return int(re.search(pattern, read(path)).group(1))
-    for path, _, pattern, _ in ALSO.get(product, []):  # desktop: the Mac app's build number, once it exists
+    for path, _, pattern, _ in ALSO.get(product, []):  # a numeric build number in another file (none at present)
         if pattern and exists(path) and (found := re.findall(pattern, read(path), re.M)):
             return max(map(int, found))
     return None
