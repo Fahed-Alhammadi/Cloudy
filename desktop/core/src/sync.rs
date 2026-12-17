@@ -299,7 +299,6 @@ struct Inner {
     retry_wait: Option<u64>,
     failures: u32,
     interval_gen: u64,
-    watcher: Option<Box<dyn notify::Watcher + Send>>,
     /// Linux: the folders watched one by one, with their inode.
     dir_watchers: HashMap<PathBuf, u64>,
     watching: bool,
@@ -349,6 +348,9 @@ pub struct SyncEngine {
     platform: String,
     rt: tokio::runtime::Handle,
     inner: Mutex<Inner>,
+    /// Its own lock, never taken while `inner` is held: notify's (un)watch waits for its event thread, and that thread
+    /// may be in our handler waiting for `inner` (Linux, per-folder watches: a deadlock).
+    watcher: Mutex<Option<Box<dyn notify::Watcher + Send>>>,
     listeners: Mutex<Vec<Listener>>,
     idle: tokio::sync::Notify,
     pub hooks: Mutex<EngineHooks>,
@@ -462,7 +464,6 @@ impl SyncEngine {
             retry_wait: None,
             failures: 0,
             interval_gen: 0,
-            watcher: None,
             dir_watchers: HashMap::new(),
             watching: false,
             live: None,
@@ -503,6 +504,7 @@ impl SyncEngine {
             platform,
             rt: tokio::runtime::Handle::current(),
             inner: Mutex::new(inner),
+            watcher: Mutex::new(None),
             listeners: Mutex::new(vec![]),
             idle: tokio::sync::Notify::new(),
             hooks: Mutex::new(EngineHooks::default()),
@@ -628,10 +630,9 @@ impl SyncEngine {
             // One watcher for every folder, each added (non-recursive) by the scan before the folder is read.
             return match self.new_watcher() {
                 Some(w) => {
-                    self.with(|i| {
-                        i.watcher = Some(w);
-                        i.dir_watchers.clear();
-                    });
+                    self.with(|i| i.dir_watchers.clear());
+                    let old = self.watcher.lock().unwrap().replace(w);
+                    drop(old);
                     true
                 }
                 None => false,
@@ -645,7 +646,8 @@ impl SyncEngine {
         {
             return false; // the periodic check still runs
         }
-        self.with(|i| i.watcher = Some(w));
+        let old = self.watcher.lock().unwrap().replace(w);
+        drop(old);
         true
     }
 
@@ -701,10 +703,8 @@ impl SyncEngine {
     }
 
     fn close_watchers(&self) {
-        let w = self.with(|i| {
-            i.dir_watchers.clear();
-            i.watcher.take()
-        });
+        self.with(|i| i.dir_watchers.clear());
+        let w = self.watcher.lock().unwrap().take();
         drop(w);
     }
 
@@ -2345,12 +2345,10 @@ impl SyncEngine {
     }
 
     fn unwatch(&self, full: &Path) {
-        self.with(|i| {
-            i.dir_watchers.remove(full);
-            if let Some(w) = i.watcher.as_mut() {
-                let _ = w.unwatch(full);
-            }
-        });
+        self.with(|i| i.dir_watchers.remove(full));
+        if let Some(w) = self.watcher.lock().unwrap().as_mut() {
+            let _ = w.unwatch(full);
+        }
     }
 
     /// One folder's watch (Linux), replacing one for another folder at that path. False if the folder is gone; the
@@ -2362,19 +2360,20 @@ impl SyncEngine {
             Gone,
             Failed,
         }
-        let r = self.with(|i| {
-            if i.dir_watchers.get(full) == Some(&ino) {
+        let r = (|| {
+            if self.with(|i| i.dir_watchers.get(full) == Some(&ino)) {
                 return R::Same;
             }
-            let Some(w) = i.watcher.as_mut() else {
+            let mut guard = self.watcher.lock().unwrap();
+            let Some(w) = guard.as_mut() else {
                 return R::Gone;
             };
-            if i.dir_watchers.remove(full).is_some() {
+            if self.with(|i| i.dir_watchers.remove(full).is_some()) {
                 let _ = w.unwatch(full);
             }
             match w.watch(full, notify::RecursiveMode::NonRecursive) {
                 Ok(()) => {
-                    i.dir_watchers.insert(full.to_path_buf(), ino);
+                    self.with(|i| i.dir_watchers.insert(full.to_path_buf(), ino));
                     R::Ok
                 }
                 Err(e) => match e.kind {
@@ -2390,7 +2389,7 @@ impl SyncEngine {
                     _ => R::Failed, // ENOSPC, EMFILE…
                 },
             }
-        });
+        })();
         match r {
             R::Same | R::Ok => true,
             R::Gone => false,
