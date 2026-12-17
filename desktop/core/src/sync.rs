@@ -666,6 +666,14 @@ impl SyncEngine {
             let Some(e) = me.upgrade() else { return };
             match res {
                 Ok(ev) => {
+                    if matches!(
+                        ev.kind,
+                        notify::EventKind::Access(
+                            notify::event::AccessKind::Open(_) | notify::event::AccessKind::Read
+                        )
+                    ) {
+                        return; // reading changes nothing
+                    }
                     if ev.need_rescan() || ev.paths.is_empty() {
                         e.on_fs_event(None);
                         return;
@@ -697,7 +705,11 @@ impl SyncEngine {
                 }
             }
         };
-        notify::recommended_watcher(handler)
+        // No open/read events: on Linux every folder the scan reads would report itself and start the next scan,
+        // forever (notify's default includes IN_OPEN). Writes still come as modify and close-after-write.
+        let config = notify::Config::default()
+            .with_event_kinds(notify::EventKindMask::CORE | notify::EventKindMask::ACCESS_CLOSE);
+        <notify::RecommendedWatcher as notify::Watcher>::new(handler, config)
             .ok()
             .map(|w| Box::new(w) as Box<dyn notify::Watcher + Send>)
     }
