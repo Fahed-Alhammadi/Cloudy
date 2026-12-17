@@ -4,10 +4,12 @@
 
 pub mod accounts;
 pub mod api;
+pub mod app;
 pub mod error;
 pub mod finder;
 pub mod fsx;
 pub mod ignore;
+pub mod store;
 pub mod sync;
 pub mod sync_types;
 pub mod throttle;
