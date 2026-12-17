@@ -41,8 +41,8 @@
 | App | What it does | Get it |
 |---|---|---|
 | Web | Files, sharing, administration | Built into every server |
-| Android (phones and tablets) | Home, Files, Photos, Shared and More; transfers, offline files, camera backup, document scanner | <a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
-| iPhone | Home, Files, Photos, Shared and More; file viewer, transfers, offline files, camera backup, Cloudy in Apple's Files app, "Share to Cloudy" from any app, document scanner, Face ID lock | Beta: [join on TestFlight](https://testflight.apple.com/join/X1M6sYZm) (App Store soon) |
+| Android (phones and tablets) | Home, Files, Photos, Shared and More; whole-folder upload, transfers, offline files, camera backup, document scanner | <a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="54"></a> |
+| iPhone | Home, Files, Photos, Shared and More; file viewer, transfers, offline files, camera backup, Cloudy in Apple's Files app, "Share to Cloudy" from any app (files and whole folders), document scanner, Face ID lock | Beta: [join on TestFlight](https://testflight.apple.com/join/X1M6sYZm) (App Store soon) |
 | Mac, Windows, Linux | Keeps a folder on your computer in sync with your files | [Releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest) |
 
 ### Android app
@@ -92,6 +92,8 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
 - **Phone apps:** five tabs: Home (camera backup, transfers and the server at a glance, recent files, including the ones you
   open, and favorites), Files, Photos (every picture by date, server 2.6+), Shared (with you, by you, links) and More. Browse,
   preview and share files, send them to other apps and receive files from any app's share sheet ("Share to Cloudy"),
+  upload whole folders with everything inside them (Android: + › Upload folder; iPhone: share a folder to Cloudy, for
+  example from the Files app; a name that is already taken becomes "Name (2)"),
   scan documents to PDF, text editing, a Transfers screen, light or dark, app lock, offline files and automatic
   photo backup (on the iPhone, photos upload while Cloudy is closed from iOS 27; before that, when you open it). On
   the iPhone, Cloudy also appears in Apple's Files app. Sign in with a password or a passkey (server 2.7+).
