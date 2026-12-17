@@ -61,14 +61,18 @@ with your server's address, your username and your password, or with a passkey (
 
 ### Desktop app
 
-Download from the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest): `.dmg` (Apple silicon
-`arm64` or Intel `x64`) or `.pkg` (all Macs), `.exe` (Windows), `.AppImage` or `.deb` (Linux). The Mac app is signed
-and notarized by Apple, so it opens without warnings. The Windows installer isn't signed yet: Windows may show
-"Unknown publisher" the first time; choose "More info" → "Run anyway". The app updates itself.
+Download from the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest): `.dmg` (every Mac),
+`.exe` (Windows), `.AppImage` or `.deb` (Linux). Since 3.0 the app is native: a SwiftUI app on the Mac and a Tauri app
+on Windows and Linux, both on one sync engine written in Rust (a download of a few MB instead of over 100). The Mac app
+is signed and notarized by Apple, so it opens without warnings. The Windows installer isn't signed yet: Windows may
+show "Unknown publisher" the first time; choose "More info" → "Run anyway". The app updates itself.
+
+**Coming from version 2.x?** It can't update itself to 3.0: quit Cloudy, delete it, install 3.0 and sign in again.
+Your sync folder (`~/Cloudy/<username>`) is kept: the first sync compares the files and downloads nothing twice.
 
 <p align="center">
   <img src="Website/screenshots/desktop/desktop.png" alt="The Cloudy desktop app's Overview: sync status, synced files, local size, the server, and the synced folders" height="300">
-  <img src="Website/screenshots/desktop/settings.png" alt="Settings in the Cloudy desktop app: start at login, light or dark appearance, notifications and automatic updates" height="300">
+  <img src="Website/screenshots/desktop/settings.png" alt="Settings in the Cloudy desktop app: upload and download speed limits, and ignore rules" height="300">
 </p>
 
 More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · [Desktop](desktop/README.md).
@@ -445,7 +449,7 @@ secrets:
 | Container smoke test (PUID, capabilities, restart, stop) | `tests/docker_smoke.sh cloudy:local` |
 | Android debug build | `cd android && ./gradlew assembleDebug` (JDK 17+, Android SDK 37) |
 | iOS simulator build | `ios/build.sh` (Xcode 27, `brew install xcodegen`) |
-| Desktop app | `cd desktop && npm install && npm start` (tests and packages: [desktop/README.md](desktop/README.md)) |
+| Desktop app | Mac: `desktop/macos/build.sh`; Windows and Linux: `cd desktop && cargo run -p cloudy-desktop` (tests and packages: [desktop/README.md](desktop/README.md)) |
 
 **Running the server without Docker** (for development; the Docker image is the supported way to run it). You
 need Node.js 24 or later and PostgreSQL 17, then:
@@ -472,7 +476,7 @@ See [Website/ARCHITECTURE.md](Website/ARCHITECTURE.md) for how Cloudy works insi
 server/              server (Node.js/TypeScript) + HTML5 web app (server/public) → Docker image (CHANGELOG.md)
 android/             native Android app (Kotlin, Jetpack Compose) → Google Play
 ios/                 native iPhone app (Swift, SwiftUI) → App Store
-desktop/             desktop sync app (Electron, TypeScript) → GitHub releases
+desktop/             desktop sync app (Rust core, SwiftUI on Mac, Tauri on Windows/Linux) → GitHub releases
 deploy/              docker-compose.yml that builds the image from source
 Website/             website (screenshots), privacy policy, architecture notes
 tests/               end-to-end API tests, container smoke test, web app checks

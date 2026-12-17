@@ -1,4 +1,4 @@
-// The brand's colours (desktop/src/ui/tokens.css, light and dark) and the small pieces every page uses: cards,
+// The brand's colours (desktop/app/ui/tokens.css, light and dark) and the small pieces every page uses: cards,
 // state and file-type icons, profile pictures, chips. The logo and brand colours are used exactly as they are.
 import AppKit
 import SwiftUI

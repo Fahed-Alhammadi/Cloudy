@@ -4,7 +4,8 @@ Cloudy is a self-hosted cloud for files and sharing. It has these parts:
 - one container running the Node.js server and its own PostgreSQL database;
 - a browser app written in plain HTML5, served by the server (its fonts too: no third-party requests);
 - native apps for Android (Kotlin, Jetpack Compose) and iPhone (Swift, SwiftUI);
-- a desktop sync app for macOS, Windows and Linux (Electron, TypeScript).
+- a desktop sync app for macOS, Windows and Linux: a Rust core (sync engine, API, accounts) with a SwiftUI app on
+  macOS and a Tauri 2 app on Windows and Linux.
 
 This document explains how the pieces fit together and why they are built the way they are.
 
@@ -104,7 +105,7 @@ The browser and every app use the JSON API (`/api/*`) and live updates (`/api/ev
 | Client | How it signs in |
 |---|---|
 | Browser | Password or passkey → session cookie (HttpOnly, SameSite=Lax, Secure behind HTTPS), plus a year-long cookie that only says "this browser signed in to this account before" (the account name, signed by the server) |
-| Android, iPhone and desktop apps | `POST /api/auth/token` (password) or the passkey sign-in below → device token, sent as `Authorization: Bearer …` (kept in app-private storage, the iOS Keychain, or encrypted with the OS keychain on desktop; Linux without a keyring: in memory until the app quits, unless the user asks to stay signed in) |
+| Android, iPhone and desktop apps | `POST /api/auth/token` (password) or the passkey sign-in below → device token, sent as `Authorization: Bearer …` (kept in app-private storage, the iOS Keychain, or the system's secret store on desktop: macOS Keychain, Windows Credential Manager, Linux Secret Service; Linux without a keyring: in memory until the app quits, unless the user asks to stay signed in) |
 
 - **Two-factor authentication** uses TOTP (RFC 6238: SHA-1, 6 digits, 30 s, ±1 step), implemented in `totp.ts`.
   - Setup keeps the secret pending until a valid code confirms it. Then 10 single-use recovery codes are issued,
@@ -159,11 +160,12 @@ products were split (1.1.0–1.10.0, server and Android together) carry both a `
   applied idempotently at every start.
 - **Android and iPhone:** updated by Google Play and the App Store (TestFlight during the beta). The apps have no
   updater of their own.
-- **Desktop:** each version is a GitHub release with every package and electron-updater's `latest*.yml` files. The
-  app reads the newest version from `releases/latest/download/latest.yml` (a plain download, no GitHub API and so no
-  hourly request limit; apps before 1.8.0 asked the API, and apps up to 1.2.0 are updated by hand once), points
-  electron-updater at that release (`desktop-X.Y.Z`), downloads in the background (SHA-512 checked) and installs on
-  restart or quit. The daily check has a switch in Settings; *Check for updates* always works. macOS builds are signed with a Developer ID and notarized.
+- **Desktop:** each version is a GitHub release with every package. The Mac app (Sparkle 2) reads
+  `releases/latest/download/appcast.xml`, the Windows and Linux app (Tauri's updater) `releases/latest/download/latest.json`:
+  plain downloads, no GitHub API and so no hourly request limit. Both download in the background, check the update's
+  signature (one Ed25519 key, `UPDATE_SIGNING_KEY`) and install on "Restart to update" (the Mac also on quit). The daily
+  check has a switch in Settings; *Check for updates* always works. macOS builds are signed with a Developer ID and
+  notarized. Versions up to 2.2 (Electron) don't update to 3.0: they are replaced by hand once.
 
 ## 7. Security notes
 
@@ -239,7 +241,7 @@ values of the old `TRASH_RETENTION_DAYS` / `MAX_VERSIONS` / `SESSION_DAYS` varia
 
 ## 14. Desktop sync
 
-The desktop app (`desktop/src/main/sync.ts`) keeps one local folder in sync with the user's files. Each pass compares
+The desktop app (`desktop/core/src/sync.rs`) keeps one local folder in sync with the user's files. Each pass compares
 three trees by relative path: the **local folder**, the **server** (`GET /api/nodes/:id`, with each folder's listing
 cached and re-read only when the folder's etag changed, so an unchanged tree costs one request), and **base**, which
 is both sides as they were after the last pass.

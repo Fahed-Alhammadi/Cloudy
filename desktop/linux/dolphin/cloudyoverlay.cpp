@@ -2,7 +2,7 @@
 // items that could not be synced. Dolphin asks every overlay plugin about each item it shows (getOverlays, which must
 // answer at once): this one answers from what the Cloudy app said, asks the app about the rest over a loopback
 // connection, and announces the answer (overlaysChanged). The app writes its port and two random values to
-// ~/.config/Cloudy/finder.json; protocol and the two proofs: see desktop/src/main/finder.ts. When Cloudy is not
+// ~/.config/Cloudy/finder.json; protocol and the two proofs: see desktop/core/src/finder.rs. When Cloudy is not
 // running there are no badges. Pictures: the emblem-cloudy-* icons the app puts into ~/.local/share/icons/hicolor.
 #include <KOverlayIconPlugin>
 

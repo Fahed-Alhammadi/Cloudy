@@ -32,6 +32,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Fahed Alhammadi</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Cloudy connects to your Cloudy server when it is on your local network.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key>
