@@ -53,3 +53,6 @@ Cloudy-redesign/
 # Desktop Rust core build output
 desktop/target/
 desktop/core-ffi/out/
+# The Mac app: generated Xcode project, build output (macos/build.sh)
+desktop/macos/Cloudy.xcodeproj/
+desktop/macos/build/
