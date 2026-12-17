@@ -1,0 +1,39 @@
+[package]
+name = "cloudy-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cloudy desktop core: sync engine, server API, accounts and app logic (no UI)"
+
+[lib]
+name = "cloudy_core"
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+futures = "0.3"
+hex = "0.4"
+indexmap = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+notify = "9"
+rand = "0.9"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy", "stream", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "fs", "net", "time", "sync", "io-util"] }
+tokio-util = "0.7"
+unicode-normalization = "0.1"
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_IO"] }
+
+[dev-dependencies]
+axum = "0.8"
+tempfile = "3"

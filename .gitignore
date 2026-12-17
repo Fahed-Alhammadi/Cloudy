@@ -49,3 +49,7 @@ Store/
 
 # Redesign working files (owner decision 2026-12-08: kept local, not in git)
 Cloudy-redesign/
+
+# Desktop Rust core build output
+desktop/target/
+desktop/core-ffi/out/
