@@ -10,7 +10,7 @@ updates:
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "Server deps" }
     ignore:
-      # @types/node follows the Node major the code runs on (Node 24 in the image; Electron 45 ships Node 24).
+      # @types/node follows the Node major the code runs on (Node 24 in the image).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
@@ -25,19 +25,6 @@ updates:
     ignore:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
-
-  # Desktop app (Electron)
-  - package-ecosystem: npm
-    directory: /desktop
-    schedule: { interval: weekly, day: monday }
-    commit-message: { prefix: "Desktop deps" }
-    ignore:
-      # @types/node follows the Node major the code runs on (Node 24 in the image; Electron 45 ships Node 24).
-      - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
-    groups:
-      desktop-minor:
-        update-types: [minor, patch]
 
   # Desktop 3 (native): the Rust workspace (core, core-ffi, the Tauri app) and the Tauri CLI used to package it
   - package-ecosystem: cargo
