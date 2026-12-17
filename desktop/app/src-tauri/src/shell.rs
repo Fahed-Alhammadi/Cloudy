@@ -265,8 +265,14 @@ pub fn platform_script() -> String {
 
 /// The pages never navigate: only the app's own files load in its windows (links open in the browser).
 pub fn app_page(url: &url::Url) -> bool {
-    matches!(url.scheme(), "tauri" | "http" | "https")
-        && matches!(url.host_str(), Some("localhost" | "tauri.localhost"))
+    // Only the app's own origin: `tauri://localhost` (macOS, Linux) or `http(s)://tauri.localhost` (Windows), with no
+    // port. A page of another local server (a dev server, a Cloudy web app on localhost) must never load here: it
+    // could call the `cloudy` command with this window's rights.
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost") && url.port().is_none(),
+        "http" | "https" => url.host_str() == Some("tauri.localhost") && url.port().is_none(),
+        _ => false,
+    }
 }
 
 /// Where the file manager extensions find the badge server: a fixed place in the real home folder, the same as
@@ -418,4 +424,26 @@ pub fn starting_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 /// What a push asks the flyout to do: reload (sent when it is shown again).
 pub fn poke_flyout(app: &AppHandle) {
     let _ = app.emit_to(flyout::LABEL, "cloudy:update", json!({}));
+}
+
+#[cfg(test)]
+mod app_page_tests {
+    use super::app_page;
+
+    fn ok(u: &str) -> bool {
+        app_page(&url::Url::parse(u).unwrap())
+    }
+
+    #[test]
+    fn only_the_apps_own_origin_loads() {
+        assert!(ok("tauri://localhost/index.html"));
+        assert!(ok("http://tauri.localhost/flyout.html"));
+        assert!(ok("https://tauri.localhost/index.html"));
+        assert!(!ok("http://localhost:8080/"));
+        assert!(!ok("http://localhost/"));
+        assert!(!ok("http://tauri.localhost:3000/"));
+        assert!(!ok("tauri://localhost:5173/"));
+        assert!(!ok("https://example.com/"));
+        assert!(!ok("file:///etc/passwd"));
+    }
 }
