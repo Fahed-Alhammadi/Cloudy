@@ -103,3 +103,77 @@ desktop/
   `Sources/CloudyCore.swift` into `core-ffi/out/` (git-ignored). Checked with a small Swift program: `CloudyCore(config:
   platform:)`, `call("state")`, an error from an unknown call, pushes, `shutdown()`. The core's calls block: the Mac app
   calls them off the main thread.
+
+## Decisions (stage 3, Tauri app)
+
+- **Crate `cloudy-desktop`** (`app/src-tauri`, binary `cloudy`) links `cloudy-core` directly (no FFI). Version
+  2.2.0 for now (from `Cargo.toml`; tauri.conf.json has none), 3.0.0 at the release. Tauri 2.13.
+- **The window is today's UI**, copied (not moved) to `app/ui` so the Electron app keeps building until it is
+  removed. `ui/bridge.js` (a classic script before the page's modules) gives the pages `window.cloudy` over
+  `__TAURI__.core.invoke('cloudy', {name, args})` and the window's own `cloudy:update` events; typed arrays (the
+  profile picture) are sent as plain number lists. One command, `cloudy`: the main window may make every core call,
+  the tray panel only `flyout`, `flyoutHeight`, `flyoutDo` (as Electron's `FLYOUT_CALLS`; checked by window label).
+- **CSP in tauri.conf.json**, not in the pages (`default-src 'none'; script-src 'self'; style-src 'self'; img-src
+  'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost`, no inline anything). `withGlobalTauri` on.
+  Pages never navigate (`on_navigation` allows only the app's own origin).
+- **No dialog plugin.** It replaces `window.confirm` with an async one, so `if (!confirm(…))` would never stop
+  anything ("Stop syncing" and "Remove picture" would run without asking). Dialogs come from `rfd` (the library
+  under the plugin, same features) in `dialogs.rs`; the pages call `cloudy.ask()` / `cloudy.tell()` (two shell
+  commands) instead of `confirm`/`alert` (the only change to `app.js`). Made on the main thread, awaited elsewhere.
+- **Start-up:** the core starts asynchronously in `setup` (no blocking of the main thread); window calls made earlier
+  wait for it (`watch` channel). The window is made on first show, hidden on close, and gets every `update` push;
+  `shouldShowWindow` decides whether it opens at start (also at login). `--hidden` = started at login (the core waits
+  15 s). Quit (menu, panel, or any exit request with a code) stops the engines first (bounded 6 s) and then exits;
+  closing the window never quits.
+- **Data folder:** Tauri's app data folder of the identifier (`%APPDATA%\io.cloudy.desktop`,
+  `~/.local/share/io.cloudy.desktop`), or `CLOUDY_USER_DATA`; home = `CLOUDY_HOME` or the real home. No migration
+  from Electron's folder (no transition phase).
+- **Development builds** (debug): identifier `io.cloudy.desktop.dev` and name "Cloudy Dev" set through
+  `Context::config_mut()` before the app runs, so single instance, data folder, secret-store service and autostart
+  name are all their own; `badge_port_file = None` (finder.json stays the installed app's) and the core never sets
+  the login item when `dev`. The updater never checks in debug builds (they link to the release page).
+- **Secrets:** `keyring` 3 (Credential Manager, Secret Service, Keychain in dev runs), service = the identifier,
+  user = the core's key. Linux probes the store once at start (a missing entry answers "no entry" when it works);
+  no store → `secure_storage = false`, so the core's session-only rule applies. `CLOUDY_TEST_WEAK_STORE=1` (debug)
+  acts as such a desktop.
+- **Tray:** the menu is rebuilt from the core's `menu` model (same layout as Electron's: first account inline,
+  others as submenus, Settings…, update item, Quit). Windows: left click = tray panel, right click = menu; the icon
+  follows the taskbar's light/dark (`SystemUsesLightTheme`, looked at every 10 s). Linux: menu only (most tray hosts
+  report no clicks) with an extra "Open Cloudy". Menu "Settings…" = the panel's Settings button (`flyoutDo settings`).
+- **Tray panel** (`flyout.rs`): 380 px wide, height from the page (200–640), frameless, no taskbar entry, on top,
+  hidden on blur (unless `CLOUDY_FLYOUT_STAY`), a click within 250 ms of hiding does not reopen it; placed above the
+  icon inside the monitor's work area for any taskbar edge, as main.ts did (unit tests for the placement). Hide,
+  quit and the update are the shell's; the other buttons are the core's `flyoutDo`.
+- **Notifications:** tauri-plugin-notification. It reports no clicks on Windows/Linux, so a notification cannot
+  open its page (Electron could); the page is one click away in the tray. Linux notifications get the app icon.
+- **Sleep/wake:** Tauri has no power events; a thread notices the wall clock jumping (> 2 min over a 30 s sleep)
+  and calls the core's `wake` (full rescan).
+- **Updates** (§15): tauri-plugin-updater, endpoint `releases/latest/download/latest.json`, public key in
+  tauri.conf.json from `Keys/UPDATE_SIGNING_PUBLIC_KEY.pem` through `scripts/tauri-update-key.mjs --public` (key id
+  0323B73346BD5445, the project's one update key in Tauri's minisign form), `requireSignedVersion`. First check a
+  minute after start, then daily while the switch is on; download in the background, then "Restart to update"; never
+  restarts by itself; checks the user starts always run (the 30 s answer cache and the 700 ms "Checking…" as in
+  Electron). The shell pushes each state change with the new core call **`updateChanged`** (one core commit), which
+  also sends the "Cloudy X is ready" notification. Builds that cannot replace themselves (debug, unknown bundle
+  type, an AppImage the user may not write) get `available` with the release page link. NSIS installs in passive
+  mode; `.deb` installs through pkexec (asks for the administrator password). A 404 from the endpoint (no release
+  with latest.json yet) counts as "up to date". `app/scripts/latest-json.mjs` (+ test) writes latest.json for the
+  release workflow (Windows x64 NSIS; Linux x64 + arm64 AppImage and .deb with installer-specific keys).
+- **Packages:** NSIS (x64, per-user install, WebView2 bootstrapper), AppImage and .deb (x64, arm64), updater
+  artifacts signed at build time with `TAURI_SIGNING_PRIVATE_KEY` (the release workflow converts
+  `UPDATE_SIGNING_KEY` with `scripts/tauri-update-key.mjs`). Platform resources are package-time overlays
+  (`tauri build --config app/src-tauri/packaging/windows.json` / `linux-x64.json` / `linux-arm64.json`), so
+  `cargo check` and dev runs need no DLL or .so: Windows ships `explorer/CloudyBadges.dll`, Linux
+  `linux/cloudy-badges.py`, the emblem icons and Dolphin's `cloudyoverlay.so`. The NSIS uninstall hook
+  (`packaging/windows/hooks.nsh`, skipped on updates) and the .deb postinst/postrm do what `explorer/installer.nsh`
+  and `linux/deb/after-*.sh` did. Legal texts: `app/scripts/notices.mjs` (cargo-about with `about.toml`, fonts,
+  Lucide) writes `src-tauri/legal/` (git-ignored); a release build without them fails in build.rs, a debug build
+  writes stubs.
+- **Badges:** `badges/windows.rs` and `badges/linux.rs` are ports of badges-win.ts / badges-linux.ts (same CLSIDs,
+  names, per-user DLL copy `%LOCALAPPDATA%\Cloudy\Explorer\<version>-<size>`, elevated `reg import` of a UTF-16 .reg
+  for the HKLM list, Python extensions + emblems in `~/.local/share`), with their tests. finder.json stays in the
+  Electron app's place (`%APPDATA%\Cloudy`, `~/.config/Cloudy`) so the DLL and plugins find it unchanged.
+- **Checked on this Mac only.** Windows: the crate type-checks and passes clippy for `x86_64-pc-windows-msvc` only
+  in a scratch copy with reqwest on native-tls and a stand-in resource compiler: the real build needs the Windows SDK
+  (aws-lc-sys's C code includes `windows.h`; tauri-build needs `llvm-rc`/`rc.exe`), which only a Windows runner has.
+  Linux was not compiled (GTK/WebKitGTK system libraries); Docker/Colima were not running.
