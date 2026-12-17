@@ -30,7 +30,7 @@ name: Desktop
 
 on:
   push:
-    branches: [main, 'native/**'] # TEMP: remove 'native/**' before merge
+    branches: [main]
     tags: ['desktop-[0-9]*'] # a release (path filters don't apply to tags)
     paths: &paths
       - 'desktop/**'
