@@ -227,6 +227,10 @@ impl Updater {
             Err(e) => {
                 eprintln!("Cloudy: the update to {version} was not installed: {e}");
                 self.set(json!({ "state": "error", "message": e.to_string() }));
+                // `installUpdate` stopped the engines and the badge server before installing: start them again.
+                if let Some(s) = self.shell.upgrade() {
+                    s.spawn_call("installFailed", vec![]);
+                }
             }
         }
     }

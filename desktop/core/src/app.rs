@@ -422,27 +422,7 @@ impl App {
             self.rt.spawn(async move { me.start_badges().await });
         }
         let me = self.clone();
-        let start_all = async move {
-            let _turn = me.changing.lock().await;
-            let ids: Vec<String> = me
-                .st()
-                .settings
-                .accounts
-                .iter()
-                .map(|a| a.id.clone())
-                .collect();
-            for id in ids {
-                let go = {
-                    let st = me.st();
-                    let a = st.settings.accounts.iter().find(|a| a.id == id);
-                    a.is_some_and(|a| configured(&st, a) && a.moving_from.is_none())
-                        && st.runs.get(&id).is_none_or(|r| r.engine.is_none())
-                };
-                if go {
-                    me.start_engine(&id).await;
-                }
-            }
-        };
+        let start_all = async move { me.start_all_engines().await };
         if self.cfg.at_login {
             self.rt.spawn(async move {
                 tokio::time::sleep(LOGIN_DELAY).await;
@@ -453,6 +433,30 @@ impl App {
         }
         self.st().started = true;
         self.refresh();
+    }
+
+    /// Starts the engine of every configured account that has none running (at start, and after an update that
+    /// was not installed: `installUpdate` stopped them).
+    async fn start_all_engines(self: &Arc<Self>) {
+        let _turn = self.changing.lock().await;
+        let ids: Vec<String> = self
+            .st()
+            .settings
+            .accounts
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        for id in ids {
+            let go = {
+                let st = self.st();
+                let a = st.settings.accounts.iter().find(|a| a.id == id);
+                a.is_some_and(|a| configured(&st, a) && a.moving_from.is_none())
+                    && st.runs.get(&id).is_none_or(|r| r.engine.is_none())
+            };
+            if go {
+                self.start_engine(&id).await;
+            }
+        }
     }
 
     /// Adds a listener for pushes (see [`EventListener`]).
@@ -592,14 +596,31 @@ impl App {
             }
             "openRelease" => Ok(Value::from(self.platform.update("open".into()))),
             "checkUpdates" => Ok(Value::from(self.platform.update("check".into()))),
+            // Windows and Linux: the installer replaces the running app, so the engines stop and save first.
+            // macOS: Sparkle quits Cloudy through the normal quit (which flushes), so nothing stops here: if it
+            // installs nothing, syncing simply goes on.
             "installUpdate" => {
-                self.flush().await;
+                if !cfg!(target_os = "macos") {
+                    self.flush().await;
+                }
                 Ok(Value::from(self.platform.update("install".into())))
+            }
+            // The shell's install failed or was cancelled after `installUpdate` stopped everything: start again.
+            "installFailed" => {
+                if self.cfg.badge_port_file.is_some() {
+                    self.start_badges().await;
+                }
+                self.start_all_engines().await;
+                self.refresh();
+                Ok(Value::Null)
             }
             // The shell's updater changed its state (`Platform::update("state")`): the window and the tray menu are
             // pushed again. With a version: that one was just downloaded and is ready ("When an update is ready").
             "updateChanged" => {
-                if let Some(v) = arg(a, 0).as_str().filter(|v| !v.is_empty() && v.len() <= 64) {
+                if let Some(v) = arg(a, 0)
+                    .as_str()
+                    .filter(|v| !v.is_empty() && v.len() <= 64)
+                {
                     let body = if cfg!(target_os = "macos") {
                         "It is installed when you restart or quit Cloudy."
                     } else {
@@ -2153,23 +2174,40 @@ impl App {
     /// Keeps a device token: in the secret store, or (no store, `persist`) in settings.json as Base64, or only in
     /// memory for this session.
     async fn keep_token(&self, id: &str, token: &str, persist: bool) {
-        let stored = if persist {
+        // (secure store present, token stored in it)
+        let (secure, stored) = if persist {
             let (k, v) = (id.to_string(), token.to_string());
-            self.blocking(move |p| p.secure_storage() && p.secret_set(k, v))
-                .await
+            self.blocking(move |p| {
+                let secure = p.secure_storage();
+                (secure, secure && p.secret_set(k, v))
+            })
+            .await
         } else {
             let k = id.to_string();
             self.blocking(move |p| p.secret_delete(k)).await;
-            false
+            (false, false)
         };
+        // The token goes into settings.json (Base64) only on a system without a secure store and only when the
+        // user ticked "Stay signed in". When a secure store exists but refused the token (a locked keychain), it is
+        // kept for this run only and the user is told: it never lands in a file there.
+        let in_file = persist && !secure;
+        let refused = persist && secure && !stored;
         let mut st = self.st();
         st.tokens.insert(id.into(), token.into());
         if let Some(a) = st.settings.accounts.iter_mut().find(|x| x.id == id) {
-            a.session_only = !persist;
+            a.session_only = !persist || refused;
             a.token_stored = stored;
-            a.token = (persist && !stored)
-                .then(|| base64::engine::general_purpose::STANDARD.encode(token));
-            a.token_encrypted = (persist && !stored).then_some(false);
+            a.token = in_file.then(|| base64::engine::general_purpose::STANDARD.encode(token));
+            a.token_encrypted = in_file.then_some(false);
+        }
+        drop(st);
+        if refused {
+            self.notify(
+                Some("stopped"),
+                self.who(id, "Cloudy couldn't save your sign-in"),
+                "The system's password store refused it, so you'll need to sign in again after Cloudy quits.".into(),
+                None,
+            );
         }
     }
 
