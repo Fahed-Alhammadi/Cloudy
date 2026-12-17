@@ -125,6 +125,8 @@ jobs:
           CLOUDY_TEST_URL: http://localhost:8080
           CLOUDY_TEST_USER: admin
           CLOUDY_TEST_PASSWORD: ci-admin-password
+          # cloudy-core: 62 sync + 11 accounts + 5 finder + 3 ignore + 2 app + 1 unit (desktop/core/tests).
+          MIN_TESTS: '84'
         run: |
           log="$RUNNER_TEMP/core-tests.log"
           if ! cargo test -p cloudy-core --locked -- --nocapture > "$log" 2>&1; then
@@ -133,6 +135,9 @@ jobs:
           fi
           grep -E '^     Running |^test result:' "$log"
           if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
+          passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
+          echo "$passed tests passed"
+          if [ "$passed" -lt "$MIN_TESTS" ]; then echo "::error::Only $passed tests passed (at least $MIN_TESTS expected)"; exit 1; fi
       - name: Tauri crate tests
         working-directory: desktop
         run: cargo test -p cloudy-desktop --locked
@@ -229,6 +234,8 @@ jobs:
           CLOUDY_TEST_URL: http://localhost:8080
           CLOUDY_TEST_USER: admin
           CLOUDY_TEST_PASSWORD: ci-admin-password
+          # cloudy-core's 84 (see the core job) and cloudy-desktop's own; some cases skip themselves on Windows.
+          MIN_TESTS: '84'
         run: |
           (cd server && npm ci --omit=dev)
           mkdir -p "$RUNNER_TEMP/data"
@@ -244,6 +251,9 @@ jobs:
           fi
           grep -E '^     Running |^test result:' "$log"
           if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
+          passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
+          echo "$passed tests passed"
+          if [ "$passed" -lt "$MIN_TESTS" ]; then echo "::error::Only $passed tests passed (at least $MIN_TESTS expected)"; exit 1; fi
       - name: File Explorer badges (CloudyBadges.dll)
         working-directory: desktop
         run: |
