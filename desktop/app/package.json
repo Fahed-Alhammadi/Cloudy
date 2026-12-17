@@ -1,0 +1,14 @@
+{
+  "name": "cloudy-desktop-app",
+  "private": true,
+  "description": "Build tools of Cloudy for Windows and Linux (the Tauri CLI); the app itself is the crate in src-tauri/",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "test": "node --test scripts/latest-json.test.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

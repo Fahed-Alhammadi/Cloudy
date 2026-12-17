@@ -22,6 +22,7 @@ app/
     tauri.conf.json   identifier io.cloudy.desktop, CSP, bundle targets, updater endpoint and public key
     packaging/        per-platform resources and installer scripts (used with `tauri build --config`)
     about.toml        accepted licenses for the third-party list
+  package.json        the Tauri CLI (build tool only; CI installs it with --ignore-scripts)
   scripts/
     notices.mjs       writes src-tauri/legal/ (LICENSE.txt, third-party.txt) for Settings → About
     latest-json.mjs   writes latest.json (the update manifest) for a release
@@ -59,7 +60,8 @@ Tests: `cargo test -p cloudy-desktop` (panel placement, badge install/uninstall,
 
 ## Packages
 
-Needs the Tauri CLI (`cargo install tauri-cli --version "^2" --locked`, or `npx @tauri-apps/cli@2`), and on the
+Needs the Tauri CLI (pinned in `app/package.json`: `cd app && npm ci --ignore-scripts`, then `npx tauri …`; or
+`cargo install tauri-cli --version "^2" --locked`), and on the
 build machine the system's own tools: Windows the MSVC build tools and Windows SDK; Linux
 `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev`.
 
