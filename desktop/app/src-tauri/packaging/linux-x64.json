@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "legal/LICENSE.txt": "legal/LICENSE.txt",
+      "legal/third-party.txt": "legal/third-party.txt",
+      "../../linux/cloudy-badges.py": "linux/cloudy-badges.py",
+      "../../linux/icons/": "linux/icons/",
+      "../../linux/dolphin/build/x64/cloudyoverlay.so": "linux/dolphin/cloudyoverlay.so"
+    }
+  }
+}

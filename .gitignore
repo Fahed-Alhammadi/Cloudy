@@ -53,3 +53,7 @@ Cloudy-redesign/
 # Desktop Rust core build output
 desktop/target/
 desktop/core-ffi/out/
+
+# Tauri app (desktop/app): generated schemas and license texts (app/scripts/notices.mjs)
+desktop/app/src-tauri/gen/
+desktop/app/src-tauri/legal/

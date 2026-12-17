@@ -1,0 +1,39 @@
+[package]
+name = "cloudy-desktop"
+# The app's version (tauri.conf.json has none: Tauri takes this one). 3.0.0 at the native release.
+version = "2.2.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cloudy for Windows and Linux: the Tauri shell around the Rust core (tray, window, updater, badges)"
+publish = false
+
+[[bin]]
+name = "cloudy"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cloudy-core = { path = "../../core" }
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
+# Native dialogs without the dialog plugin (see src/dialogs.rs); the same features the plugin uses.
+rfd = { version = "0.18", default-features = false, features = ["gtk3", "common-controls-v6"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
+trash = "5"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[dev-dependencies]
+tempfile = "3"
