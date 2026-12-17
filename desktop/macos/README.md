@@ -98,6 +98,7 @@ so `screencapture -l "$(cat <data>/debug-window)" shot.png` captures only this w
 macos/
   project.yml            XcodeGen: targets Cloudy (app) and CloudyFinder (Finder Sync extension), Sparkle package
   build.sh               the build (Debug or Release), used by CI
+  sign.sh                signs a built app inside out (Developer ID for a release, ad hoc in CI checks)
   Cloudy/
     Assets.xcassets      file-type and sync-state icons (from ../src/ui/icons), the cloud symbol, the app tile
     Cloudy.entitlements  empty: not sandboxed (the core reads and writes the sync folders), hardened runtime
@@ -131,5 +132,7 @@ Sparkle 2 reads `https://github.com/Fahed-Alhammadi/Cloudy/releases/latest/downl
 API) and checks every download against `SUPublicEDKey` (the public half of `UPDATE_SIGNING_KEY`, the project's one
 update key). With "Look for a new version once a day and download it" on (the default) it checks daily, downloads in
 the background and offers "Restart to update" in the menu and in Settings; the app never restarts by itself. "Check
-for Updates…" always works. The release workflow must write `appcast.xml` with Sparkle's `generate_appcast` and the
-same key; that is not built yet.
+for Updates…" always works. The release workflow (`.github/workflows/desktop.yml`, job `mac`) signs the app inside out
+with `sign.sh` (Developer ID, hardened runtime, timestamp), notarizes and staples it, and writes `appcast.xml` with
+Sparkle's `generate_appcast` and the same key (`scripts/appcast.sh`, which refuses a key that does not match
+`SUPublicEDKey`); the release carries `Cloudy-X.Y.Z-mac.dmg`, `Cloudy-X.Y.Z-mac.zip` (the update) and `appcast.xml`.
