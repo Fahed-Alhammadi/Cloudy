@@ -125,13 +125,31 @@ enum Screenshots {
     }
 
     /// `CLOUDY_SHARE_TEST=1`: opens the system share sheet with a small text file, to check that the "Cloudy"
-    /// share extension is offered and works (simulator testing); `CLOUDY_SHARE_TEST=<n>` shares n such files.
+    /// share extension is offered and works (simulator testing); `CLOUDY_SHARE_TEST=<n>` shares n such files;
+    /// `CLOUDY_SHARE_TEST=folder` shares a folder "Trip 2026" (subfolders, an empty one, a hidden file) and one file.
     @MainActor static func shareTest() {
         guard let spec = env["CLOUDY_SHARE_TEST"] else { return }
-        let urls = (1...max(Int(spec) ?? 1, 1)).map { i in
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(i == 1 ? "share-test.txt" : "share-test-\(i).txt")
-            try? "hello from the share sheet \(i)".write(to: url, atomically: true, encoding: .utf8)
-            return url
+        let tmp = FileManager.default.temporaryDirectory
+        let urls: [URL]
+        if spec == "folder" {
+            let root = tmp.appendingPathComponent("Trip 2026")
+            try? FileManager.default.removeItem(at: root)
+            for (path, text) in [("notes.txt", "packing list"), ("Day 1/plan.txt", "museum"), ("Day 1/Photos/a.txt", "photo a"),
+                                 ("Day 2/plan.txt", "beach"), (".DS_Store", "hidden")] {
+                let url = root.appendingPathComponent(path)
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? text.write(to: url, atomically: true, encoding: .utf8)
+            }
+            try? FileManager.default.createDirectory(at: root.appendingPathComponent("Empty"), withIntermediateDirectories: true)
+            let loose = tmp.appendingPathComponent("share-test.txt")
+            try? "hello from the share sheet".write(to: loose, atomically: true, encoding: .utf8)
+            urls = [root, loose]
+        } else {
+            urls = (1...max(Int(spec) ?? 1, 1)).map { i in
+                let url = tmp.appendingPathComponent(i == 1 ? "share-test.txt" : "share-test-\(i).txt")
+                try? "hello from the share sheet \(i)".write(to: url, atomically: true, encoding: .utf8)
+                return url
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first

@@ -1,3 +1,2 @@
-• If your iPhone can't store your sign-in safely, Cloudy now says so and lets you try again, instead of signing you out at the next launch.
-• If a refresh of an offline file is interrupted, the last complete copy still opens without a connection.
-• Text you save in the editor is in the offline copy right away, so it opens with your edit even without a connection.
+• Share a whole folder to Cloudy from the Files app or any other app: it uploads with all its subfolders and files. If the folder you upload to already has one with that name, the new one is saved as "Name (2)".
+• Sharing a folder no longer uploads a small file called "file URL" instead of the folder.

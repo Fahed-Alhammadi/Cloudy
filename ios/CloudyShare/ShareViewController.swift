@@ -26,7 +26,11 @@ final class ShareViewController: UIViewController {
         model.locked = model.account == .signedIn && AppLock.isOn
         // The sheet shows at once ("Preparing…"); copying a long video out of Photos can take a while.
         present(model)
-        Task { model.items = await collect() }
+        Task {
+            let found = await collect()
+            model.folders = found.folders
+            model.items = found.items
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -68,46 +72,139 @@ final class ShareViewController: UIViewController {
         extensionContext?.completeRequest(returningItems: nil)
     }
 
-    /// Copies every attachment that is a file (photos and videos included) into `work`, keeping its name.
-    private func collect() async -> [SharedItem] {
+    /// Copies every attachment into `work`. A file (photos and videos included) keeps its name; a shared folder is
+    /// copied whole and listed with its subfolders, so the sheet can make the same folders on the server.
+    private func collect() async -> (items: [SharedItem], folders: [SharedFolder]) {
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         var out: [SharedItem] = []
+        var folders: [SharedFolder] = []
         var used = Set<String>()
         for item in extensionContext?.inputItems as? [NSExtensionItem] ?? [] {
             for provider in item.attachments ?? [] {
-                guard provider.hasItemConformingToTypeIdentifier(UTType.data.identifier) else { continue }
-                guard let src = await file(from: provider) else { continue }
-                // The sharing app chooses the name: keep it to one path component inside `work`.
-                var name = safeFileName(provider.suggestedName.flatMap { $0.isEmpty ? nil : $0 } ?? src.lastPathComponent)
-                if !name.contains("."), let ext = src.pathExtension.isEmpty ? nil : src.pathExtension { name += ".\(ext)" }
-                var candidate = name, n = 2
-                while used.contains(candidate.lowercased()) {
-                    let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-                    candidate = ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"
-                    n += 1
+                let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+                let src: URL?
+                var linked = false
+                if types.contains(where: { $0.conforms(to: .folder) }) {
+                    src = await copy(from: provider, type: .folder)
+                } else if let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) {
+                    src = await copy(from: provider, type: type)
+                } else if types.contains(where: { $0.conforms(to: .fileURL) }) {
+                    // Files (and other apps) hand a shared folder over as only its address. Uploading that as data
+                    // stored a small file called "file URL"; the folder (or file) it points to is copied instead.
+                    src = await copyLinked(from: provider)
+                    linked = true
+                } else {
+                    src = nil // a web link or text: not a file
                 }
-                used.insert(candidate.lowercased())
-                let dest = work.appendingPathComponent(candidate)
-                // `src` is already our own copy: move it (a second copy doubled the time and disk space for big videos).
-                if (try? FileManager.default.moveItem(at: src, to: dest)) != nil {
-                    let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value ?? 0
-                    out.append(SharedItem(name: candidate, url: dest, size: size))
+                guard let src else { continue }
+                // The sharing app's name for it, except for an address (its "name" is then the words "file URL").
+                let given = linked ? nil : provider.suggestedName.flatMap { $0.isEmpty ? nil : $0 }
+                if isFolder(src) {
+                    addFolder(src, name: safeFileName(given ?? src.lastPathComponent, fallback: String(localized: "Folder")),
+                              items: &out, folders: &folders)
+                } else {
+                    // Also a folder some app sent as a .zip: uploaded as that file.
+                    add(src, name: given, used: &used, to: &out)
                 }
             }
         }
-        return out
+        return (out, folders)
     }
 
-    private func file(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { cont in
-            // The URL is only valid inside the handler, so the copy happens here (synchronously).
-            provider.loadFileRepresentation(forTypeIdentifier: UTType.data.identifier) { url, _ in
-                guard let url else { return cont.resume(returning: nil) }
-                let tmp = self.work.appendingPathComponent("in-\(UUID().uuidString)").appendingPathComponent(safeFileName(url.lastPathComponent))
-                try? FileManager.default.createDirectory(at: tmp.deletingLastPathComponent(), withIntermediateDirectories: true)
-                cont.resume(returning: (try? FileManager.default.copyItem(at: url, to: tmp)) != nil ? tmp : nil)
+    /// A shared file at the top: the sharing app chooses the name, kept to one path component inside `work`.
+    private func add(_ src: URL, name given: String?, used: inout Set<String>, to out: inout [SharedItem]) {
+        var name = safeFileName(given ?? src.lastPathComponent)
+        if !name.contains("."), let ext = src.pathExtension.isEmpty ? nil : src.pathExtension { name += ".\(ext)" }
+        var candidate = name, n = 2
+        while used.contains(candidate.lowercased()) {
+            let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+            candidate = ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"
+            n += 1
+        }
+        used.insert(candidate.lowercased())
+        let dest = work.appendingPathComponent(candidate)
+        // `src` is already our own copy: move it (a second copy doubled the time and disk space for big videos).
+        if (try? FileManager.default.moveItem(at: src, to: dest)) != nil {
+            out.append(SharedItem(name: candidate, url: dest, size: size(of: dest)))
+        }
+    }
+
+    /// A shared folder (already our own copy): the folder itself, then every folder and file inside it, parents before
+    /// their contents. Hidden items (".DS_Store" and the like, which the Files app doesn't show) and links are left out.
+    private func addFolder(_ root: URL, name: String, items: inout [SharedItem], folders: inout [SharedFolder]) {
+        let rootKey = UUID().uuidString
+        folders.append(SharedFolder(key: rootKey, name: name, parent: nil))
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return }
+        // The walk goes depth first: `open[level - 1]` is the folder an item at `level` is in.
+        var open = [rootKey]
+        for case let url as URL in walk {
+            let level = walk.level
+            guard level >= 1, level <= open.count else { walk.skipDescendants(); continue }
+            open.removeLast(open.count - level)
+            let parent = open[level - 1]
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            if values?.isSymbolicLink == true { continue }
+            let itemName = safeFileName(url.lastPathComponent)
+            if values?.isDirectory == true {
+                let key = UUID().uuidString
+                folders.append(SharedFolder(key: key, name: itemName, parent: parent))
+                open.append(key)
+            } else if values?.isRegularFile == true {
+                items.append(SharedItem(name: itemName, url: url, size: size(of: url), folder: parent, root: rootKey))
             }
         }
+    }
+
+    private func isFolder(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+    }
+
+    private func size(of url: URL) -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// Our own copy of the attachment in `work` (a folder is copied with everything in it). The system's copy is used
+    /// first; when it gives none, the original in place (Files hands some folders over only that way).
+    private func copy(from provider: NSItemProvider, type: UTType) async -> URL? {
+        if let url = await withCheckedContinuation({ (cont: CheckedContinuation<URL?, Never>) in
+            // The URL is only valid inside the handler, so the copy happens here (synchronously).
+            provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                cont.resume(returning: url.flatMap { self.copyIn($0) })
+            }
+        }) { return url }
+        return await withCheckedContinuation { cont in
+            provider.loadInPlaceFileRepresentation(forTypeIdentifier: type.identifier) { url, _, _ in
+                cont.resume(returning: url.flatMap { self.copyCoordinated($0) })
+            }
+        }
+    }
+
+    /// The file or folder a shared file address points to, copied into `work` (with the access the sharing app gave).
+    private func copyLinked(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { cont in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { item, _ in
+                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                guard let url, url.isFileURL else { return cont.resume(returning: nil) }
+                cont.resume(returning: self.copyCoordinated(url))
+            }
+        }
+    }
+
+    nonisolated private func copyCoordinated(_ url: URL) -> URL? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var copied: URL?
+        var error: NSError?
+        // Coordinated read: the files may still be downloading from iCloud Drive or another provider.
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { copied = self.copyIn($0) }
+        return copied
+    }
+
+    nonisolated private func copyIn(_ url: URL) -> URL? {
+        let tmp = work.appendingPathComponent("in-\(UUID().uuidString)").appendingPathComponent(safeFileName(url.lastPathComponent))
+        try? FileManager.default.createDirectory(at: tmp.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (try? FileManager.default.copyItem(at: url, to: tmp)) != nil ? tmp : nil
     }
 }
 
@@ -117,6 +214,8 @@ final class ShareModel {
     enum Account { case signedIn, signedOut, unreadable }
 
     var items: [SharedItem]?
+    /// The shared folders and every folder inside them, each after its parent.
+    var folders: [SharedFolder] = []
     var account = Account.signedOut
     /// The app lock is on and hasn't been passed yet: no folders, no upload.
     var locked = false
@@ -129,4 +228,16 @@ struct SharedItem: Identifiable {
     let name: String
     let url: URL
     let size: Int64
+    /// The shared folder (or folder inside it) this file is in; nil = shared on its own.
+    var folder: String? = nil
+    /// The shared folder at the top that holds it.
+    var root: String? = nil
+}
+
+/// A folder to make on the server. `parent` nil = a shared folder, made in the chosen folder under the next free name.
+struct SharedFolder: Identifiable {
+    let key: String
+    let name: String
+    let parent: String?
+    var id: String { key }
 }

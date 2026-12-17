@@ -98,7 +98,8 @@ generated files into the top folder, where the Files tab (the first screen) list
 as with a server before 2.3 (small files otherwise go in batches, `POST /api/uploads/batch`);
 `SIMCTL_CHILD_CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second later, `SIMCTL_CHILD_CLOUDY_UPLOAD_NAME=<prefix>`
 names the files `<prefix><n>.bin`. `SIMCTL_CHILD_CLOUDY_SHARE_TEST=<n>` opens
-the share sheet with n small text files (1 without a number).
+the share sheet with n small text files (1 without a number); `=folder` shares a folder "Trip 2026" (subfolders, an
+empty folder, a hidden `.DS_Store` that is left out) plus one loose file.
 Login screen without typing: `SIMCTL_CHILD_CLOUDY_LOGIN_TEST=<user>:<password>` fills in the form;
 `SIMCTL_CHILD_CLOUDY_PASSKEY_TEST=1` (with `CLOUDY_SERVER` and no token) taps *Sign In with a Passkey* a second after the
 sign-in screen appears;
@@ -171,7 +172,7 @@ throwaway server with the demo account, `appstore/render.py` frames the captures
 | `Cloudy/Info.plist` | Permissions texts (photo library: read for Photo backup, add for "Save to Photos"), ATS (local networking only), export compliance, the background task's name |
 | `Cloudy/Data/API.swift` | JSON API client (URLSession, bearer token, chunked uploads, SSE) |
 | `Cloudy/Data/Session.swift` | Server address (App Group), user; `Keychain.swift` = device token (shared keychain group; a read that fails is not a sign-out); `AppLock.swift` = the App lock switch (App Group, read by the share extension) and its Face ID prompt |
-| `CloudyShare/` | Share extension "Share to Cloudy" (`io.cloudy.app.share`): files from other apps' share sheets → folder picker → chunked upload with the app's token |
+| `CloudyShare/` | Share extension "Share to Cloudy" (`io.cloudy.app.share`): files and folders from other apps' share sheets → folder picker → chunked upload with the app's token. A shared folder (Files hands it over as a `public.file-url` only, read with `loadItem` + a coordinated copy) is made on the server under its own name, or "Name (2)" when taken, then its subfolders, then the files (hidden items left out) |
 | `CloudyFiles/` | File Provider extension (`io.cloudy.app.files`): "Cloudy" in the Files app. Lists folders on demand, downloads when a file is opened, uploads saves; changes from elsewhere arrive through a working-set walk (`Remote.changes`, folder etags in `Index`) that the app triggers on live events and the extension triggers when a folder is opened (≤ every 15 s). Port of the old macOS Cloudy Drive extension |
 | `Cloudy/Data/FilesDomain.swift` | The Files location: added while signed in, removed (with its copies) on sign-out; `changed()` asks the extension to check for changes |
 | `Cloudy/Data/Live.swift` | Live updates (SSE → `.cloudyChange` notifications; the Files extension is signalled at most every 5 s), download cache (pruned at launch: 14 days unused, 500 MB) |

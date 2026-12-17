@@ -13,11 +13,16 @@ struct ShareView: View {
     @State private var error: String?
     /// Files that are already on the server: "Upload" after an error goes on with the rest.
     @State private var uploaded = Set<UUID>()
+    /// Folders already made on the server (key → id): "Upload" after an error doesn't make them again.
+    @State private var made: [String: Int64] = [:]
+    @State private var makingFolders = false
     @State private var task: Task<Void, Never>?
     @State private var closed = false
 
     private var items: [SharedItem] { model.items ?? [] }
     private var signedIn: Bool { model.account == .signedIn }
+    private var roots: [SharedFolder] { model.folders.filter { $0.parent == nil } }
+    private var nothing: Bool { items.isEmpty && model.folders.isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -38,18 +43,44 @@ struct ShareView: View {
                             Text("Preparing files…").foregroundStyle(.secondary)
                         }
                     }
-                } else if items.isEmpty {
+                } else if nothing {
                     Section { Label("Nothing to upload", systemImage: "tray") }
                 } else {
                     Section("Folder") {
                         NavigationLink {
-                            FolderList(id: 0, name: String(localized: "Files")) { folder = $0; folder.remember() }
+                            FolderList(id: 0, name: String(localized: "Files")) { picked in
+                                // Folders made for the old choice stay there; the next Upload makes them again in the new
+                                // one, with all their files.
+                                if picked.id != folder.id {
+                                    made = [:]
+                                    uploaded.subtract(items.filter { $0.root != nil }.map(\.id))
+                                }
+                                folder = picked
+                                folder.remember()
+                            }
                         } label: {
                             Label(folder.name, systemImage: "folder").foregroundStyle(.primary)
                         }
                     }
                     Section("Files") {
-                        ForEach(items) { item in
+                        ForEach(roots) { root in
+                            let files = items.filter { $0.root == root.key }
+                            let done = made[root.key] != nil && files.allSatisfy { uploaded.contains($0.id) }
+                            HStack {
+                                Image(systemName: done ? "checkmark.circle.fill" : "folder.fill")
+                                    .foregroundStyle(done ? AnyShapeStyle(.green) : AnyShapeStyle(.tint)).frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(root.name).lineLimit(1).truncationMode(.middle)
+                                    Text(files.count == 1 ? String(localized: "1 file") : String(localized: "\(files.count) files"))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(files.reduce(0) { $0 + $1.size }.formatted(.byteCount(style: .file)))
+                                    .foregroundStyle(.secondary).font(.footnote)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                        ForEach(items.filter { $0.root == nil }) { item in
                             HStack {
                                 Image(systemName: uploaded.contains(item.id) ? "checkmark.circle.fill" : icon(for: item.name))
                                     .foregroundStyle(uploaded.contains(item.id) ? AnyShapeStyle(.green) : AnyShapeStyle(.tint)).frame(width: 24)
@@ -74,15 +105,20 @@ struct ShareView: View {
                     if finished {
                         Button("Done", action: close)
                     } else {
-                        Button(action: upload) { Text("Upload").bold() }.disabled(!signedIn || model.locked || items.isEmpty || uploading)
+                        Button(action: upload) { Text("Upload").bold() }.disabled(!signedIn || model.locked || nothing || uploading)
                     }
                 }
             }
             .overlay {
                 if uploading {
                     VStack(spacing: 12) {
-                        ProgressView(value: fraction).frame(width: 200)
-                        Text("Uploading \(progress + 1) of \(items.count)…").font(.footnote).foregroundStyle(.secondary)
+                        if makingFolders {
+                            ProgressView()
+                            Text("Creating folders…").font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView(value: fraction).frame(width: 200)
+                            Text("Uploading \(min(progress + 1, max(items.count, 1))) of \(items.count)…").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -123,11 +159,18 @@ struct ShareView: View {
                 var me: User?
                 if folder.id == 0 {
                     me = try await API.shared.get("/api/me")
-                } else if todo.count > 1 {
+                } else if todo.count > 1 || !model.folders.isEmpty {
                     me = try? await API.shared.get("/api/me")
                 }
                 let target = folder.id == 0 ? me?.rootId ?? 0 : folder.id
                 let limits = API.shared.batchLimits(me?.uploadBatch)
+                // The shared folders first, each with everything inside it, parents before their contents.
+                makingFolders = true
+                for f in model.folders where made[f.key] == nil {
+                    guard let parent = f.parent.map({ made[$0] }) ?? target else { continue }
+                    made[f.key] = try await makeFolder(f, in: parent)
+                }
+                makingFolders = false
                 var k = 0
                 while k < todo.count {
                     // The next file, and when it is small, the small files right after it (up to the server's limits).
@@ -161,13 +204,45 @@ struct ShareView: View {
                 self.error = errorText(error)
             }
             uploading = false
+            makingFolders = false
         }
+    }
+
+    /// The folder on the server for a shared folder: at the top under its own name, or "Name (2)", "(3)"… when that name
+    /// is taken (nothing is mixed into a folder that already exists). Inside a folder made here a name can only be taken
+    /// when an earlier try made it and its answer was lost: that folder is used.
+    private func makeFolder(_ f: SharedFolder, in parent: Int64) async throws -> Int64 {
+        if f.parent != nil {
+            do {
+                return try await API.shared.mkdir(parent, f.name).id
+            } catch let e as APIError where e.status == 409 {
+                let listing = try await API.shared.node(parent)
+                if let same = listing.children?.first(where: { $0.isDir && $0.name.localizedCaseInsensitiveCompare(f.name) == .orderedSame }) {
+                    return same.id
+                }
+                throw e
+            }
+        }
+        var n = 1
+        while true {
+            let name = n == 1 ? f.name : "\(f.name) (\(n))"
+            do {
+                return try await API.shared.mkdir(parent, name).id
+            } catch let e as APIError where e.status == 409 && n < 1000 {
+                n += 1
+            }
+        }
+    }
+
+    /// Where a file goes: its folder made above, else the chosen folder.
+    private func parent(of item: SharedItem, _ target: Int64) -> Int64 {
+        item.folder.flatMap { made[$0] } ?? target
     }
 
     private func sendOne(_ i: Int, _ item: SharedItem, to target: Int64, count: Double) async throws {
         progress = i
         fraction = Double(i) / count
-        _ = try await API.shared.upload(target, name: item.name, file: item.url, keepBoth: true) { sent, total in
+        _ = try await API.shared.upload(parent(of: item, target), name: item.name, file: item.url, keepBoth: true) { sent, total in
             let part = total > 0 ? Double(sent) / Double(total) : 1
             DispatchQueue.main.async { fraction = (Double(i) + part) / count }
         }
@@ -183,7 +258,7 @@ struct ShareView: View {
         fraction = Double(first) / count
         let results: [API.BatchResult]
         do {
-            results = try await API.shared.uploadBatch(group.map { API.BatchFile(parentId: target, name: $0.element.name, file: $0.element.url) },
+            results = try await API.shared.uploadBatch(group.map { API.BatchFile(parentId: parent(of: $0.element, target), name: $0.element.name, file: $0.element.url) },
                                                        keepBoth: true) { sent, total in
                 let part = total > 0 ? Double(sent) / Double(total) : 1
                 DispatchQueue.main.async {
