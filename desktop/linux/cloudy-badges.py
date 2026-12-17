@@ -5,7 +5,7 @@
 # first line, and the emblem pictures into ~/.local/share/icons/hicolor/. It needs the file manager's Python extension
 # package (python3-nautilus, python3-nemo or python3-caja on Debian and Ubuntu). The extension knows nothing itself:
 # it asks the Cloudy app over a loopback connection whose port and two random values the app writes to
-# ~/.config/Cloudy/finder.json. Protocol: see desktop/src/main/finder.ts. When Cloudy is not running there are no
+# ~/.config/Cloudy/finder.json. Protocol: see desktop/core/src/finder.rs. When Cloudy is not running there are no
 # badges.
 import json
 import os

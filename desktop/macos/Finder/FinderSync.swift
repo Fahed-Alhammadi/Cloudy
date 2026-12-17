@@ -2,7 +2,7 @@
 // synced or waiting, red ! = not synced). It knows nothing itself: it asks the Cloudy app over a loopback connection.
 // The app writes its port and two random values to ~/Library/Application Support/Cloudy/finder.json, the one file
 // this sandboxed extension may read. The app's first line must carry one of them (else this is not Cloudy: nothing is
-// sent), then this extension sends the other. Protocol: see desktop/src/main/finder.ts. When
+// sent), then this extension sends the other. Protocol: see desktop/core/src/finder.rs. When
 // Cloudy is not running there are no badges (no folders are watched).
 import Cocoa
 import FinderSync

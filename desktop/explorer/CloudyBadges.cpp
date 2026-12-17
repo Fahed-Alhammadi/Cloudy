@@ -3,7 +3,7 @@
 // be quick, so it only looks in a cache. Items not in the cache are asked of the Cloudy app by a background thread
 // over a loopback connection; when the answer comes, Explorer is told to draw that item again (SHChangeNotify).
 // The app writes its port and two random values to %APPDATA%\Cloudy\finder.json; protocol and the two proofs: see
-// desktop/src/main/finder.ts. When Cloudy is not running there are no badges.
+// desktop/core/src/finder.rs. When Cloudy is not running there are no badges.
 // Build: explorer/build.mjs (MSVC). The Cloudy app registers this DLL for the current user (src/main/badges-win.ts).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

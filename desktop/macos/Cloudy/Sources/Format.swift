@@ -1,4 +1,4 @@
-// Sizes, counts and dates the way every Cloudy app writes them (desktop/src/ui/ui.js): 1024-based sizes ("84.2 GB"),
+// Sizes, counts and dates the way every Cloudy app writes them (the web app and the desktop window): 1024-based sizes ("84.2 GB"),
 // "Today, 11:20", "Yesterday", "Monday 7 December". English only.
 import Foundation
 

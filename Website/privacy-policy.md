@@ -6,7 +6,7 @@ description: How the Cloudy apps for Android, iPhone and desktop handle your inf
 
 # Privacy Policy
 
-Last updated: December 16, 2026
+Last updated: December 18, 2026
 
 This privacy policy explains how the **Cloudy** apps for Android (package `io.cloudy.app`), iPhone (bundle ID `io.cloudy.app`) and
 desktop computers (macOS, Windows and Linux, `io.cloudy.desktop`) handle your information.
@@ -86,8 +86,9 @@ The desktop app (macOS, Windows, Linux) only syncs files; it has no photo backup
   changes on the server are downloaded, and deletions on either side are repeated on the other (to the server's trash or your
   computer's trash). It reads only that folder, and only the server folders you leave selected are copied to your computer.
 - **Device name:** your computer's name (for example "Desktop (my-laptop)") labels the device token on your server.
-- **Device token:** encrypted with your operating system's keychain (Keychain on macOS, the Windows data protection API, the Secret
-  Service on Linux) and stored with the app's settings on this computer. Signing out revokes it on the server. On a Linux
+- **Device token:** stored in your operating system's password store (the Keychain on macOS, Credential Manager on Windows,
+  the Secret Service on Linux), not in a file. If that store refuses it, the token is kept only in memory until Cloudy
+  quits. Signing out revokes it on the server. On a Linux
   computer without a keyring, the token is kept only in memory until Cloudy quits, unless you tick "Stay signed in after
   Cloudy quits" when signing in: then it is stored with the settings (readable only by your user account) without encryption.
 - **Sync badges in the file manager:** a small add-on that comes with the app (Finder on macOS, File Explorer on Windows,
