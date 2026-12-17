@@ -3,5 +3,10 @@
 //! the core a [`app::Platform`].
 
 pub mod accounts;
+pub mod api;
+pub mod error;
+pub mod fsx;
 pub mod ignore;
+pub mod sync;
+pub mod sync_types;
 pub mod throttle;

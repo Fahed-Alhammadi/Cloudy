@@ -153,7 +153,10 @@ pub fn speed_of(raw: &Value) -> Option<SpeedLimit> {
     if !mbps.is_finite() {
         return None;
     }
-    Some(SpeedLimit { on, mbps: (mbps.clamp(SPEED_MIN, SPEED_MAX) * 10.0).round() / 10.0 })
+    Some(SpeedLimit {
+        on,
+        mbps: (mbps.clamp(SPEED_MIN, SPEED_MAX) * 10.0).round() / 10.0,
+    })
 }
 
 /// The id the account from a one-account settings file gets.
@@ -175,7 +178,11 @@ fn truthy(v: Option<&Value>) -> bool {
 
 fn excluded_of(v: Option<&Value>) -> Vec<String> {
     v.and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -183,7 +190,10 @@ fn excluded_of(v: Option<&Value>) -> Vec<String> {
 pub fn parse_settings(raw: &Value) -> Settings {
     let empty = Map::new();
     let o = raw.as_object().unwrap_or(&empty);
-    let open_at_login = o.get("openAtLogin").and_then(|v| v.as_bool()).unwrap_or(true);
+    let open_at_login = o
+        .get("openAtLogin")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     if o.get("version").and_then(|v| v.as_i64()) == Some(2)
         && let Some(list) = o.get("accounts").and_then(|v| v.as_array())
     {
@@ -191,11 +201,17 @@ pub fn parse_settings(raw: &Value) -> Settings {
             .iter()
             .filter_map(|a| {
                 let m = a.as_object()?;
-                if !(m.get("id")?.is_string() && m.get("server")?.is_string() && m.get("user")?.is_string()) {
+                if !(m.get("id")?.is_string()
+                    && m.get("server")?.is_string()
+                    && m.get("user")?.is_string())
+                {
                     return None;
                 }
                 let mut m = m.clone();
-                m.insert("excluded".into(), Value::from(excluded_of(m.get("excluded"))));
+                m.insert(
+                    "excluded".into(),
+                    Value::from(excluded_of(m.get("excluded"))),
+                );
                 let paused = truthy(m.get("paused"));
                 m.insert("paused".into(), Value::Bool(paused));
                 serde_json::from_value::<Account>(Value::Object(m)).ok()
@@ -234,7 +250,12 @@ pub fn parse_settings(raw: &Value) -> Settings {
             ..Default::default()
         });
     }
-    Settings { version: 2, accounts, open_at_login, ..Default::default() }
+    Settings {
+        version: 2,
+        accounts,
+        open_at_login,
+        ..Default::default()
+    }
 }
 
 fn speeds_of(raw: Option<&Value>) -> Option<Speeds> {
@@ -259,14 +280,23 @@ fn notify_of(raw: Option<&Value>) -> Option<Notify> {
 pub fn folder_name(user: &str) -> String {
     let n: String = user
         .nfc()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20 { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+                || (c as u32) < 0x20
+            {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let mut n = n.trim_end_matches(['.', ' ']).trim().to_string();
     if n.is_empty() || n == "." || n == ".." {
         n = "account".into();
     }
-    static RESERVED: std::sync::LazyLock<Regex> =
-        std::sync::LazyLock::new(|| Regex::new(r"(?i)^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$").unwrap());
+    static RESERVED: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?i)^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$").unwrap()
+    });
     if RESERVED.is_match(&n) {
         n.push('_');
     }
@@ -293,7 +323,9 @@ pub fn resolve(p: &Path) -> PathBuf {
     let abs = if p.is_absolute() {
         p.to_path_buf()
     } else {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")).join(p)
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(p)
     };
     let mut out = PathBuf::new();
     for c in abs.components() {
@@ -322,7 +354,11 @@ pub fn inside(child: &Path, parent: &Path) -> bool {
 
 fn lower(p: PathBuf, platform: &str) -> String {
     let s = p.to_string_lossy().to_string();
-    if case_insensitive(platform) { s.to_lowercase() } else { s }
+    if case_insensitive(platform) {
+        s.to_lowercase()
+    } else {
+        s
+    }
 }
 
 /// The path as the file system sees it: links resolved in the part that exists, and lower-cased where names are
@@ -365,7 +401,11 @@ fn within(child: &str, parent: &str) -> bool {
         return true;
     }
     let sep = std::path::MAIN_SEPARATOR;
-    let prefix = if parent.ends_with('/') || parent.ends_with('\\') { parent.to_string() } else { format!("{parent}{sep}") };
+    let prefix = if parent.ends_with('/') || parent.ends_with('\\') {
+        parent.to_string()
+    } else {
+        format!("{parent}{sep}")
+    };
     child.starts_with(&prefix)
 }
 
@@ -380,7 +420,9 @@ pub fn overlaps(folder: &Path, others: &[Option<&Path>], platform: &str) -> bool
 
 fn empty_dir(p: &Path) -> bool {
     match std::fs::read_dir(p) {
-        Ok(rd) => !rd.flatten().any(|e| !e.file_name().to_string_lossy().starts_with('.')),
+        Ok(rd) => !rd
+            .flatten()
+            .any(|e| !e.file_name().to_string_lossy().starts_with('.')),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
 }
@@ -394,12 +436,19 @@ pub fn default_folder(home: &Path, user: &str, other_folders: &[Option<&Path>]) 
     for b in ["Cloudy", "Cloudy Files", "Cloudy Files 2", "Cloudy Files 3"] {
         let base = home.join(b);
         let bc = canonical(&base, platform);
-        let taken = other_folders.iter().flatten().any(|o| inside(Path::new(&bc), Path::new(&canonical(o, platform))));
+        let taken = other_folders
+            .iter()
+            .flatten()
+            .any(|o| inside(Path::new(&bc), Path::new(&canonical(o, platform))));
         if taken {
             continue;
         }
         for i in 1..50 {
-            let p = base.join(if i == 1 { name.clone() } else { format!("{name} ({i})") });
+            let p = base.join(if i == 1 {
+                name.clone()
+            } else {
+                format!("{name} ({i})")
+            });
             if overlaps(&p, other_folders, platform) {
                 continue;
             }
@@ -421,7 +470,10 @@ pub fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
             Err(e) => {
-                let busy = matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy);
+                let busy = matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+                );
                 if i >= 8 || !busy {
                     return Err(e);
                 }
@@ -439,7 +491,9 @@ fn lexists(p: &Path) -> bool {
 /// Whether this account syncs an old one-account ~/Cloudy that should move into ~/Cloudy/<username>.
 pub fn needs_move(home: &Path, account: &Account, platform: &str) -> bool {
     let main = home.join("Cloudy");
-    let Some(folder) = &account.folder else { return false };
+    let Some(folder) = &account.folder else {
+        return false;
+    };
     if account.moving_from.is_some() {
         return false;
     }
@@ -478,7 +532,10 @@ pub fn run_move(home: &Path, account: &Account) -> MoveResult {
     }
     let r = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(&main)?;
-        std::fs::write(main.join(MARKER), "Cloudy: one folder per account in here.\n")?;
+        std::fs::write(
+            main.join(MARKER),
+            "Cloudy: one folder per account in here.\n",
+        )?;
         rename_retrying(&aside, &target)
     })();
     if r.is_ok() {
@@ -489,7 +546,11 @@ pub fn run_move(home: &Path, account: &Account) -> MoveResult {
         std::fs::remove_dir(&main)?;
         rename_retrying(&aside, &main)
     })();
-    if back.is_ok() { MoveResult::Undone } else { MoveResult::Stuck }
+    if back.is_ok() {
+        MoveResult::Undone
+    } else {
+        MoveResult::Stuck
+    }
 }
 
 /// The sync folder for a place the user picked with "Change…": the account always gets its own Cloudy/<username>
@@ -500,9 +561,17 @@ pub fn folder_in(chosen: &Path, user: &str, platform: &str) -> PathBuf {
     let name = folder_name(user);
     let fold = |s: &str| -> String {
         let n: String = s.nfc().collect();
-        if case_insensitive(platform) { n.to_lowercase() } else { n }
+        if case_insensitive(platform) {
+            n.to_lowercase()
+        } else {
+            n
+        }
     };
-    let base = fold(&p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+    let base = fold(
+        &p.file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    );
     let numbered = Regex::new(&format!(r"^{} \(\d+\)$", regex::escape(&fold(&name)))).unwrap();
     if base == fold(&name) || numbered.is_match(&base) {
         return p;

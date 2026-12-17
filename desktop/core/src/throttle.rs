@@ -29,7 +29,13 @@ pub struct Limiter {
 
 impl Limiter {
     pub const fn new() -> Limiter {
-        Limiter { st: Mutex::new(State { rate: 0.0, next: 0.0, epoch: 0 }) }
+        Limiter {
+            st: Mutex::new(State {
+                rate: 0.0,
+                next: 0.0,
+                epoch: 0,
+            }),
+        }
     }
 
     /// Bytes per second; 0 (or less) = no limit. Applies at once, also to transfers already running.
@@ -51,7 +57,11 @@ impl Limiter {
     /// How much to send in one request under the limit: about a second's worth (at least 256 KiB, at most `max`).
     pub fn piece(&self, max: u64) -> u64 {
         let rate = self.limit();
-        if rate > 0.0 { max.min(256 * 1024).max(max.min(rate.floor() as u64)) } else { max }
+        if rate > 0.0 {
+            max.min(256 * 1024).max(max.min(rate.floor() as u64))
+        } else {
+            max
+        }
     }
 
     /// Waits for its turn to move `n` bytes. Turns are handed out in order, each as long as `n` takes at the limit.

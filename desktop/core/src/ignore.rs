@@ -75,10 +75,17 @@ impl Rules {
                     }
                 }
                 src.push('$');
-                Regex::new(&src).ok().map(|re| Compiled { rule: r.clone(), dir_only, re })
+                Regex::new(&src).ok().map(|re| Compiled {
+                    rule: r.clone(),
+                    dir_only,
+                    re,
+                })
             })
             .collect();
-        Rules { list: list.to_vec(), res }
+        Rules {
+            list: list.to_vec(),
+            res,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -91,7 +98,10 @@ impl Rules {
             return None;
         }
         let n: String = name.nfc().collect();
-        self.res.iter().find(|x| (!x.dir_only || dir) && x.re.is_match(&n)).map(|x| x.rule.as_str())
+        self.res
+            .iter()
+            .find(|x| (!x.dir_only || dir) && x.re.is_match(&n))
+            .map(|x| x.rule.as_str())
     }
 
     /// For a path from the file watcher, kind unknown: is it inside an ignored folder, or a file the rules leave out?
