@@ -177,3 +177,50 @@ desktop/
   in a scratch copy with reqwest on native-tls and a stand-in resource compiler: the real build needs the Windows SDK
   (aws-lc-sys's C code includes `windows.h`; tauri-build needs `llvm-rc`/`rc.exe`), which only a Windows runner has.
   Linux was not compiled (GTK/WebKitGTK system libraries); Docker/Colima were not running.
+
+## Decisions (stage 2, Mac app)
+
+- **Project:** `macos/project.yml` (XcodeGen; the `.xcodeproj` and `macos/build/` are git-ignored), macOS 14+, Swift 6
+  with complete strict concurrency for the app (module `CloudyMac`, so it does not clash with the core's `CloudyCore`);
+  the Finder extension stays Swift 5 (the old file, unchanged). Version 3.0.0 comes from `Cargo.toml` through
+  `macos/build.sh`. Details, hooks and layout: `macos/README.md`.
+- **Debug vs Release:** Debug is `io.cloudy.desktop.dev` ("Cloudy Dev"), data in `~/Library/Application Support/Cloudy Dev`
+  (or `CLOUDY_USER_DATA`), Keychain service `io.cloudy.desktop.dev`, no badge port file, no login item, never registers
+  the Finder extension, no Sparkle feed or key (no updater at all). Release is `io.cloudy.desktop`, data in
+  `~/Library/Application Support/Cloudy` (the same folder Electron used: the core writes the same file names, but there
+  is no migration, per stage 1), `finder.json` there.
+- **Threads:** every core call runs on a background queue (`CoreHost`); arguments cross as pre-encoded JSON strings.
+  Platform callbacks that need AppKit (dialogs, theme, open) hop to the main thread with `DispatchQueue.main.sync`;
+  the core never calls them from the main thread because the app never calls the core there.
+- **Window and menu:** an accessory app (`LSUIElement`): the Dock icon shows only while the window is open. The menu
+  bar menu is built from the core's `menu` push (first account flat, others as submenus). A login-item start opens no
+  window when every account is set up (as Electron). The window is 1100 x 720, min 760 x 560, its own fixed sidebar
+  (not NavigationSplitView: its toolbar and collapse button did not fit the design).
+- **Pages:** the same pages, texts and order as the Electron window (`src/ui/app.js`), drawn natively with the tokens of
+  `src/ui/tokens.css` (the `Cloudy-redesign/` boards were not in the repository; the tokens are the same values).
+  Electron's Sync folders "Change…" called a function that did not exist; here it is chooseFolder, a confirm, then
+  `setup` with the new folder (the core starts that folder fresh).
+- **Secrets:** Keychain generic passwords, service from Info.plist (`CloudyKeychainService`), account = the account id,
+  `kSecAttrAccessibleAfterFirstUnlock`. Debug can keep them in a 0600 file instead (`CLOUDY_TEST_SECRETS=file`) so tests
+  never touch the Keychain.
+- **Updates (§15):** Sparkle 2 (SwiftPM, from 2.10.1), `SUFeedURL` = `releases/latest/download/appcast.xml`,
+  `SUPublicEDKey` = the public half of `UPDATE_SIGNING_KEY` (WQH2D+1CRUAjQSSHPYahIgF+ptcPUHEGCvWAcvBGjf8=, derived from
+  `Keys/UPDATE_SIGNING_PUBLIC_KEY.pem`), daily check, automatic background download when the Settings switch is on
+  (default on), "Restart to update" in the menu and Settings; installs only when asked or at quit. Writing
+  `appcast.xml` with `generate_appcast` in the release workflow is stage 3 work.
+- **Finder extension:** moved from `finder/` into `macos/Finder/` (the same Swift file and entitlements, Info.plist now
+  from the project). `finder/build.sh` is gone. **Still pointing at the old place:** Electron's `npm run dist:mac`
+  (package.json) and `scripts/after-pack.cjs`, which the CI mac job uses; they fail on this branch until the Electron app
+  and its workflow steps are removed in the next stage.
+- **Login item:** `SMAppService.mainApp` (register/unregister), skipped in Debug.
+- **Notifications:** `UNUserNotificationCenter`; the click opens the page the core named (`page`, `account` in userInfo).
+- **Licenses:** `Resources/legal/LICENSE.txt` (the repository LICENSE) and `third-party.txt` (cargo-about over the
+  crates linked into the app, plus Sparkle's license), both written at build time.
+- **Seen working** (Debug build against a scratch server 2.9.1): first sign-in (server, sign in, folders), downloads and
+  uploads (batch and chunked), excluded folders and a subfolder (partly synced), pause and resume, a conflict and
+  "keep this computer's", transfers under a speed limit with cancel and retry, ignore rules, a second account with a
+  profile picture, stop syncing with "remove the copies" (edited and new files kept), sign out through the confirm
+  dialog, the menu bar menu, every page in light and dark, and the Keychain (item written at sign-in, still signed in
+  after a restart, item gone after sign-out). Not seen: Sparkle updating a real install, the Finder extension, login
+  item and notifications of a Release build (a Release build would use the installed app's data folder, so it was
+  built and inspected, not started).
