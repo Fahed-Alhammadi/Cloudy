@@ -599,7 +599,10 @@ impl App {
             // The shell's updater changed its state (`Platform::update("state")`): the window and the tray menu are
             // pushed again. With a version: that one was just downloaded and is ready ("When an update is ready").
             "updateChanged" => {
-                if let Some(v) = arg(a, 0).as_str().filter(|v| !v.is_empty() && v.len() <= 64) {
+                if let Some(v) = arg(a, 0)
+                    .as_str()
+                    .filter(|v| !v.is_empty() && v.len() <= 64)
+                {
                     let body = if cfg!(target_os = "macos") {
                         "It is installed when you restart or quit Cloudy."
                     } else {
