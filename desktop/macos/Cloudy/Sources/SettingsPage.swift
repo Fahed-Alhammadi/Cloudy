@@ -49,7 +49,7 @@ struct SwitchRow: View {
     var body: some View {
         Toggle(isOn: Binding(get: { on }, set: set)) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).fontWeight(.medium)
+                Text(title).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
                 if let sub { Text(sub).font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,19 +72,20 @@ struct GeneralTab: View {
                               on: s.openAtLogin) { model.send("setOpenAtLogin", $0) }
                 }
                 Group2(title: "Appearance") {
-                    HStack {
+                    // Label above the picker: side by side, the narrow column squeezed the note to one word a line.
+                    VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Theme").fontWeight(.medium)
                             Text("System follows your Mac.").font(.caption).foregroundStyle(Theme.muted)
                         }
-                        Spacer()
                         Picker("Theme", selection: Binding(get: { s.theme }, set: { model.send("setTheme", $0) })) {
                             Label("Light", systemImage: "sun.max").tag("light")
                             Label("Dark", systemImage: "moon").tag("dark")
                             Label("System", systemImage: "desktopcomputer").tag("system")
                         }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .pickerStyle(.segmented).labelsHidden()
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 Group2(title: "Notifications") {
@@ -261,21 +262,26 @@ struct SpeedRow: View {
     var body: some View {
         let on = v?.on ?? false
         let mbps = v?.mbps ?? (which == "up" ? 2 : 10)
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).fontWeight(.medium)
-                Text(on ? "Applies to all accounts." : "No limit").font(.caption).foregroundStyle(Theme.muted)
+        // The switch on the title's line, the number under it while the limit is on: side by side, the narrow column
+        // broke the title over three lines and "MB/s" over two.
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).fontWeight(.medium)
+                    Text(on ? "Applies to all accounts." : "No limit").font(.caption).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 8)
+                Toggle(title, isOn: Binding(get: { on }, set: { model.send("setSpeed", which, ["on": $0, "mbps": mbps]) }))
+                    .toggleStyle(.switch).labelsHidden()
             }
-            Spacer()
-            HStack(spacing: 4) {
-                TextField("—", text: $text).textFieldStyle(.roundedBorder).frame(width: 64).multilineTextAlignment(.trailing)
-                    .disabled(!on)
-                    .onSubmit { save(mbps) }
-                    .accessibilityLabel("\(title) in megabytes per second")
-                Text("MB/s").font(.caption).foregroundStyle(Theme.muted)
+            if on {
+                HStack(spacing: 6) {
+                    TextField("—", text: $text).textFieldStyle(.roundedBorder).frame(width: 72).multilineTextAlignment(.trailing)
+                        .onSubmit { save(mbps) }
+                        .accessibilityLabel("\(title) in megabytes per second")
+                    Text("MB/s").font(.caption).foregroundStyle(Theme.muted).fixedSize()
+                }
             }
-            Toggle(title, isOn: Binding(get: { on }, set: { model.send("setSpeed", which, ["on": $0, "mbps": mbps]) }))
-                .toggleStyle(.switch).labelsHidden()
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .onAppear { text = on ? Self.number(mbps) : "" }
