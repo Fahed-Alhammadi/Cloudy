@@ -276,6 +276,9 @@ impl Op {
     }
 }
 
+/// Base paths by node id, and by folded name.
+type BaseIndex = (HashMap<u64, String>, HashMap<String, String>);
+
 struct Inner {
     excluded: Arc<Vec<String>>,
     state: SyncState,
@@ -313,7 +316,7 @@ struct Inner {
     full_scan: bool,
     self_writes: HashMap<String, SelfWrite>,
     pending_forget: HashSet<String>,
-    base_index: Option<Arc<(HashMap<u64, String>, HashMap<String, String>)>>,
+    base_index: Option<Arc<BaseIndex>>,
     dir_names: HashMap<PathBuf, HashMap<String, String>>,
     busy: HashSet<String>,
     busy_below: HashMap<String, i64>,
@@ -1127,9 +1130,7 @@ impl SyncEngine {
     pub fn cancel_transfer(&self, p: &str) -> bool {
         let msg = self.msg("cancelled");
         let r = self.with(|i| {
-            let Some(x) = i.xfers.get_mut(p) else {
-                return None;
-            };
+            let x = i.xfers.get_mut(p)?;
             if x.t.batch == Some(true)
                 || !matches!(x.t.state, TransferState::Waiting | TransferState::Active)
             {
@@ -2972,8 +2973,11 @@ impl SyncEngine {
                 let many =
                     files >= MASS_DELETE && (files * 10 >= total || files >= MASS_DELETE_ALWAYS);
                 let suspicious = many || (files == total && total >= 10) || emptied;
-                if suspicious && let Some(confirm) = &self.o.confirm_deletes {
-                    if !confirm(files, where_).await {
+                if suspicious
+                    && let Some(confirm) = &self.o.confirm_deletes
+                    && !confirm(files, where_).await
+                {
+                    {
                         // Keep them: forgetting the base makes the files "new" on the side that still has them.
                         for o in ops.iter_mut().filter(|(o, _)| *o == op) {
                             self.forget(&o.1);
@@ -3228,11 +3232,9 @@ impl SyncEngine {
                     self.problem(&p, self.msg("cancelled"));
                 } else if self.with(|i| i.paused || i.stopped) {
                     stop_here = true; // aborted on purpose
-                } else if e.is_fatal() {
-                    ctx.set_fatal(e);
-                    stop_here = true;
-                } else if e.is_server_error()
-                    && ctx.server_errors.fetch_add(1, Ordering::Relaxed) + 1 >= SERVER_ERRORS
+                } else if e.is_fatal()
+                    || (e.is_server_error()
+                        && ctx.server_errors.fetch_add(1, Ordering::Relaxed) + 1 >= SERVER_ERRORS)
                 {
                     ctx.set_fatal(e);
                     stop_here = true;

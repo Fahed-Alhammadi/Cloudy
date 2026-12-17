@@ -581,7 +581,7 @@ impl Api {
         let num = |k: &str| {
             b.and_then(|b| b.get(k))
                 .and_then(Value::as_u64)
-                .filter(|n| *n > 0 && *n <= (1u64 << 53) - 1)
+                .filter(|n| *n > 0 && *n < (1u64 << 53))
         };
         let limits = match (num("files"), num("bytes")) {
             (Some(files), Some(bytes)) => Some(BatchLimits { files, bytes }),

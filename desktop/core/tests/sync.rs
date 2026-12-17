@@ -1740,10 +1740,11 @@ async fn a_folder_excluded_while_a_cycle_reads_the_server_is_not_deleted_on_the_
         let (f, weak) = (f.clone(), weak.clone());
         Box::pin(async move {
             let out = api.node_direct(id).await;
-            if id == keep_id && !f.swap(true, Ordering::SeqCst) {
-                if let Some(e) = weak.upgrade() {
-                    e.set_excluded(vec!["Keep".into()]); // unticked in Settings right now
-                }
+            if id == keep_id
+                && !f.swap(true, Ordering::SeqCst)
+                && let Some(e) = weak.upgrade()
+            {
+                e.set_excluded(vec!["Keep".into()]); // unticked in Settings right now
             }
             out
         })
