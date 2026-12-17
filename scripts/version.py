@@ -15,7 +15,11 @@ Every product has its own version and is released by pushing its tag:
   scripts/version.py check <tag>                for the workflows: the tag matches the files (and CHANGELOG.md has the server version)
 
 Products: server (server/package.json), android (versionName in android/app/build.gradle.kts),
-ios (MARKETING_VERSION in ios/project.yml), desktop (desktop/package.json).
+ios (MARKETING_VERSION in ios/project.yml), desktop (the native apps, desktop 3+: version in
+desktop/app/src-tauri/Cargo.toml, the Tauri app for Windows and Linux; a bump also sets the Rust workspace version in
+desktop/Cargo.toml (cloudy-core, cloudy-core-ffi), their entries in desktop/Cargo.lock, a "version" in
+desktop/app/src-tauri/tauri.conf.json if it has one, and MARKETING_VERSION / CURRENT_PROJECT_VERSION (+ 1) in
+desktop/macos/project.yml, the SwiftUI Mac app, when that file exists; `check` wants them all equal).
 """
 import os, re, subprocess, sys
 
@@ -26,7 +30,23 @@ FILES = {
     'server': ('server/package.json', r'^  "version": "([^"]+)"', None),
     'android': ('android/app/build.gradle.kts', r'versionName = "([^"]+)"', r'versionCode = (\d+)'),
     'ios': ('ios/project.yml', r'MARKETING_VERSION: "([^"]+)"', r'CURRENT_PROJECT_VERSION: "(\d+)"'),
-    'desktop': ('desktop/package.json', r'^  "version": "([^"]+)"', None),
+    'desktop': ('desktop/app/src-tauri/Cargo.toml', r'^version = "([^"]+)"', None),
+}
+# More files that carry a product's version: (file, regex of the version, regex of the build number or None,
+# every match or only the first). A file or a pattern that is not there is skipped (core/Cargo.toml inherits the
+# workspace version; the Mac app's project.yml and a "version" in tauri.conf.json may be absent). In a Cargo.toml only
+# the first `version = ` at the start of a line is the crate's own (a [dependencies.x] table could have another);
+# project.yml may set the version once per target (app, Finder extension): all of them.
+ALSO = {
+    'desktop': [
+        ('desktop/Cargo.toml', r'^\[workspace\.package\]\n(?:[^\[\n].*\n)*?version = "([^"]+)"', None, False),
+        ('desktop/core/Cargo.toml', r'^version = "([^"]+)"', None, False),
+        ('desktop/Cargo.lock', r'^name = "cloudy-desktop"\nversion = "([^"]+)"', None, False),
+        ('desktop/Cargo.lock', r'^name = "cloudy-core"\nversion = "([^"]+)"', None, False),
+        ('desktop/Cargo.lock', r'^name = "cloudy-core-ffi"\nversion = "([^"]+)"', None, False),
+        ('desktop/app/src-tauri/tauri.conf.json', r'^  "version": "([^"]+)"', None, False),
+        ('desktop/macos/project.yml', r'MARKETING_VERSION: "?(\d+\.\d+\.\d+)"?', r'CURRENT_PROJECT_VERSION: "?(\d+)"?', True),
+    ],
 }
 # Release tag of each product: <product>-X.Y.Z. <product>-vX.Y.Z (renamed 2026-11-06) is still read.
 PREFIX = {p: f'{p}-' for p in FILES}
@@ -50,9 +70,34 @@ def get(product):
     return re.search(pattern, read(path), re.M).group(1)
 
 
+def exists(path):
+    return os.path.exists(os.path.join(ROOT, path))
+
+
 def build_number(product):
     path, _, pattern = FILES[product]
-    return int(re.search(pattern, read(path)).group(1)) if pattern else None
+    if pattern:
+        return int(re.search(pattern, read(path)).group(1))
+    for path, _, pattern, _ in ALSO.get(product, []):  # desktop: the Mac app's build number, once it exists
+        if pattern and exists(path) and (found := re.findall(pattern, read(path), re.M)):
+            return max(map(int, found))
+    return None
+
+
+def others(product):
+    """The versions in the product's other files: [(file, version)], only those that are there."""
+    out = []
+    for path, pattern, _, every in ALSO.get(product, []):
+        if exists(path):
+            found = re.findall(pattern, read(path), re.M)
+            out += [(path, v) for v in (found if every else found[:1])]
+    return out
+
+
+def disagree(product):
+    """The files whose version differs from the product's version."""
+    v = get(product)
+    return [f'{path} has {o}' for path, o in others(product) if o != v]
 
 
 def parse(v):
@@ -81,22 +126,38 @@ def changelog_has(version):
     return os.path.exists(path) and re.search(rf'^## {re.escape(version)}\b', read(path), re.M) is not None
 
 
-def sub_once(text, pattern, repl, path):
-    new, n = re.subn(pattern, repl, text, count=1, flags=re.M)
-    if n != 1:
+def sub_once(text, pattern, repl, path, every=False):
+    new, n = re.subn(pattern, repl, text, count=0 if every else 1, flags=re.M)
+    if n < 1:
         sys.exit(f'version not found in {path}')
     return new
 
 
+def replace_group(m, value):
+    """The match with its group 1 replaced (only there, not elsewhere in the match)."""
+    a, b = m.span(1)
+    return m.group(0)[:a - m.start()] + value + m.group(0)[b - m.start():]
+
+
 def set_version(product, version):
     path, pattern, build = FILES[product]
+    n = (build_number(product) or 0) + 1
     text = read(path)
-    text = sub_once(text, pattern, lambda m: m.group(0).replace(m.group(1), version), path)
+    text = sub_once(text, pattern, lambda m: replace_group(m, version), path)
     if build:
-        n = build_number(product) + 1
-        text = sub_once(text, build, lambda m: m.group(0).replace(m.group(1), str(n)), path)
+        text = sub_once(text, build, lambda m: replace_group(m, str(n)), path)
     write(path, text)
-    if product in ('server', 'desktop'):  # keep the lock file's own version in step (top level and packages[""])
+    for path, pattern, build, every in ALSO.get(product, []):
+        if not exists(path):
+            continue
+        text = read(path)
+        if not re.search(pattern, text, re.M):
+            continue
+        text = sub_once(text, pattern, lambda m: replace_group(m, version), path, every)
+        if build and re.search(build, text, re.M):
+            text = sub_once(text, build, lambda m: replace_group(m, str(n)), path, every)
+        write(path, text)
+    if product == 'server':  # keep the lock file's own version in step (top level and packages[""])
         lock = f'{product}/package-lock.json'
         text = read(lock)
         text = re.sub(r'^(  "version": ")[^"]+(")', rf'\g<1>{version}\2', text, count=1, flags=re.M)
@@ -117,7 +178,8 @@ def bump(version, products):
     for p in products:
         old = get(p)
         set_version(p, version)
-        extra = f' (build {build_number(p)})' if FILES[p][2] else ''
+        b = build_number(p)
+        extra = f' (build {b})' if b else ''
         print(f'{p}: {old} → {version}{extra}')
     for p in products:
         if p in NOTES:
@@ -139,9 +201,13 @@ def check(tag):
     if get(p) != version:
         sys.exit(f'{tag}: the files at this commit have {p} {get(p)}. '
                  f'Run scripts/version.py bump {version} {p}, commit, and tag that commit.')
+    if bad := disagree(p):
+        sys.exit(f'{tag}: {FILES[p][0]} has {version}, but ' + ', '.join(bad) +
+                 f'. Run scripts/version.py bump {version} {p} (it sets them all), commit, and tag that commit.')
     if p == 'server' and not changelog_has(version):
         sys.exit(f'{tag}: CHANGELOG.md has no "## {version}" section')
-    print(f'{tag}: {p} {version}' + (f' build {build_number(p)}' if FILES[p][2] else ''))
+    b = build_number(p)
+    print(f'{tag}: {p} {version}' + (f' build {b}' if b else ''))
 
 
 def main(args):
@@ -155,6 +221,8 @@ def main(args):
             tag = tag_of(p, v)
             state = 'released' if v in released_versions(p, have) else f'not released: push tag {tag}'
             print(f'{p:8} {v:8} {("build " + str(b)) if b else "":10} {state}')
+            for bad in disagree(p):
+                print(f'{"":8} warning: {bad} (a bump sets them all)')
     elif cmd == 'bump' and len(rest) >= 2:
         parse(rest[0])
         bump(rest[0], rest[1:])
@@ -164,7 +232,7 @@ def main(args):
             print(get(p))
         elif cmd == 'tag':
             print(tag_of(p, get(p)))
-        elif FILES[p][2]:
+        elif build_number(p) is not None:
             print(build_number(p))
         else:
             sys.exit(f'{p} has no build number')

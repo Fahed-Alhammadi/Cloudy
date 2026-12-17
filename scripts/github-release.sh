@@ -2,9 +2,10 @@
 # GitHub release of the desktop app. Run by .github/workflows/desktop.yml when a desktop-X.Y.Z tag is pushed
 # (needs GH_TOKEN, GITHUB_REPOSITORY; ASSETS=<dir> with the packages):
 #   scripts/github-release.sh desktop-X.Y.Z
-# The release is on that tag, titled vX.Y.Z and marked Latest. It carries every package and the latest*.yml files
-# installed apps update from (desktop/src/main/updater.ts). The notes list the commits that touched desktop/ since the
-# previous desktop tag. A re-run replaces the files of the release it already made.
+# The release is on that tag, titled vX.Y.Z and marked Latest. It carries every package and the update feeds installed
+# apps read from releases/latest/download/: latest.json (Windows and Linux, tauri-plugin-updater) and appcast.xml (Mac,
+# Sparkle). The notes list the commits that touched desktop/ since the previous desktop tag. A re-run replaces the
+# files of the release it already made.
 # Only the desktop app has GitHub releases: the server's changes are in CHANGELOG.md, the phone apps' in the stores.
 set -e
 tag=$1

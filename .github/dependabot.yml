@@ -39,6 +39,22 @@ updates:
       desktop-minor:
         update-types: [minor, patch]
 
+  # Desktop 3 (native): the Rust workspace (core, core-ffi, the Tauri app) and the Tauri CLI used to package it
+  - package-ecosystem: cargo
+    directory: /desktop
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: "Desktop Rust deps" }
+    groups:
+      desktop-rust-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /desktop/app
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: "Desktop build tools" }
+    groups:
+      desktop-app-minor:
+        update-types: [minor, patch]
+
   # Android app (Gradle: AGP, Kotlin, Compose, AndroidX, …)
   - package-ecosystem: gradle
     directory: /android
