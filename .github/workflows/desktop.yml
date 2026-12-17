@@ -121,6 +121,7 @@ jobs:
       # shows their "skipped" lines), and fewer passed tests than expected too.
       - name: Core tests (sync, app, accounts, ignore, badges) against the server
         working-directory: desktop
+        timeout-minutes: 25 # a hanging test ends here, with its output in the log
         env:
           CLOUDY_TEST_URL: http://localhost:8080
           CLOUDY_TEST_USER: admin
@@ -225,6 +226,7 @@ jobs:
       # The server runs inside the test step: the Windows runner ends what a step leaves running when the step
       # finishes (a server started in its own step answered, then was gone for the tests; 2026-12-16).
       - name: Tests against a server (in the same step)
+        timeout-minutes: 30 # a hanging test ends here, with its output in the log
         env:
           PORT: '8080'
           DATABASE_URL: postgres://postgres:root@localhost:5432/postgres # the runner image's documented defaults
