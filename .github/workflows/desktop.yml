@@ -75,7 +75,7 @@ jobs:
           POSTGRES_DB: cloudy
         ports: ['5432:5432']
         options: >-
-          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+          --health-cmd "pg_isready -U cloudy" --health-interval 2s --health-timeout 5s --health-retries 20
     defaults:
       run:
         shell: bash
@@ -427,9 +427,12 @@ jobs:
   mac:
     name: macOS (universal app, dmg, zip, appcast)
     if: github.event_name != 'schedule'
-    runs-on: macos-26
+    # Xcode 27 like ios.yml: Xcode 26.6's Swift 6.3 compiler crashes on the app (IRGen, async closure thunk).
+    runs-on: xcode-27
     timeout-minutes: 90 # a stuck step ends here instead of holding a runner for six hours
     environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer # the image's default is 27.1; 27.2 = the Mac's Xcode
     defaults:
       run:
         shell: bash
@@ -452,7 +455,7 @@ jobs:
           tool: cargo-about@0.9.3
       - name: Tools
         run: |
-          brew install xcodegen
+          command -v xcodegen >/dev/null || brew install xcodegen
           xcodebuild -version
       # macos/build.sh: the core (release, universal), the Xcode project, Sparkle, the license texts, xcodebuild.
       - name: Build the universal app
