@@ -164,7 +164,8 @@ desktop/
   `UPDATE_SIGNING_KEY` with `scripts/tauri-update-key.mjs`). Platform resources are package-time overlays
   (`tauri build --config app/src-tauri/packaging/windows.json` / `linux-x64.json` / `linux-arm64.json`), so
   `cargo check` and dev runs need no DLL or .so: Windows ships `explorer/CloudyBadges.dll`, Linux
-  `linux/cloudy-badges.py`, the emblem icons and Dolphin's `cloudyoverlay.so`. The NSIS uninstall hook
+  `linux/cloudy-badges.py`, the emblem icons and (.deb only, as a `deb.files` entry: linuxdeploy would try to
+  bundle KF6 into the AppImage) Dolphin's `cloudyoverlay.so`. The NSIS uninstall hook
   (`packaging/windows/hooks.nsh`, skipped on updates) and the .deb postinst/postrm do what `explorer/installer.nsh`
   and `linux/deb/after-*.sh` did. Legal texts: `app/scripts/notices.mjs` (cargo-about with `about.toml`, fonts,
   Lucide) writes `src-tauri/legal/` (git-ignored); a release build without them fails in build.rs, a debug build
