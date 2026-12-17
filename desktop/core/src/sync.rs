@@ -3951,6 +3951,14 @@ async fn read_names(dir: &Path) -> std::io::Result<Vec<String>> {
     .unwrap_or_else(|e| Err(std::io::Error::other(e)))
 }
 
+/// `.cloudy-tmp-…` (any case): a temp name of ours left by a crash. Compares bytes, so a name whose 12th byte falls
+/// inside a character (emoji, Arabic, CJK) is simply not one, instead of a panic that stopped the folder's sync.
+fn is_temp_name(name: &str) -> bool {
+    name.as_bytes()
+        .get(..12)
+        .is_some_and(|h| h.eq_ignore_ascii_case(b".cloudy-tmp-"))
+}
+
 /// Reads one folder: its names (our own crash leftovers removed, system files left out) with an lstat each, and
 /// what the ignore rules left out (per rule: items, folders).
 async fn read_listing(
@@ -3963,7 +3971,7 @@ async fn read_listing(
         for e in std::fs::read_dir(&dir)? {
             let e = e?;
             let name = e.file_name().to_string_lossy().to_string();
-            if name.len() >= 12 && name[..12].eq_ignore_ascii_case(".cloudy-tmp-") {
+            if is_temp_name(&name) {
                 let p = dir.join(&name);
                 let _ = std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir_all(&p)); // left by a crash
                 continue;
@@ -4014,4 +4022,25 @@ async fn read_listing(
     })
     .await
     .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+}
+
+#[cfg(test)]
+mod temp_name_tests {
+    use super::is_temp_name;
+
+    #[test]
+    fn temp_names_and_multibyte_names() {
+        assert!(is_temp_name(".cloudy-tmp-abc"));
+        assert!(is_temp_name(".CLOUDY-TMP-abc"));
+        assert!(!is_temp_name(".cloudy-tmp"));
+        for name in [
+            "My photos 😀.jpg",
+            "a项目计划书.docx",
+            "تقرير الرحلة النهائي.pdf",
+            "Résumé final.docx",
+            "😀",
+        ] {
+            assert!(!is_temp_name(name), "{name}");
+        }
+    }
 }

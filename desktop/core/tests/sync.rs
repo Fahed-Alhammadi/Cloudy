@@ -93,6 +93,28 @@ async fn uploads_downloads_and_edits_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn names_with_emoji_arabic_and_chinese_sync_both_ways() {
+    // A byte slice of the 12-byte ".cloudy-tmp-" prefix used to panic inside such names and stop the folder's sync.
+    let (_g, c) = server!();
+    let Setup { a, b, .. } = setup(&c, "multibyte", SetupOpts::default()).await;
+    mkdirp(a.p("项目计划"));
+    write(a.p("My photos 😀.txt"), "emoji");
+    write(a.p("تقرير الرحلة النهائي.txt"), "arabic");
+    write(a.p("项目计划/a项目计划书.txt"), "cjk");
+    assert_eq!(a.sync().await, vec![]);
+    assert_eq!(b.sync().await, vec![]);
+    assert_eq!(
+        tree(&b.dir),
+        map(&[
+            ("My photos 😀.txt", "emoji"),
+            ("تقرير الرحلة النهائي.txt", "arabic"),
+            ("项目计划/", ""),
+            ("项目计划/a项目计划书.txt", "cjk")
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn renames_and_moves_are_repeated_not_retransferred() {
     let (_g, c) = server!();
     let Setup { a, b, .. } = setup(&c, "move", SetupOpts::default()).await;
