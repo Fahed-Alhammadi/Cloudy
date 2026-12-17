@@ -1,0 +1,73 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cloudy",
+  "identifier": "io.cloudy.desktop",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "appimage",
+      "deb"
+    ],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/512x512.png",
+      "icons/icon.ico"
+    ],
+    "copyright": "© 2026 Fahed Alhammadi",
+    "license": "MIT",
+    "publisher": "Fahed Alhammadi",
+    "homepage": "https://fahed-alhammadi.github.io/Cloudy/",
+    "category": "Utility",
+    "shortDescription": "Sync a folder with your Cloudy server",
+    "longDescription": "Cloudy keeps folders on this computer in sync with your own Cloudy server: two-way sync, several accounts, selective sync, conflicts kept side by side, file manager badges, signed updates from GitHub.",
+    "resources": {
+      "legal/LICENSE.txt": "legal/LICENSE.txt",
+      "legal/third-party.txt": "legal/third-party.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "packaging/windows/hooks.nsh"
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libsecret-1-0"
+        ],
+        "postInstallScript": "packaging/linux/postinst.sh",
+        "postRemoveScript": "packaging/linux/postrm.sh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAzMjNCNzMzNDZCRDU0NDUKUldSRlZMMUdNN2NqQTFrQjlnL3RRa1ZBSTBFa2h6MkdvU0lCZnFiWEQxQnhCZ3IxZ0hMd1JvMy8K",
+      "endpoints": [
+        "https://github.com/Fahed-Alhammadi/Cloudy/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

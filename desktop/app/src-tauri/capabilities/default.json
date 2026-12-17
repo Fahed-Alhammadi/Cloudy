@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The window and the Windows tray panel: the app's own `cloudy` command (src/commands.rs decides what each window may call) and its pushes.",
+  "windows": ["main", "flyout"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

@@ -1,8 +1,8 @@
 # Cloudy desktop 3: the Rust core shared by the native Mac app (SwiftUI, through core-ffi) and the Tauri app for
-# Windows and Linux (stage 3 adds its crate, app/src-tauri, as a member).
+# Windows and Linux (app/src-tauri).
 [workspace]
 resolver = "2"
-members = ["core", "core-ffi"]
+members = ["core", "core-ffi", "app/src-tauri"]
 
 [workspace.package]
 version = "3.0.0"

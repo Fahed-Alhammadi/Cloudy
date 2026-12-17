@@ -1,0 +1,95 @@
+# Cloudy for Windows and Linux (Tauri)
+
+The desktop sync app for Windows and Linux: a Tauri 2 shell around the Rust core (`../core`, crate `cloudy-core`).
+The core syncs, keeps the accounts and decides what the window shows; this app gives it the system and draws the
+window. The Mac app is the SwiftUI app in `../macos` on the same core. Design notes: `../NATIVE.md`, section
+"Decisions (stage 3, Tauri app)".
+
+```
+app/
+  ui/                 the window and the tray panel (plain HTML, CSS and JS; no build step)
+    bridge.js         window.cloudy: call(name, ...args), onUpdate(fn), platform, ask(), tell()
+  src-tauri/          crate cloudy-desktop (binary `cloudy`)
+    src/main.rs       start-up, plugins, exit handling
+    src/shell.rs      the core's Platform: secrets, trash, notifications, dialogs, opening things, login item, theme
+    src/commands.rs   the one `cloudy` command (the tray panel may use only its own three calls)
+    src/tray.rs       tray icon and menu (from the core's `menu` model)
+    src/flyout.rs     the Windows tray panel (placement above the icon)
+    src/updater.rs    updates from GitHub releases (tauri-plugin-updater)
+    src/badges/       File Explorer overlay handlers (Windows), file manager extensions (Linux)
+    src/power.rs      wake from sleep → full rescan
+    src/dialogs.rs    native questions and the folder picker (rfd)
+    tauri.conf.json   identifier io.cloudy.desktop, CSP, bundle targets, updater endpoint and public key
+    packaging/        per-platform resources and installer scripts (used with `tauri build --config`)
+    about.toml        accepted licenses for the third-party list
+  scripts/
+    notices.mjs       writes src-tauri/legal/ (LICENSE.txt, third-party.txt) for Settings → About
+    latest-json.mjs   writes latest.json (the update manifest) for a release
+```
+
+## Build and run (development)
+
+From `desktop/`:
+
+```sh
+cargo run -p cloudy-desktop
+```
+
+A debug build is its own app: identifier `io.cloudy.desktop.dev` ("Cloudy Dev"), its own data folder and secret
+store entries, no login item, no file manager badges, no update checks. It never touches an installed Cloudy.
+Keep a test run away from your real files too:
+
+```sh
+CLOUDY_USER_DATA=/tmp/cloudy-test/data CLOUDY_HOME=/tmp/cloudy-test/home cargo run -p cloudy-desktop
+```
+
+It runs on a Mac as well (menu bar icon, the same window), which is handy for working on the window and the core.
+Tests: `cargo test -p cloudy-desktop` (panel placement, badge install/uninstall, .reg file, DLL copies) and
+`node --test app/scripts/latest-json.test.mjs`. Lint: `cargo clippy --workspace --all-targets -- -D warnings`.
+
+### Debug switches (debug builds only)
+
+| Variable | Effect |
+| --- | --- |
+| `CLOUDY_USER_DATA` | data folder (settings, sync state, activity); also honoured by installed builds |
+| `CLOUDY_HOME` | the home folder the default sync folder `~/Cloudy/<username>` is made in; also honoured by installed builds |
+| `CLOUDY_DEV_FLYOUT=1` | a left click on the tray icon opens the Windows tray panel on any system; `=open` opens it at start |
+| `CLOUDY_FLYOUT_STAY=1` | the tray panel stays open when it loses the focus (screenshots) |
+| `CLOUDY_TEST_WEAK_STORE=1` | acts as a Linux desktop without a secret store (sign-ins are kept for the session only unless "Stay signed in" is ticked) |
+
+## Packages
+
+Needs the Tauri CLI (`cargo install tauri-cli --version "^2" --locked`, or `npx @tauri-apps/cli@2`), and on the
+build machine the system's own tools: Windows the MSVC build tools and Windows SDK; Linux
+`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev`.
+
+```sh
+cd desktop
+node app/scripts/notices.mjs                       # legal texts (needs cargo-about); a release build fails without them
+# Windows (x64): first build the Explorer DLL (node explorer/build.mjs)
+cargo tauri build --config app/src-tauri/packaging/windows.json
+# Linux x64 / arm64: first build Dolphin's plugin (linux/dolphin) for that architecture
+cargo tauri build --config app/src-tauri/packaging/linux-x64.json
+cargo tauri build --config app/src-tauri/packaging/linux-arm64.json
+```
+
+Output: `Cloudy_X.Y.Z_x64-setup.exe` (NSIS, per-user install), `Cloudy_X.Y.Z_amd64.AppImage` / `_aarch64.AppImage`,
+`Cloudy_X.Y.Z_amd64.deb` / `_arm64.deb`, each with a `.sig` updater signature. Signing needs
+`TAURI_SIGNING_PRIVATE_KEY` (the project's update key `UPDATE_SIGNING_KEY` in Tauri's form:
+`node scripts/tauri-update-key.mjs --out FILE < Keys/UPDATE_SIGNING_KEY.pem` from the repository root, which
+refuses a key that does not match the public key in tauri.conf.json; never commit it). The release then gets latest.json:
+
+```sh
+node desktop/app/scripts/latest-json.mjs --dir <folder with the packages> --version X.Y.Z --changelog CHANGELOG.md --out latest.json
+```
+
+The Windows installer's uninstall step removes the Explorer handlers (asks for administrator permission when they
+were turned on); the .deb installs Dolphin's plugin and removes it again.
+
+## Updates
+
+The installed app reads `https://github.com/Fahed-Alhammadi/Cloudy/releases/latest/download/latest.json` (never the
+GitHub API) a minute after it starts and then once a day while Settings → "Look for a new version once a day" is on,
+downloads the new version in the background and offers "Restart to update" (menu, tray panel, Settings). It never
+restarts by itself. Every package is checked against the public key in `tauri.conf.json` before it is installed.
+An AppImage the user may not write, and development builds, only link to the release page.

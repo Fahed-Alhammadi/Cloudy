@@ -56,3 +56,7 @@ desktop/core-ffi/out/
 # The Mac app: generated Xcode project, build output (macos/build.sh)
 desktop/macos/Cloudy.xcodeproj/
 desktop/macos/build/
+
+# Tauri app (desktop/app): generated schemas and license texts (app/scripts/notices.mjs)
+desktop/app/src-tauri/gen/
+desktop/app/src-tauri/legal/

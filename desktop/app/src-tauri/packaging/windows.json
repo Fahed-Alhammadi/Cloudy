@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "legal/LICENSE.txt": "legal/LICENSE.txt",
+      "legal/third-party.txt": "legal/third-party.txt",
+      "../../explorer/build/CloudyBadges.dll": "explorer/CloudyBadges.dll"
+    }
+  }
+}

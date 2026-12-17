@@ -596,6 +596,25 @@ impl App {
                 self.flush().await;
                 Ok(Value::from(self.platform.update("install".into())))
             }
+            // The shell's updater changed its state (`Platform::update("state")`): the window and the tray menu are
+            // pushed again. With a version: that one was just downloaded and is ready ("When an update is ready").
+            "updateChanged" => {
+                if let Some(v) = arg(a, 0).as_str().filter(|v| !v.is_empty() && v.len() <= 64) {
+                    let body = if cfg!(target_os = "macos") {
+                        "It is installed when you restart or quit Cloudy."
+                    } else {
+                        "Choose \"Restart to update\" in the menu to install it."
+                    };
+                    self.notify(
+                        Some("update"),
+                        format!("Cloudy {v} is ready"),
+                        body.into(),
+                        None,
+                    );
+                }
+                self.refresh();
+                Ok(Value::Null)
+            }
             "setBadges" => {
                 let on = arg(a, 0).as_bool().ok_or_else(bad)?;
                 let state = self.st().badge_state.clone();
