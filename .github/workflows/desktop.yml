@@ -117,8 +117,8 @@ jobs:
       - name: clippy
         working-directory: desktop
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The sync and app tests skip themselves when CLOUDY_TEST_URL is unset; a skip here is a failure. Their output
-      # goes to a file (the engine is chatty with --nocapture), only the summary and a failure's tail are printed.
+      # The sync and app tests skip themselves when CLOUDY_TEST_URL is unset; a skip here is a failure (--nocapture
+      # shows their "skipped" lines), and fewer passed tests than expected too.
       - name: Core tests (sync, app, accounts, ignore, badges) against the server
         working-directory: desktop
         env:
@@ -129,11 +129,10 @@ jobs:
           MIN_TESTS: '84'
         run: |
           log="$RUNNER_TEMP/core-tests.log"
-          if ! cargo test -p cloudy-core --locked -- --nocapture > "$log" 2>&1; then
-            grep -E '^test .* FAILED$|^failures:' "$log" || true
-            tail -200 "$log"; echo "--- server log"; tail -50 "$RUNNER_TEMP/server.log"; exit 1
+          if ! cargo test -p cloudy-core --locked -- --nocapture 2>&1 | tee "$log"; then
+            echo "--- server log"; tail -50 "$RUNNER_TEMP/server.log"; exit 1
           fi
-          grep -E '^     Running |^test result:' "$log"
+          grep -E '^ *Running |^test result:' "$log"
           if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
           passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
           echo "$passed tests passed"
@@ -245,11 +244,10 @@ jobs:
           if [ "$up" != 1 ]; then cat "$RUNNER_TEMP/server.log"; exit 1; fi
           cd desktop
           log="$RUNNER_TEMP/core-tests.log"
-          if ! cargo test -p cloudy-core -p cloudy-desktop --locked -- --nocapture > "$log" 2>&1; then
-            grep -E '^test .* FAILED$|^failures:' "$log" || true
-            tail -200 "$log"; echo "--- server log"; tail -50 "$RUNNER_TEMP/server.log"; exit 1
+          if ! cargo test -p cloudy-core -p cloudy-desktop --locked -- --nocapture 2>&1 | tee "$log"; then
+            echo "--- server log"; tail -50 "$RUNNER_TEMP/server.log"; exit 1
           fi
-          grep -E '^     Running |^test result:' "$log"
+          grep -E '^ *Running |^test result:' "$log"
           if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
           passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
           echo "$passed tests passed"
