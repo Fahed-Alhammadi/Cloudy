@@ -57,6 +57,8 @@ targets:
         # A menu bar app: the Dock icon shows only while the window is open (the app switches itself).
         LSUIElement: true
         NSHumanReadableCopyright: © 2026 Fahed Alhammadi
+        # macOS asks before an app reaches a server on the local network (a NAS at nas.local, 192.168.x.x).
+        NSLocalNetworkUsageDescription: Cloudy connects to your Cloudy server when it is on your local network.
         NSPrincipalClass: NSApplication
         NSSupportsAutomaticTermination: false
         NSSupportsSuddenTermination: false
