@@ -418,6 +418,11 @@
     <!-- Stage 3: create sheet, file actions, details, sharing sheet, Shared → Links, snackbars -->
     <string name="add_to">Add to %1$s</string>
     <string name="upload_files_detail">From this phone or another storage app</string>
+    <string name="upload_folder">Upload folder</string>
+    <string name="upload_folder_detail">A whole folder, with the folders inside it</string>
+    <string name="upload_folder_started">Uploading the folder “%1$s”…</string>
+    <string name="upload_folder_done">“%1$s” is in Cloudy</string>
+    <string name="folder">Folder</string>
     <string name="upload_media_detail">Pick them in Android\'s photo picker</string>
     <string name="scan_document_detail">Saved as a PDF in this folder</string>
     <string name="new_text_file_detail">A plain text file you can edit in Cloudy</string>

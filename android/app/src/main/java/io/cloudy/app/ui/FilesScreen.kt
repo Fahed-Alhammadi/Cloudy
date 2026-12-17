@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.DriveFolderUpload
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Edit
@@ -589,6 +591,86 @@ object Uploads {
         }
     }
 
+    /**
+     * A folder picked on this phone ("Upload folder"): made in [parentId] under its own name, or "Name (2)", "(3)"…
+     * when that is taken (never mixed into a folder that is already there), then every folder inside it, then the
+     * files into their folders. Hidden items (names starting with ".") are left out, as file managers hide them.
+     * Picked in the app, so the files stay readable for the whole upload (no copies, unlike [startShared]).
+     */
+    fun startFolder(context: Context, parentId: Long, tree: Uri) {
+        val app = context.applicationContext
+        Services.appScope.launch {
+            val generation = Services.session.generation
+            val walked = try {
+                withContext(Dispatchers.IO) { walkTree(app, tree) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                toast(app, app.getString(R.string.cannot_read, e.message ?: "")); return@launch
+            }
+            toast(app, app.getString(R.string.upload_folder_started, walked.folders.first().name))
+            // Folder on this phone (document id) → folder on the server.
+            val made = HashMap<String, FileNode>()
+            try {
+                for (f in walked.folders) {
+                    if (generation != Services.session.generation) return@launch
+                    val parent = f.parent?.let { made.getValue(it).id } ?: parentId
+                    made[f.docId] = if (f.parent == null) makeTopFolder(parent, f.name) else makeFolderIn(parent, f.name)
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (made.isNotEmpty()) finished.tryEmit(parentId)
+                toast(app, e.message ?: app.getString(R.string.failed)); return@launch
+            }
+            val top = made.getValue(walked.folders.first().docId)
+            finished.tryEmit(parentId)
+            if (walked.files.isEmpty()) { toast(app, app.getString(R.string.upload_folder_done, top.name)); return@launch }
+            val groups = walked.files.groupBy { it.folder }.map { (folder, files) ->
+                val node = made.getValue(folder)
+                val transfers = Transfers.addAll(files.map { Transfer(upload = true, it.name, null, node.name) })
+                node.id to files.mapIndexed { i, f ->
+                    transfers[i].size = f.size
+                    UploadItem(f.uri, f.name, transfer = transfers[i]).also { waiting(app, node.id, it) }
+                }
+            }
+            val total = walked.files.size
+            state.remaining += total
+            var n = 0
+            queue.withLock {
+                for ((folderId, items) in groups) {
+                    if (generation != Services.session.generation) break
+                    n += uploadUris(app, folderId, items, state)
+                    finished.tryEmit(folderId)
+                }
+            }
+            if (generation != Services.session.generation) return@launch
+            toast(app, app.getString(R.string.uploaded_n_of_m, n, total))
+        }
+    }
+
+    /** The picked folder at the top: its own name, or the next free "Name (n)". */
+    private suspend fun makeTopFolder(parentId: Long, name: String): FileNode {
+        var n = 1
+        while (true) {
+            try {
+                return Services.api.mkdir(parentId, if (n == 1) name else "$name ($n)")
+            } catch (e: ApiException) {
+                if (e.status != 409 || n >= 1000) throw e
+                n++
+            }
+        }
+    }
+
+    /**
+     * A folder inside one made just now. Its name can only be taken when the server counts two names on this phone
+     * as the same (letter case, accents written two ways): those go into one folder.
+     */
+    private suspend fun makeFolderIn(parentId: Long, name: String): FileNode = try {
+        Services.api.mkdir(parentId, name)
+    } catch (e: ApiException) {
+        if (e.status != 409) throw e
+        Services.api.node(parentId).children.orEmpty().firstOrNull { it.isDir && it.name.equals(name, ignoreCase = true) } ?: throw e
+    }
+
     private suspend fun run(app: Context, parentId: Long, items: List<UploadItem>) {
         val generation = Services.session.generation
         val n = queue.withLock { if (generation == Services.session.generation) uploadUris(app, parentId, items, state) else 0 }
@@ -624,6 +706,38 @@ object Uploads {
         }
         return out
     }
+}
+
+/** A picked folder: the folders in it (each after the folder it is in; the first is the picked one) and its files. */
+private class PickedTree(val folders: List<Folder>, val files: List<File>) {
+    class Folder(val docId: String, val name: String, val parent: String?)
+    class File(val uri: Uri, val name: String, val size: Long, val folder: String)
+}
+
+/** Lists a folder picked with the system's folder picker ([tree] = its tree address), level by level. */
+private fun walkTree(context: Context, tree: Uri): PickedTree {
+    val resolver = context.contentResolver
+    val rootId = DocumentsContract.getTreeDocumentId(tree)
+    val rootName = resolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, rootId),
+        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        ?: context.getString(R.string.folder)
+    val folders = arrayListOf(PickedTree.Folder(rootId, rootName, null))
+    val files = ArrayList<PickedTree.File>()
+    val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
+    var i = 0
+    while (i < folders.size) {
+        val folder = folders[i++]
+        resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.docId), columns, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0) ?: continue
+                val name = c.getString(1)?.takeIf { it.isNotEmpty() && !it.startsWith(".") } ?: continue
+                if (c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) folders += PickedTree.Folder(id, name, folder.docId)
+                else files += PickedTree.File(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, if (c.isNull(3)) -1 else c.getLong(3), folder.docId)
+            }
+        }
+    }
+    return PickedTree(folders, files)
 }
 
 /** The file on the device for handing to another app: the offline copy, or a download into the cache. */
@@ -684,6 +798,9 @@ fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: B
     // the server dropped out) still delivers what was picked.
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { startUpload(it) }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { startUpload(it) }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) Uploads.startFolder(context, folderId, tree)
+    }
     val scan = rememberDocumentScanner { scanned = it }
     // Asked from outside (the empty folder's "Upload files"): the same picker, once per tap.
     if (pickRequest != null) LaunchedEffect(pickRequest.value) {
@@ -707,6 +824,10 @@ fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: B
             CreateAction(stringResource(R.string.new_folder), null, Icons.Outlined.CreateNewFolder) { menuOpen = false; newFolder = true }
             CreateAction(stringResource(R.string.upload_files), stringResource(R.string.upload_files_detail), Icons.Outlined.FileUpload) {
                 menuOpen = false; pickFiles.launch(arrayOf("*/*"))
+            }
+            CreateAction(stringResource(R.string.upload_folder), stringResource(R.string.upload_folder_detail), Icons.Outlined.DriveFolderUpload) {
+                menuOpen = false
+                runCatching { pickFolder.launch(null) }.onFailure { toast(context, context.getString(R.string.no_app_can_open)) }
             }
             CreateAction(stringResource(R.string.upload_media), stringResource(R.string.upload_media_detail), Icons.Outlined.PhotoLibrary) {
                 menuOpen = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))

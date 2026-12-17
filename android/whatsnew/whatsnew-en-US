@@ -1,5 +1,1 @@
-• Files kept offline stay on your phone when a server or proxy answers with an error, and one interrupted download no longer stops the others.
-• An interrupted refresh keeps the last complete copy.
-• Text you save in the editor goes into the offline copy right away.
-• When you're offline, Home has a button that opens your offline files.
-• "Copy link" in the file menu is now "Copy public link", as it makes one when needed.
+• Upload a whole folder: tap + and choose Upload folder. Its subfolders and files come along. If the folder you upload to already has one with that name, the new one is saved as "Name (2)".
