@@ -138,9 +138,15 @@ jobs:
           passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
           echo "$passed tests passed"
           if [ "$passed" -lt "$MIN_TESTS" ]; then echo "::error::Only $passed tests passed (at least $MIN_TESTS expected)"; exit 1; fi
-      - name: Tauri crate tests
+      # In a D-Bus session with an unlocked GNOME Keyring, so the secret-store test (a keyring 3 sign-in read by the
+      # keyring 4 code) runs against a real Secret Service instead of skipping.
+      - name: Tauri crate tests (with a Secret Service)
         working-directory: desktop
-        run: cargo test -p cloudy-desktop --locked
+        env:
+          CLOUDY_TEST_KEYRING: '1'
+        run: |
+          sudo apt-get install -y gnome-keyring dbus-x11
+          dbus-run-session -- sh -c 'printf ci-keyring | gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test -p cloudy-desktop --locked -- --nocapture'
       - name: Node tests and package scripts
         working-directory: desktop
         run: |
@@ -232,6 +238,7 @@ jobs:
           DATABASE_URL: postgres://postgres:root@localhost:5432/postgres # the runner image's documented defaults
           ADMIN_USER: admin
           ADMIN_PASSWORD: ci-admin-password
+          CLOUDY_TEST_KEYRING: '1' # Credential Manager is there: the secret-store test must run, not skip
           CLOUDY_TEST_URL: http://localhost:8080
           CLOUDY_TEST_USER: admin
           CLOUDY_TEST_PASSWORD: ci-admin-password

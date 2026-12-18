@@ -26,7 +26,9 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 # Native dialogs without the dialog plugin (see src/dialogs.rs); the same features the plugin uses.
 rfd = { version = "0.18", default-features = false, features = ["gtk3", "common-controls-v6"] }
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+# The system secret store (keyring 4 = keyring-core + one store crate per system). They read the entries keyring 3
+# wrote: Windows target "<user>.<service>", Linux items found by service + username.
+keyring-core = "1.1"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
 trash = "5"
@@ -34,6 +36,16 @@ url = "2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+windows-native-keyring-store = "1.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service-keyring-store = { version = "1.1", features = ["crypto-rust"] }
+
+# Development runs on the Mac only (the Mac app proper is the SwiftUI one).
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 
 [dev-dependencies]
 tempfile = "3"
+# Only for the test that reads a sign-in written by keyring 3 (Cloudy 3.0.0 and 3.0.1) with the new code.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }

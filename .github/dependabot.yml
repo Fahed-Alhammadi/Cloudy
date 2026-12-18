@@ -31,6 +31,11 @@ updates:
     directory: /desktop
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "Desktop Rust deps" }
+    ignore:
+      # keyring 3 is a dev-dependency on purpose: a test writes a sign-in with it (as Cloudy 3.0.0 did) and reads it
+      # with the keyring 4 code. Moving it to 4 would make the test pointless.
+      - dependency-name: keyring
+        update-types: ["version-update:semver-major"]
     groups:
       desktop-rust-minor:
         update-types: [minor, patch]
