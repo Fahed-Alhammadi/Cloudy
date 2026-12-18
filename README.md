@@ -16,6 +16,8 @@
   <a href="https://play.google.com/store/apps/details?id=io.cloudy.app&hl=en"><img src="Website/assets/google-play-badge.png" alt="Get it on Google Play" height="80"></a>
 </p>
 
+<p align="center">iPhone: <a href="https://testflight.apple.com/join/X1M6sYZm">join the beta on TestFlight</a> (install Apple's TestFlight app first).</p>
+
 <p align="center">
   <a href="https://fahed-alhammadi.github.io/Cloudy/">Website</a> ·
   <a href="#install">Install</a> ·
@@ -338,7 +340,7 @@ version, and anything you need to do before updating, is in [CHANGELOG.md](CHANG
 says when a newer version is out: the server reads this project's public change log from GitHub once a day (no
 account or file information is sent; switch it off under *Administration → Settings*). It never updates itself.
 
-**Apps.** Android and iPhone update through Google Play and the App Store (TestFlight for the beta). The desktop app
+**Apps.** Android and iPhone update through Google Play and the App Store ([TestFlight](https://testflight.apple.com/join/X1M6sYZm) for the beta). The desktop app
 checks GitHub once a day for a new version and downloads it in the background. On a Mac it's installed when you
 quit Cloudy or choose *Restart to update*; on Windows and Linux choose *Restart to update* in the menu (*Settings → Check for updates*
 checks right away; the switch below it turns the daily check off). Every update is checked before it is installed: on a Mac

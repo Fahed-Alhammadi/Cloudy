@@ -99,6 +99,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round
 .play-badge:focus-visible { outline-offset: 4px; }
 .store { display: flex; align-items: center; gap: 12px 24px; margin-top: 32px; padding-top: 32px; border-top: 1px solid rgb(255 255 255 / 0.12); }
 .store span { color: var(--on-night-2); font-size: var(--t-sm); line-height: 1.5; max-width: 32ch; }
+.store span a { color: #fff; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .app .play-badge { margin-top: 16px; }
 
 /* Cloudy for Android: the Play Store screenshots on the night sky */
