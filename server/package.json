@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Self-hosted file cloud with sharing — Node.js server with an HTML5 web app.",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "start": "node src/server.ts",
@@ -18,7 +18,7 @@
     "qrcode": "1.5.4"
   },
   "devDependencies": {
-    "@types/node": "24.19.5",
+    "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "@types/qrcode": "1.5.6",
     "typescript": "7.1.2"

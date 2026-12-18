@@ -12,7 +12,7 @@ This document explains how the pieces fit together and why they are built the wa
 ## 1. Components
 
 ```
-                 ┌───────────────── Cloudy server (Node 24, TypeScript) ─────────────────┐
+                 ┌───────────────── Cloudy server (Node 26, TypeScript) ─────────────────┐
 browser ───────▶ │  /            static HTML5 app (public/)                                   │
 Android, iPhone, │  /api/*       JSON API (session cookie or device token)                    │
 desktop apps ──▶ │  /api/events  live updates (Server-Sent Events)                            │

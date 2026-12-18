@@ -1,5 +1,5 @@
 # Cloudy all-in-one image: PostgreSQL 17 + LibreOffice (office previews) + libvips (thumbnails) + Cloudy server in one container.
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 ARG APP_VERSION=
 LABEL org.opencontainers.image.title="Cloudy" org.opencontainers.image.description="Self-hosted files, sharing, photo backup and office previews"
 

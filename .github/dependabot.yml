@@ -10,14 +10,14 @@ updates:
     schedule: { interval: weekly, day: monday }
     commit-message: { prefix: "Server deps" }
     ignore:
-      # @types/node follows the Node major the code runs on (Node 24 in the image).
+      # @types/node follows the Node major the code runs on (Node 26 in the image).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
       server-minor:
         update-types: [minor, patch]
 
-  # Server container base image (node:24-trixie-slim). The Node major is a deliberate choice: no major bumps.
+  # Server container base image (node:26-trixie-slim). The Node major is a deliberate choice: no major bumps.
   - package-ecosystem: docker
     directory: /server
     schedule: { interval: weekly, day: monday }

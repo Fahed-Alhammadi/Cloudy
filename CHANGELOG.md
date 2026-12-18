@@ -11,6 +11,16 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## Unreleased
+
+**Node 26 and library updates.** Nothing to do before updating with Docker.
+
+- The image now runs on Node 26, the current long-term-support line (Node 24 before). PostgreSQL stays 17, so
+  your data needs nothing.
+- Running the server without Docker now needs Node 26 or later.
+- Updated libraries: the email library (nodemailer 10.6.7) and the TypeScript checker. Nothing else changes for users
+  or administrators.
+
 ## 2.9.1 (2026-12-16)
 
 **Office previews without symlinks.** Nothing to do before updating.

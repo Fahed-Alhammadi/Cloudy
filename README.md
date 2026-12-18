@@ -452,7 +452,7 @@ secrets:
 | Desktop app | Mac: `desktop/macos/build.sh`; Windows and Linux: `cd desktop && cargo run -p cloudy-desktop` (tests and packages: [desktop/README.md](desktop/README.md)) |
 
 **Running the server without Docker** (for development; the Docker image is the supported way to run it). You
-need Node.js 24 or later and PostgreSQL 17, then:
+need Node.js 26 or later and PostgreSQL 17, then:
 
 ```sh
 cd server && npm ci
