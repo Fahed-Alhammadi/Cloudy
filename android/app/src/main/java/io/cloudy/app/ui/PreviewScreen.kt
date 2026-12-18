@@ -82,7 +82,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.TrashItem

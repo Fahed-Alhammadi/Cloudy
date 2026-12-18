@@ -3,8 +3,11 @@ package io.cloudy.app
 import android.app.Application
 import android.os.StrictMode
 import kotlinx.coroutines.launch
-import coil.ImageLoader
-import coil.ImageLoaderFactory
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
 import io.cloudy.app.data.Api
 import io.cloudy.app.data.Offline
 import io.cloudy.app.data.Session
@@ -22,7 +25,7 @@ object Services {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 }
 
-class CloudyApp : Application(), ImageLoaderFactory {
+class CloudyApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         // Debug builds log any disk or network access on the UI thread (the cause of ANRs in Play's Android vitals).
@@ -41,7 +44,10 @@ class CloudyApp : Application(), ImageLoaderFactory {
         Services.appScope.launch(Dispatchers.IO) { listOf("view", "backup", "applock").forEach { getSharedPreferences(it, MODE_PRIVATE).all } }
     }
 
-    // Coil uses our authenticated HTTP client so image previews work.
-    override fun newImageLoader(): ImageLoader =
-        ImageLoader.Builder(this).okHttpClient { Services.api.http }.crossfade(true).build()
+    // Coil uses our authenticated HTTP client so image previews work (Coil 3: through its OkHttp network add-on).
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { Services.api.http })) }
+            .crossfade(true)
+            .build()
 }
