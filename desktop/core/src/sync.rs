@@ -1909,7 +1909,7 @@ impl SyncEngine {
             return;
         }
         let mut id = [0u8; 4];
-        rand::RngCore::fill_bytes(&mut rand::rng(), &mut id);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut id);
         let id = hex::encode(id);
         let root = self.root.clone();
         let fold = tokio::task::spawn_blocking(move || {
@@ -3387,7 +3387,7 @@ impl SyncEngine {
 
     fn tmp_for(&self, p: &str) -> PathBuf {
         let mut b = [0u8; 6];
-        rand::RngCore::fill_bytes(&mut rand::rng(), &mut b);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut b);
         let full = self.full(p);
         full.parent()
             .map(Path::to_path_buf)

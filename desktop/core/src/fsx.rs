@@ -135,7 +135,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let mut rnd = [0u8; 6];
-    rand::RngCore::fill_bytes(&mut rand::rng(), &mut rnd);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut rnd);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())

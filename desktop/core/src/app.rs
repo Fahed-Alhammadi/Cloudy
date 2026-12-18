@@ -205,7 +205,7 @@ fn host_of(server: &str) -> String {
 
 fn hex6() -> String {
     let mut b = [0u8; 6];
-    rand::RngCore::fill_bytes(&mut rand::rng(), &mut b);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut b);
     hex::encode(b)
 }
 

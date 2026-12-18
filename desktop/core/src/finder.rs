@@ -68,7 +68,7 @@ pub struct FinderBadges {
 
 fn random_hex() -> String {
     let mut b = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::rng(), &mut b);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut b);
     hex::encode(b)
 }
 
