@@ -1,2 +1,4 @@
-• Share a whole folder to Cloudy from the Files app or any other app: it uploads with all its subfolders and files. If the folder you upload to already has one with that name, the new one is saved as "Name (2)".
-• Sharing a folder no longer uploads a small file called "file URL" instead of the folder.
+• Fixed a crash after swiping "Delete forever" in Deleted files, or "Revoke" in Signed-in Devices, and then tapping Cancel.
+• Sharing a folder to Cloudy: a file the server refuses no longer stops the upload. The other files still go, and the refused ones are listed at the end.
+• With App lock on, the Cloudy location in the Files app no longer shows your files without Face ID.
+• The Files app keeps a rename made together with an edit, and finds a file whose upload answer was lost more reliably.

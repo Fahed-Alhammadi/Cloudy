@@ -11,7 +11,10 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
-## Unreleased
+## 2.11.0 (2026-12-18)
+
+**Fixes from a full review of the server and web app.** Nothing to do before updating with Docker, unless a script
+of yours removes passkeys (see the first point).
 
 - Removing a passkey in Settings now asks for your password, as adding one does. Scripts that call
   `DELETE /api/me/passkeys/<id>` must send `{"password": "…"}`.

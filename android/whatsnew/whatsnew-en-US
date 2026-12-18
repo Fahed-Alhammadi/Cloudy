@@ -1,1 +1,3 @@
-• Behind the scenes: the libraries that show your pictures and play videos are updated to their newest versions, with their latest fixes. Nothing changes in how you use Cloudy.
+• Photo backup is more reliable: after signing in to another server it backs up all your photos there, a deleted upload folder or a Wi-Fi sign-in page no longer marks photos as failed for a day, and a photo never replaces another file of the same name.
+• "Copy public link" no longer copies a link that has expired.
+• Saving the same file twice in a row works.
