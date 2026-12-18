@@ -341,16 +341,23 @@ object SharingWork {
         run(app, node, updating, share.id, success = null) { Services.api.setLinkExpiry(share.id, day) }
 
     /**
-     * The link for "Copy link": the file's first link, else a new one when the server lets a link be made without a
-     * password or end date. One request per file at a time: a rotation while it runs waits for the same answer
-     * instead of making a second link.
+     * The link for "Copy link": the file's first link that still works, else a new one when the server lets a link
+     * be made without a password or end date. One request per file at a time: a rotation while it runs waits for the
+     * same answer instead of making a second link.
      */
     fun quickLink(app: Context, node: FileNode): Deferred<QuickLink> = quick[node.id]?.takeIf { it.isActive } ?: Services.appScope.async {
         try {
-            Services.api.shares(node.id).firstOrNull { it.type == "link" && it.url != null }?.let { return@async QuickLink.Url(Services.api.url(it.url!!)) }
+            // The rules first: with public links switched off on the server every link answers "not found", so
+            // copying one would hand out a dead address.
             val rules = runCatching { Services.api.me().sharing }.getOrNull() ?: SharingRules()
+            if (!rules.publicLinks) return@async QuickLink.Failed(app.getString(R.string.links_off))
+            val now = Instant.now()
+            Services.api.shares(node.id).firstOrNull { sh ->
+                // A link past its end date no longer opens: skipped (a new one is made below when the rules allow).
+                sh.type == "link" && sh.url != null &&
+                    sh.expiresAt?.let { runCatching { Instant.parse(it) }.getOrNull() }?.isBefore(now) != true
+            }?.let { return@async QuickLink.Url(Services.api.url(it.url!!)) }
             when {
-                !rules.publicLinks -> QuickLink.Failed(app.getString(R.string.links_off))
                 rules.requirePassword || rules.maxExpiryDays > 0 -> QuickLink.NeedsSheet
                 else -> {
                     val made = Services.api.createLink(node.id, null)

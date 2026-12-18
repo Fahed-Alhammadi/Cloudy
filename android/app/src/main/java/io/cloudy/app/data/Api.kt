@@ -375,7 +375,12 @@ class Api(private val session: Session) {
         resumeId: String? = null, onSession: (String) -> Unit = {}, keepOnFailure: Boolean = false, keepBoth: Boolean = false,
         onLastChunk: () -> Unit = {},
     ): Long {
-        val resumed = resumeId?.let { id -> runCatching { decode<UploadStatus>(send("GET", "/api/uploads/$id")) }.getOrNull()?.takeIf { it.size == size }?.let { id to it.received } }
+        // A new session only when the server itself says it no longer has this one (Cloudy's own 404: stored,
+        // expired or dropped). No connection, a stop of the job or any other answer is not a reason to start the
+        // file again from its first byte: that goes to the caller, which tries again later.
+        val resumed = resumeId?.let { id ->
+            try { decode<UploadStatus>(send("GET", "/api/uploads/$id")) } catch (e: ApiException) { if (e.status == 404 && e.said) null else throw e }
+        }?.takeIf { it.size == size }?.let { resumeId to it.received }
         val sessionId: String
         val chunkSize: Long
         var offset: Long
@@ -575,13 +580,18 @@ class Api(private val session: Session) {
                 }
                 val buf = ByteArray(chunkSize.toInt())
                 while (true) {
+                    // Never past the declared size: a file that grew since its size was taken (a photo edited in
+                    // place) sent a last chunk longer than the upload, which the server refused (400).
+                    val want = minOf(buf.size.toLong(), size - offset).coerceAtLeast(0).toInt()
                     var n = 0
                     reading {
-                        while (n < buf.size) {
-                            val r = input.read(buf, n, buf.size - n)
+                        while (n < want) {
+                            val r = input.read(buf, n, want - n)
                             if (r < 0) break
                             n += r
                         }
+                        // All of it read and still more there: stored, the file would be cut short (same as a batch).
+                        if (offset + n >= size && input.read() >= 0) throw SourceException("File is longer than its declared size")
                     }
                     // From here the server may store the file even if this request is stopped (see Uploads.storedAlready).
                     if (offset + n >= size) onLastChunk()

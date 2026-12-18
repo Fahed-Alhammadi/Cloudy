@@ -1277,7 +1277,9 @@ fun NodeActions(
         onClose()
         // App scope, like uploads: leaving the screen mid-download must not leave an empty file behind either.
         if (uri != null) Services.appScope.launch {
-            val tmp = File(app.cacheDir, "save-${node.id}")
+            // Its own name per save: two saves of the same item at once shared one file, and the first to end
+            // deleted it under the other.
+            val tmp = File(app.cacheDir, "save-${node.id}-${java.util.UUID.randomUUID()}")
             try {
                 Transfers.download(node.name + if (node.isDir) ".zip" else "", if (node.isDir) "application/zip" else node.mime, if (node.isDir) -1 else node.size) { progress ->
                     Services.api.download(node.id, tmp, progress)

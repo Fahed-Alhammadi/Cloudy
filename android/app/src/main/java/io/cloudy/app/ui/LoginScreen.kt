@@ -125,7 +125,13 @@ fun LoginScreen() {
         // Another account (or server: node ids are per server) signed in here before: its offline copies go.
         // Photo backup is turned off only for another user; the same user at a new address keeps it.
         if (Services.session.isOtherUser(r.user.id)) BackupSettings(context).enabled = false
-        if (Services.session.isOtherAccount(url, r.user.id)) Services.offline.clearAll()
+        if (Services.session.isOtherAccount(url, r.user.id)) {
+            Services.offline.clearAll()
+            // The same user name can be on another server: what the backup noted as uploaded (and an upload id to
+            // resume) belongs to the old address. Start over: on the same server at a new address the next run finds
+            // the photos already there by name and size and uploads nothing twice.
+            BackupSettings(context).forgetProgress()
+        }
         Services.session.signIn(url, r.token, r.user)
         Jobs.schedule(context)
     }

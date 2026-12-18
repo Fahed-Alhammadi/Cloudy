@@ -99,6 +99,7 @@
     <string name="backup_result_some_failed">Uploaded %1$d new item(s). %2$d could not be uploaded and will be tried again once a day.</string>
     <string name="backup_result_some_failed_why">Uploaded %1$d new item(s). %2$d could not be uploaded (%3$s) and will be tried again once a day.</string>
     <string name="backup_result_failed">Failed: %1$s</string>
+    <string name="backup_folder_gone">The upload folder “%1$s” was moved or deleted on the server. The next backup makes it again.</string>
     <string name="login_server">Server address</string>
     <string name="login_password">Password</string>
     <string name="login_code">Authentication code</string>

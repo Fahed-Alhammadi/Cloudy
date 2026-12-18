@@ -75,6 +75,12 @@ class BackupSettings(context: Context) {
             e.substringBefore('=') to at
         }.toMap()
         set(v) = prefs.edit().putString("failed", v.entries.joinToString(",") { "${it.key}=${it.value}" }).apply()
+
+    /** Forgets how far the backup got (another account or server signed in): the next run looks at every photo again. */
+    fun forgetProgress() {
+        prefs.edit().putLong("lastAdded", 0).remove("failed").remove("pending").remove("lastResult")
+            .remove("lastFailed").apply()
+    }
 }
 
 object Jobs {
@@ -243,8 +249,14 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 failedInARow = 0
             }
             /** [e] is [item]'s own problem (see [ownProblem]): noted, and the rest goes on. Anything else ends the run. */
-            fun refused(item: Item, e: Exception) {
+            suspend fun refused(item: Item, e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException || !ownProblem(e)) throw e
+                // Not found, not allowed or a conflict can be the upload folder's doing, not the photo's: deleted,
+                // moved or renamed on the server during the run. Each photo after it would then be marked failed for a
+                // day. The folder is looked up again: gone, the run ends and the next one makes it anew.
+                if (e is ApiException && e.status in setOf(403, 404, 409) &&
+                    api.node(rootId).children.orEmpty().none { it.id == folder.id && it.isDir && it.name == settings.folder })
+                    throw java.io.IOException(ctx.getString(R.string.backup_folder_gone, settings.folder))
                 failed[item.key] = System.currentTimeMillis()
                 settings.failed = failed
                 lastProblem = "${item.name}: ${e.message ?: e.javaClass.simpleName}"
@@ -266,8 +278,10 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 val key = "${folder.id}|${item.uri}|${item.size}|"
                 val resume = settings.pending.takeIf { it.startsWith(key) }?.removePrefix(key)
                 try {
+                    // keepBoth: a file of that name that reached the folder since the run listed it stays (this one
+                    // becomes "name (2)"); the backup never replaces a file.
                     api.upload(folder.id, name, item.size, { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read $name") },
-                        resumeId = resume, onSession = { settings.pending = key + it }, keepOnFailure = true)
+                        resumeId = resume, onSession = { settings.pending = key + it }, keepOnFailure = true, keepBoth = true)
                     if (settings.pending.startsWith(key)) settings.pending = ""
                     stored(item, name)
                 } catch (e: Exception) {
@@ -286,7 +300,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 plan?.clear()
                 // A batch that failed as a whole (an older server, the network) is not tried again in this run.
                 val results = if (list.size == 1 || !batching || api.batchLimits() == null) List(list.size) { null } else api.uploadBatch(list.map { (item, name) ->
-                    BatchFile(folder.id, name, item.size, keepBoth = false) { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read $name") }
+                    BatchFile(folder.id, name, item.size, keepBoth = true) { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read $name") }
                 }).also { r -> if (r.all { it == null }) batching = false }
                 for ((i, entry) in list.withIndex()) {
                     val (item, name) = entry
@@ -294,7 +308,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     when {
                         r == null -> single(item, name) // not stored by the batch (older server, network): on its own
                         r.node != null -> { stored(item, name); done(item) }
-                        else -> { refused(item, ApiException(r.status, r.error ?: "HTTP ${r.status}")); done(item) }
+                        else -> { refused(item, ApiException(r.status, r.error ?: "HTTP ${r.status}", said = true)); done(item) }
                     }
                 }
                 doneLater.forEach { done(it) }
@@ -380,7 +394,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
      * the run as well.
      */
     private fun ownProblem(e: Exception): Boolean = when (e) {
-        is ApiException -> e.status in 400..499 && e.status !in setOf(401, 408, 429)
+        // Only the Cloudy server's own answer ({error}) is about this photo: a 4xx from anything else at that address
+        // (a Wi-Fi sign-in page, a proxy) is not, and must not mark the backlog as failed for a day.
+        is ApiException -> e.said && e.status in 400..499 && e.status !in setOf(401, 408, 429)
         is SourceException, is SecurityException, is java.io.FileNotFoundException -> true // this item cannot be read
         else -> false
     }
