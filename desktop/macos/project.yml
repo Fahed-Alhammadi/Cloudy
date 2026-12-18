@@ -11,7 +11,7 @@ options:
 packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    from: "2.10.1"
+    from: "2.11.0"
 settings:
   base:
     MARKETING_VERSION: "3.0.0"
