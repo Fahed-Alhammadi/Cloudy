@@ -150,7 +150,10 @@ export function registerPasskeys(r: Router, authed: (h: Authed) => (ctx: Ctx) =>
     noContent(res);
   }));
 
-  r.delete('/api/me/passkeys/:id', authed(async ({ res, params }, user) => {
+  // Removing a sign-in method needs the password too, as adding one does: a browser left signed in must not be enough
+  // to take away the owner's passkey (body {"password": …}; only the web app removes passkeys).
+  r.delete('/api/me/passkeys/:id', authed(async ({ req, res, params }, user) => {
+    await requirePassword(req, user.id, (await readJson(req)).password);
     await q(`DELETE FROM passkeys WHERE id = $1 AND user_id = $2`, [numId(params.id), user.id]);
     noContent(res);
   }));

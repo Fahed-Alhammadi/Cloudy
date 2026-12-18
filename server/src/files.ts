@@ -901,7 +901,9 @@ export async function writeFiles(files: BatchFile[], record?: (db: Db, results: 
         `WITH RECURSIVE a AS (
            SELECT id AS start, id, parent_id, deleted_at FROM nodes WHERE id = ANY($1::bigint[])
            UNION ALL SELECT a.start, n.id, n.parent_id, n.deleted_at FROM nodes n JOIN a ON n.id = a.parent_id)
-         SELECT DISTINCT start AS id FROM a WHERE deleted_at IS NOT NULL`, [parentIds], db)).map((r) => Number(r.id)));
+         SELECT DISTINCT start AS id FROM a WHERE deleted_at IS NOT NULL
+         -- deleted for good since then (no row left): its files would break the INSERT below, and the whole batch with them
+         UNION SELECT p FROM unnest($1::bigint[]) p WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE id = p)`, [parentIds], db)).map((r) => Number(r.id)));
       // Quotas: each owner's quota and use read once, then the files in batch order as long as they fit (as if they
       // came one by one: a single file that does not fit no longer refuses all the others of the batch).
       const room = new Map<string, number>();
@@ -1182,6 +1184,20 @@ export async function purgeNode(id: number): Promise<void> {
     await lockChain(db, id);
     const n = await getNode(id, db);
     if (!n || (n.parent_id !== null && !n.deleted_at)) return [];
+    if (n.parent_id !== null) {
+      // Items inside it that were deleted on their own before it (each has its own entry in Deleted files) are not
+      // part of this deletion: they move to the top folder, still deleted, with their dates and old places, and can
+      // be restored from there. They used to go with it. (Trashed items count in no folder's size: nothing to fix.)
+      const root = await rootOf(n.owner, db);
+      await q(
+        `WITH RECURSIVE s AS (
+           SELECT id, trashed_root FROM nodes WHERE id = $1
+           UNION ALL SELECT c.id, c.trashed_root FROM nodes c JOIN s ON c.parent_id = s.id WHERE NOT s.trashed_root OR s.id = $1)
+         UPDATE nodes SET parent_id = $2 WHERE id IN (SELECT id FROM s WHERE trashed_root AND id <> $1)`,
+        [id, root.id],
+        db,
+      );
+    }
     const rows = await q<{ id: string; blob: string | null }>(
       `WITH RECURSIVE s AS (
          SELECT id, blob FROM nodes WHERE id = $1
@@ -1189,6 +1205,15 @@ export async function purgeNode(id: number): Promise<void> {
        SELECT id::text, blob FROM s
        UNION ALL SELECT NULL, v.blob FROM versions v WHERE v.node_id IN (SELECT id FROM s)`,
       [id],
+      db,
+    );
+    // Uploads still running into these folders would vanish with them (their rows go with the folder), and "upload
+    // not found" reads as "stored" to the apps: they end as refusals instead (api/files.ts, upload_refusals).
+    await q(
+      `WITH gone AS (DELETE FROM uploads WHERE parent_id = ANY($1::bigint[]) RETURNING id, user_id)
+       INSERT INTO upload_refusals (id, user_id, status, error)
+         SELECT id, user_id, 409, 'Target folder no longer exists' FROM gone ON CONFLICT (id) DO NOTHING`,
+      [rows.flatMap((r) => (r.id ? [r.id] : []))],
       db,
     );
     await q(`DELETE FROM nodes WHERE id = $1`, [id], db);

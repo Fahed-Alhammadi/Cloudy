@@ -592,8 +592,13 @@ async function securityPage(ctx, rerender) {
   const exportLink = h('a', { class: 'btn', download: '' }, icon('download'), t('Export CSV'));
   const query = (extra = {}) => new URLSearchParams(Object.entries({ ...f, ...extra }).filter(([, v]) => v)).toString();
   let lastId = 0;
+  // A filter change starts a new list: answers to earlier loads (and "Load more" of the old list) are dropped.
+  let seq = 0;
   const load = async (append) => {
+    const mine = append ? seq : ++seq;
+    if (!append) more.hidden = true; // "Load more" would continue the old list
     const r = await get(`/api/admin/events?${query(append ? { before: lastId } : {})}`);
+    if (mine !== seq) return;
     const rows = r.events.map((e) => {
       const ev = eventInfo(e);
       const who = e.actor ?? e.subject;
@@ -743,8 +748,19 @@ async function logsPage(ctx, rerender, main) {
     h('td', { class: 'mono' }, l.source), h('td', { class: 'msg', dir: 'ltr' }, l.message));
   const query = (extra) => new URLSearchParams(Object.entries({ ...f, ...extra }).filter(([, v]) => v)).toString();
   const exportLink = h('a', { class: 'btn', download: '' }, icon('download'), t('Export'));
+  // A filter change starts a new list: earlier answers are dropped, and the follow tick waits while it loads (it
+  // would ask for lines after 0 and add them all again).
+  let seq = 0, reloading = false;
   const load = async (more) => {
-    const r = await get(`/api/admin/logs?${query(more ? { after: lastId } : {})}`);
+    const mine = more ? seq : ++seq;
+    if (!more) reloading = true;
+    let r;
+    try {
+      r = await get(`/api/admin/logs?${query(more ? { after: lastId } : {})}`);
+    } finally {
+      if (!more && mine === seq) reloading = false;
+    }
+    if (mine !== seq) return;
     const rows = r.lines.slice().reverse().map(line);
     if (more) tbody.prepend(...rows); else tbody.replaceChildren(...rows);
     if (!more && !rows.length) tbody.replaceChildren(h('tr', { class: 'none' }, h('td', { colspan: 4, class: 'muted' }, t('No lines match.'))));
@@ -761,7 +777,7 @@ async function logsPage(ctx, rerender, main) {
   const tick = () => {
     timer = setTimeout(async () => {
       if (!tbody.isConnected) return; // the page was left
-      if (follow) await load(true).catch(() => {});
+      if (follow && !reloading) await load(true).catch(() => {});
       tick();
     }, 3000);
   };

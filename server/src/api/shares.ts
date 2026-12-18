@@ -38,6 +38,25 @@ interface Share {
 const SHARE_ROW = `SELECT s.*, u.display_name AS share_with_name, a.etag AS share_with_avatar
                      FROM shares s LEFT JOIN users u ON s.type = 'user' AND u.id = s.share_with LEFT JOIN avatars a ON a.user_id = u.id`;
 
+/**
+ * Folders an upload link may make: in all (shares.folders_made), and per 15 minutes (in memory: one process). Visitors
+ * need no account, and folders count toward no quota, so without a cap one link could add rows without end. Uploading
+ * a folder through the link makes each of its folders, so the limits are far above any real folder tree.
+ */
+const LINK_FOLDERS = 10_000;
+const LINK_FOLDERS_BURST = 1_000;
+const BURST_MS = 15 * 60_000;
+const folderBursts = new Map<number, { since: number; n: number }>();
+
+function linkFolderBurst(shareId: number): void {
+  const now = Date.now();
+  if (folderBursts.size > 1_000) for (const [id, b] of folderBursts) if (now - b.since > BURST_MS) folderBursts.delete(id);
+  let b = folderBursts.get(shareId);
+  if (!b || now - b.since > BURST_MS) folderBursts.set(shareId, (b = { since: now, n: 0 }));
+  if (b.n >= LINK_FOLDERS_BURST) throw new HttpError(429, 'Too many new folders on this link. Try again in a few minutes.');
+  b.n++;
+}
+
 function shareJson(s: Share) {
   return {
     id: s.id,
@@ -302,8 +321,19 @@ export function registerShares(r: Router, authed: Wrap) {
   r.post('/api/public/:token/nodes/:id/folders', async ({ req, res, params }) => {
     const { s, node } = await linkNode(req, params.token, params.id);
     if (!s.can_edit) throw new HttpError(403, 'Read-only link');
-    const dir = await F.createDir(node, checkName((await readJson(req)).name));
-    json(res, publicNode(dir), 201);
+    const name = checkName((await readJson(req)).name);
+    linkFolderBurst(s.id);
+    // Taken before the folder is made (so parallel requests cannot all pass), given back if it is not made.
+    if (!(await one(`UPDATE shares SET folders_made = folders_made + 1 WHERE id = $1 AND folders_made < $2 RETURNING id`, [s.id, LINK_FOLDERS]))) {
+      throw new HttpError(429, 'This link cannot make more folders. Ask its owner for a new link.');
+    }
+    try {
+      const dir = await F.createDir(node, name);
+      json(res, publicNode(dir), 201);
+    } catch (e) {
+      await q(`UPDATE shares SET folders_made = folders_made - 1 WHERE id = $1 AND folders_made > 0`, [s.id]).catch(() => {});
+      throw e;
+    }
   });
 
   r.post('/api/public/:token/uploads', async ({ req, res, params }) => {

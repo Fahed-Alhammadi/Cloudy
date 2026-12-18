@@ -256,14 +256,14 @@ window.addEventListener('dragover', (e) => {
 });
 window.addEventListener('dragenter', (e) => { if (hasFiles(e) && dropHere) { dragDepth++; dropHere.view.classList.add('dragging'); } });
 window.addEventListener('dragleave', () => { if (dropHere && --dragDepth <= 0) { dragDepth = 0; dropHere.view.classList.remove('dragging'); } });
-window.addEventListener('drop', async (e) => {
+window.addEventListener('drop', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
   dragDepth = 0;
   dropHere?.view.classList.remove('dragging');
   if (!dropHere || !dropHere.view.isConnected || document.querySelector('dialog[open]')) return;
   const { upload } = dropHere;
-  upload(await filesFromDrop(e.dataTransfer));
+  filesFromDrop(e.dataTransfer).then((items) => upload(items)).catch(showError);
 });
 
 async function start() {

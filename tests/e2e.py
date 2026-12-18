@@ -392,6 +392,8 @@ s, body, hd = admin.req('GET', f'/api/nodes/{big}/download', raw=True)
 check('download matches upload', s == 200 and body == payload, len(body))
 s, body, hd = admin.req('GET', f'/api/nodes/{big}/download', headers={'Range': 'bytes=100-199'}, raw=True)
 check('range request', s == 206 and body == payload[100:200] and hd['Content-Range'].startswith('bytes 100-199/'))
+s, body, hd = admin.req('GET', f'/api/nodes/{big}/download', headers={'Range': 'bytes=-'}, raw=True)
+check('a Range naming no bytes is ignored (whole file, not 416)', s == 200 and body == payload, s)
 s, data = admin.req('GET', f'/api/nodes/{root}')
 entry = next(c for c in data['children'] if c['id'] == fid)
 check('folder size propagated', entry['size'] == len(payload), entry['size'])
@@ -729,6 +731,7 @@ s, home = phc.req('GET', '/api/home')
 check('home: top folders with how many items each holds', s == 200 and [(f['name'], f['items']) for f in home['folders']] == [('Camera', 9)], home.get('folders'))
 check('home: recent files with where they are', len(home['recent']) == 8 and all(r['location'] == 'Camera' for r in home['recent']), [(r['name'], r['location']) for r in home['recent']])
 check('home: favorites', [(f['name'], f['location']) for f in home['favorites']] == [('new.jpg', 'Camera')], home['favorites'])
+check("home: each item says whether it is someone else's", all(i.get('fromOthers') is False for i in home['folders'] + home['recent'] + home['favorites']))
 # Files stored in one batch share one time to the microsecond: a page that ends among them must not lose the rest.
 same = [{'parentId': pf['id'], 'name': f'same{i}.png', 'size': 5} for i in range(7)]
 phc.req('POST', '/api/uploads/batch', json.dumps({'files': same}).encode() + b'\n' + b''.join(b'\x89PNG' + bytes([i]) for i in range(7)),
@@ -1068,6 +1071,30 @@ check('upload status and cancel without the sign-in are refused',
       Client().req('GET', f"/api/uploads/{up['id']}")[0] == 401 and Client().req('DELETE', f"/api/uploads/{up['id']}")[0] == 401)
 s, r = admin.req('PUT', f"/api/uploads/{up['id']}", b'abcd', headers=octet)
 check('the user who started the upload finishes it', s == 200 and r.get('done'), r)
+# A refused upload keeps answering with its refusal: the apps read "not found" after the last chunk as "stored".
+s, rf = admin.req('POST', f'/api/nodes/{rvid}/folders', {'name': 'refused'})
+s, up = admin.req('POST', '/api/uploads', {'parentId': rf['id'], 'name': 'late.bin', 'size': 4})
+admin.req('DELETE', f"/api/nodes/{rf['id']}")
+s, r = admin.req('PUT', f"/api/uploads/{up['id']}", b'abcd', headers=octet)
+check('last chunk into a folder deleted meanwhile is refused', s == 409, (s, r))
+s2, st = admin.req('GET', f"/api/uploads/{up['id']}")
+check('a refused upload answers its refusal, not "not found"', s2 == 409 and isinstance(st, dict) and st.get('error') == r.get('error'), (s2, st))
+check('...also to the same chunk again and to cancel',
+      admin.req('PUT', f"/api/uploads/{up['id']}", b'abcd', headers=octet)[0] == 409 and admin.req('DELETE', f"/api/uploads/{up['id']}")[0] == 409)
+check('...and only to the user who started it', Client().req('GET', f"/api/uploads/{up['id']}")[0] == 401)
+check('a refused upload stores nothing', admin.req('GET', f"/api/nodes/{rf['id']}")[1].get('children', []) == [])
+# Deleting a folder for good leaves what was deleted from it on its own before (it has its own entry in Deleted files).
+s, pd = admin.req('POST', f'/api/nodes/{rvid}/folders', {'name': 'purged'})
+s, pf = admin.req('POST', f"/api/nodes/{pd['id']}/files", {'name': f'kept-{uuid.uuid4().hex[:6]}.txt', 'content': 'kept'})
+admin.req('DELETE', f"/api/nodes/{pf['id']}")
+admin.req('DELETE', f"/api/nodes/{pd['id']}")
+s, _ = admin.req('DELETE', f"/api/trash/{pd['id']}")
+tr = admin.req('GET', '/api/trash')[1]
+check('deleting a folder for good keeps an item deleted from it before', s == 204 and any(x['id'] == pf['id'] for x in tr)
+      and not any(x['id'] == pd['id'] for x in tr), s)
+s, back = admin.req('POST', f"/api/trash/{pf['id']}/restore")
+check('...which can still be restored (to the top folder)', s == 200 and back.get('parentId') == root, back)
+admin.req('DELETE', f"/api/nodes/{pf['id']}")
 # public upload link: the owner's file made while a visitor uploads is never replaced
 s, ln = admin.req('POST', f'/api/nodes/{rvid}/shares', {'type': 'link', 'canEdit': True, 'expiresAt': '2999-01-01T00:00:00Z'})
 s, up = Client().req('POST', f"/api/public/{ln['token']}/uploads", {'parentId': rvid, 'name': 'race.txt', 'size': 7})
@@ -1181,6 +1208,8 @@ s, _ = Client().req('POST', '/api/passkeys/login', {'id': 'AAAA', 'clientDataJSO
 check('unknown passkey rejected', s == 401)
 s, me = cc.req('GET', '/api/me')
 check('me reports passkey count', me.get('passkeys') == 0)
+s, _ = cc.req('DELETE', '/api/me/passkeys/999999', {'password': 'carol-pass-123'})
+check('removing a passkey takes the password', s == 204, s)
 admin.req('DELETE', f'/api/admin/users/{carol}', {'adminPassword': ADMIN_PW})
 
 print('== live updates (Server-Sent Events)')

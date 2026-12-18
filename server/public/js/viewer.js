@@ -222,6 +222,9 @@ export function openViewer(files, start, src) {
     };
     const save = h('button', { class: 'btn primary', disabled: true, onclick: async () => {
       const sent = area.value;
+      // The user may go on to another file while this save is on its way: only this file's entry and editor change.
+      const at = index;
+      const entry = files[at];
       save.disabled = true;
       try {
         let updated;
@@ -238,12 +241,14 @@ export function openViewer(files, start, src) {
           if (choice !== 'overwrite') { save.disabled = false; return; }
           updated = await saveAs(encode(sent), true);
         }
-        files[index] = { ...node, ...updated };
+        if (files[at] === entry) files[at] = { ...entry, ...updated };
         version = updated?.etag ?? version;
-        sizeLabel.textContent = formatSize(updated?.size ?? node.size);
-        // Text typed while the save was on its way is still unsaved.
-        setDirty(area.value !== sent);
-        save.disabled = !dirty;
+        if (area.isConnected && files[index] === files[at]) {
+          sizeLabel.textContent = formatSize(updated?.size ?? node.size);
+          // Text typed while the save was on its way is still unsaved.
+          setDirty(area.value !== sent);
+          save.disabled = !dirty;
+        }
         toast(t('Saved'));
         src.onSaved?.();
       } catch (e) {

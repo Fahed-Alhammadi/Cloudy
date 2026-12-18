@@ -284,6 +284,21 @@ CREATE TABLE IF NOT EXISTS upload_batches (
   PRIMARY KEY (user_id, id)
 );
 
+-- Chunked uploads that were refused when their last chunk landed (folder gone, access withdrawn, quota, a folder of
+-- that name) or that could not be stored within a day. The apps read "upload not found" after the last chunk as
+-- "stored" (the session ends when its file is saved), so a refusal whose answer was lost must not look like that:
+-- the id keeps answering with the refusal for a day (api/files.ts `refusal`, expireUploads). The part file is gone.
+-- Folders made through an upload link, in all (api/shares.ts LINK_FOLDERS): visitors cannot fill the database with them.
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS folders_made int NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS upload_refusals (
+  id text PRIMARY KEY,
+  user_id text REFERENCES users(id) ON DELETE CASCADE, -- who started it (null: a public link); only they may ask
+  status int NOT NULL,
+  error text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Administration → Security and Overview: sign-ins, password and two-step changes, administrators' changes (activity.ts).
 -- Names and short facts only: never a password, token or code. Kept 90 days (pruneEvents).
 CREATE TABLE IF NOT EXISTS audit_events (

@@ -75,10 +75,16 @@ export async function renderPhotos(main, ctx) {
     if (tl) { tl.box.checked = on; tl.el.classList.toggle('selected', on); }
   };
   const clear = () => { for (const id of [...selected]) setOne(id, false); paint(); };
+  // The bar's buttons stay off while the requests run (a second click sent every DELETE again).
   const trash = async () => {
     const list = chosen();
+    if (!list.length) return;
+    const buttons = [...bar.querySelectorAll('button')];
+    buttons.forEach((b) => { b.disabled = true; });
     let failed = 0;
-    for (const it of list) await del(`/api/nodes/${it.id}`).catch((e) => { failed++; showError(e); });
+    try {
+      for (const it of list) await del(`/api/nodes/${it.id}`).catch((e) => { failed++; showError(e); });
+    } finally { buttons.forEach((b) => { b.disabled = false; }); }
     const done = list.length - failed;
     if (done) toast(t('{n} item(s) moved to trash', { n: done }), 'info', { label: t('Show'), onclick: () => navigate('/trash') });
     ctx.rerender();

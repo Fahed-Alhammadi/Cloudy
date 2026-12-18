@@ -54,7 +54,8 @@ export function sendBlob(
   const ifRange = req.headers['if-range'];
   const changed = ifRange !== undefined && ifRange !== etag && ifRange !== headers['Last-Modified'];
   const range = changed ? null : /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
-  if (range && opts.size > 0) {
+  // "bytes=-" names no range at all: an invalid Range is ignored (RFC 9110 §14.2), the whole file goes, not a 416.
+  if (range && opts.size > 0 && (range[1] !== '' || range[2] !== '')) {
     if (range[1] === '') {
       start = Math.max(0, opts.size - Number(range[2]));
     } else {

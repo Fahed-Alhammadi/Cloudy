@@ -11,6 +11,30 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## Unreleased
+
+- Removing a passkey in Settings now asks for your password, as adding one does. Scripts that call
+  `DELETE /api/me/passkeys/<id>` must send `{"password": "…"}`.
+- An upload refused when its last part arrived (its folder was deleted, access was taken away, the quota was full)
+  now keeps saying so for a day. Before, asking about it again answered "not found", which the apps read as "stored",
+  so a file could show as uploaded although it never was. The same for an upload that arrived in full but could not
+  be stored within a day.
+- "Delete permanently" on a folder in Deleted files no longer also deletes items that were deleted from that folder
+  on their own before it. They stay in Deleted files and come back in your top folder when restored.
+- Upload links can make at most 1,000 new folders in 15 minutes and 10,000 in all.
+- Fixes: a batch upload into a folder deleted for good at that moment failed as a whole (500); the password-reset
+  limit of three emails an hour per account could be reset by many requests; `Range: bytes=-` was answered 416
+  instead of sending the file; live updates missed during a lost database connection are now caught up (open
+  pages and apps reload once); the hourly jobs wait for a job started with "Run now".
+- Home (`/api/home`): each item also carries `fromOthers` (true for someone else's file or folder).
+- Web app: choosing every row of a filtered folder and downloading them sent the whole folder's ZIP; it now sends
+  only the rows shown. Also fixed: a held Delete key sent the same delete several times; a text file saved while
+  moving on to the next file in the viewer could update the wrong entry; Home's "Location" of a file shared on its
+  own led to your own files; Home now shows the share mark on your own files that are shared, as other lists do;
+  a lost answer to the last part of a replaced file could show "Uploaded" for the old file; quick filter changes in
+  Administration → Security events and Logs could show the wrong filter's lines; a folder dropped on a public
+  upload page that could not be read now says so.
+
 ## 2.10.0 (2026-12-18)
 
 **Node 26 and library updates.** Nothing to do before updating with Docker.

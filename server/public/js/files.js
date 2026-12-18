@@ -142,13 +142,18 @@ function fileTable(opts) {
   const chosen = () => opts.items.filter((i) => selected.has(i.id));
   // Straight to the trash, without a question (as in the apps): it can be restored from Deleted files, and only
   // deleting from there or emptying it asks. The toast says where the items went.
+  // One deletion at a time: a held Delete key repeats, and each repeat sent every DELETE again ("Not found" toasts).
+  let deleting = false;
   const deleteChosen = async () => {
     const list = chosen().filter((i) => opts.canModify(i));
-    if (!list.length) return;
+    if (!list.length || deleting) return;
     // Items in someone else's folder go to the owner's trash: the person deleting them never sees them again.
     const others = list.some((i) => i.owner !== opts.me.id);
     let failed = 0;
-    for (const it of list) await del(`/api/nodes/${it.id}`).catch((e) => { failed++; showError(e); });
+    deleting = true;
+    try {
+      for (const it of list) await del(`/api/nodes/${it.id}`).catch((e) => { failed++; showError(e); });
+    } finally { deleting = false; }
     const done = list.length - failed;
     if (done && others) toast(t("{n} item(s) moved to the owner's trash", { n: done }));
     else if (done) toast(t('{n} item(s) moved to trash', { n: done }), 'info', { label: t('Show'), onclick: () => navigate('/trash') });
@@ -1067,7 +1072,8 @@ export async function renderFolder(main, id, ctx) {
     h('input', { type: 'search', placeholder: t('Filter this folder'), 'aria-label': t('Filter this folder'), oninput: (e) => {
       const text = e.target.value.trim().toLocaleLowerCase();
       const shown = text ? items.filter((i) => i.name.toLocaleLowerCase().includes(text)) : items;
-      const next = fileTable({ ...opts, items: shown, emptyText: t('Nothing here matches "{text}"', { text: e.target.value.trim() }), emptyAction: null });
+      // A narrowed list is not the whole folder: "all shown selected" must not download the folder's ZIP.
+      const next = fileTable({ ...opts, items: shown, folder: text ? null : opts.folder, emptyText: t('Nothing here matches "{text}"', { text: e.target.value.trim() }), emptyAction: null });
       list.replaceWith(next);
       list = next;
     } }));
@@ -1281,7 +1287,13 @@ function dayGroup(value) {
 
 const itemsText = (n) => (n === 1 ? t('1 item') : t('{n} items', { n: n.toLocaleString(locale()) }));
 /** Where an item is, as the user sees it: their own top folder is "My files". */
-const placeText = (item) => (item.location ? item.location.split('/').slice(-2).join(' / ') : item.shared ? t('Shared with you') : t('My files'));
+// Whose it is comes from the owner: `shared` means "has shares" (the share badge), which /api/home used to overwrite.
+const placeText = (item, me) => (item.location ? item.location.split('/').slice(-2).join(' / ')
+  : (item.fromOthers ?? item.owner !== me.id) ? t('Shared with you') : t('My files'));
+/** Home's Location cell: a link to the item's folder, plain text for someone else's item shared on its own (its folder is not open to you). */
+const placeCell = (item, me) => (item.parentVisible === false || (item.owner !== me.id && !item.location)
+  ? h('span', { class: 'place', dir: 'auto' }, placeText(item, me))
+  : h('a', { class: 'place', href: `/files/${item.parentId}`, dir: 'auto' }, placeText(item, me)));
 
 /**
  * Home: places to go back to (the top folders), the files changed lately, uploads still running and the favorites.
@@ -1303,7 +1315,7 @@ export async function renderHome(main, ctx) {
     reload: () => ctx.rerender(),
     onOpen: (item) => openItem(item, items, opts),
     groupOf: (i) => dayGroup(i.recentAt ?? i.mtime),
-    extraColumn: { title: t('Location'), text: placeText, render: (i) => h('a', { class: 'place', href: `/files/${i.parentId}`, dir: 'auto' }, placeText(i)) },
+    extraColumn: { title: t('Location'), text: (i) => placeText(i, ctx.me), render: (i) => placeCell(i, ctx.me) },
   };
   const recent = h('section', { class: 'home-block', 'aria-labelledby': 'home-recent' },
     h('div', { class: 'home-head' }, h('h2', { id: 'home-recent' }, t('Recent files')), items.length > 0 && h('a', { href: '/recent' }, t('See all'))),
@@ -1333,7 +1345,7 @@ export async function renderHome(main, ctx) {
       ? h('ul', { class: 'home-list' }, data.favorites.map((f) => h('li', {},
         h('a', { href: f.isDir ? `/files/${f.id}` : `/files/${f.parentId}`, onclick: (e) => { if (!f.isDir) { e.preventDefault(); openItem(f, data.favorites, opts); } } },
           fileIcon(f), h('span', { class: 'quick-text' }, h('strong', { dir: 'auto' }, f.name),
-            h('small', { dir: 'auto' }, f.isDir ? `${placeText(f)} · ${itemsText(f.items)}` : `${placeText(f)} · ${formatSize(f.size)}`))))))
+            h('small', { dir: 'auto' }, f.isDir ? `${placeText(f, ctx.me)} · ${itemsText(f.items)}` : `${placeText(f, ctx.me)} · ${formatSize(f.size)}`))))))
       : h('p', { class: 'muted small' }, t('Mark files with the star to find them here')));
 
   main.replaceChildren(h('section', { class: 'files-view home-view' },

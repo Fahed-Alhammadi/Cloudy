@@ -223,7 +223,16 @@ function allowReset(key: string, max: number, windowMs: number): boolean {
   if (recent.length >= max) return false;
   recent.push(now);
   resetRequests.set(key, recent);
-  if (resetRequests.size > 10_000) resetRequests.clear();
+  if (resetRequests.size > 10_000) {
+    // Only what has run out goes: clearing the whole map (as before) also reset every account's three-an-hour cap,
+    // so many addresses could flood one inbox. Still too many: addresses' counters go, never accounts' (those are
+    // bounded by the number of accounts).
+    for (const [k, times] of resetRequests) if (!times.some((t) => now - t < windowMs)) resetRequests.delete(k);
+    for (const k of resetRequests.keys()) {
+      if (resetRequests.size <= 10_000) break;
+      if (k.startsWith('ip:')) resetRequests.delete(k);
+    }
+  }
   return true;
 }
 

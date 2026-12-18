@@ -46,6 +46,8 @@ const JOBS: Job[] = [
 
 let started = 0;
 let hourlyRunning = false;
+/** Jobs started with "Run now" that have not ended yet. */
+const manual = new Set<Promise<JobRun>>();
 
 async function runOne(j: Job): Promise<JobRun> {
   j.running = true;
@@ -65,9 +67,12 @@ async function runOne(j: Job): Promise<JobRun> {
 /** Every hour: all jobs, one after the other. */
 export async function runHourly(): Promise<void> {
   if (hourlyRunning) return;
-  hourlyRunning = true;
+  hourlyRunning = true; // from here on "Run now" is refused
   started = Date.now();
   try {
+    // A job started by hand is waited for: the hourly run used to skip only that job and run the rest beside it,
+    // although they depend on each other's order (one deletes files the next reads).
+    await Promise.allSettled([...manual]);
     for (const j of JOBS) if (!j.running) await runOne(j);
   } finally {
     hourlyRunning = false;
@@ -81,7 +86,13 @@ export async function runJob(key: string): Promise<JobRun | null> {
   if (!j) return null;
   // The hourly run takes the jobs one after the other (some delete files the next one reads): no second one beside it.
   if (j.running || hourlyRunning) throw Object.assign(new Error(hourlyRunning ? 'The hourly jobs are running' : 'This job is running'), { running: true });
-  return runOne(j);
+  const run = runOne(j);
+  manual.add(run);
+  try {
+    return await run;
+  } finally {
+    manual.delete(run);
+  }
 }
 
 export function jobList() {

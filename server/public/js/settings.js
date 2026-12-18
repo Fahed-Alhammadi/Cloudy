@@ -405,7 +405,13 @@ function passkeysCard(passkeys, rerender) {
         if (name) await patch(`/api/me/passkeys/${p.id}`, { name }).then(rerender, showError);
       } }, icon('edit')),
       h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
-        if (await confirmDialog(t('Remove passkey'), t('You will no longer be able to sign in with "{name}". Also delete it from the device or password manager.', { name: p.name }), t('Remove'), true)) await del(`/api/me/passkeys/${p.id}`).then(rerender, showError);
+        // The account password, as for adding one: a stolen session alone must not take away the second step.
+        const removed = await withPasswordDialog({
+          title: t('Remove passkey'), okLabel: t('Remove'), danger: true,
+          intro: h('p', {}, t('You will no longer be able to sign in with "{name}". Also delete it from the device or password manager.', { name: p.name })),
+          submit: (password) => del(`/api/me/passkeys/${p.id}`, { password }),
+        });
+        if (removed) rerender();
       } }, t('Remove'))))),
     ipOnly
       ? h('p', { class: 'muted small' }, t('Passkeys need the server’s name (for example cloud.example.com), not an IP address.'))

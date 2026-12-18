@@ -785,14 +785,22 @@ export async function uploadAll(items, target, onFinished, info = {}) {
   }
 }
 
-/** After the upload went away on the server: is the file in its folder with its full size (that is, stored)? */
-async function storedAlready(session, row, parentId, listChildren) {
+/**
+ * After the upload went away on the server: is the file in its folder with its full size (that is, stored)? It must
+ * also have changed since the upload started: with Replace, the old file of that name and size would match too.
+ * (The server sets the time when it stores the file; `started` is this browser's clock, so a little slack for
+ * clocks that differ. A file wrongly taken for not stored is only reported as failed and can be tried again.)
+ */
+const CLOCK_SLACK = 30_000;
+async function storedAlready(session, row, parentId, listChildren, started) {
   const name = session.name ?? row.name;
-  return !!(await listChildren?.(parentId).then((list) => list.some((c) => c.name === name && !c.isDir && c.size === row.file.size), () => false));
+  const fresh = (c) => !(Date.parse(c.mtime) < started - CLOCK_SLACK);
+  return !!(await listChildren?.(parentId).then((list) => list.some((c) => c.name === name && !c.isDir && c.size === row.file.size && fresh(c)), () => false));
 }
 
 async function uploadOne(row, startUrl, parentId, listChildren, onConflict) {
   const { file } = row;
+  const started = Date.now();
   const session = await api('POST', startUrl, { parentId, name: row.name, size: file.size, ...(onConflict ? { onConflict } : {}) });
   let offset = 0;
   let errors = 0;
@@ -808,7 +816,7 @@ async function uploadOne(row, startUrl, parentId, listChildren, onConflict) {
           // Gone: the stopped chunk may have been the last one, and the server finishes an upload by removing it.
           // Done only when the file is there with its size; any other 404 ends the upload (no stale offset).
           if (e.status === 404) {
-            if (await storedAlready(session, row, parentId, listChildren)) return null;
+            if (await storedAlready(session, row, parentId, listChildren, started)) return null;
             throw e;
           }
         }
@@ -840,7 +848,7 @@ async function uploadOne(row, startUrl, parentId, listChildren, onConflict) {
         // The answer to the last chunk was lost and the upload is gone: the server finishes an upload by removing
         // it, so the file may well be stored. It counts as done only when it is there with its size (a failure
         // that also removes the upload, such as a deleted folder, is not reported as done).
-        if (e2.status === 404 && noAnswer && offset + chunk.size >= file.size && await storedAlready(session, row, parentId, listChildren)) return null;
+        if (e2.status === 404 && noAnswer && offset + chunk.size >= file.size && await storedAlready(session, row, parentId, listChildren, started)) return null;
         if (e2.status >= 400 && e2.status < 500 && e2.status !== 408) throw e2;
       }
       continue;

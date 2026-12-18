@@ -128,12 +128,16 @@ function onNotify(payload: string | undefined): void {
 
 // ---------------------------------------------------------------- LISTEN connection (reconnects)
 
+/** The LISTEN connection failed or was lost since it last worked: changes made meanwhile were never announced. */
+let missed = false;
+
 export async function startLiveUpdates(): Promise<void> {
   const client = new pg.Client({ connectionString: config.databaseUrl });
   let retrying = false;
   const retry = () => {
     if (retrying) return;
     retrying = true;
+    missed = true;
     client.end().catch(() => {});
     setTimeout(() => void startLiveUpdates(), 5000).unref();
   };
@@ -145,6 +149,13 @@ export async function startLiveUpdates(): Promise<void> {
   try {
     await client.connect();
     await client.query('LISTEN cloudy_changes');
+    if (missed) {
+      // Listening again. Every open stream is ended: the web app, the phone apps and the desktop app all reload
+      // everything when their stream comes back (as after any lost connection), so nothing from the gap stays unseen.
+      missed = false;
+      console.log('live updates: listening again; open streams are asked to reload');
+      closeStreams();
+    }
   } catch (e: any) {
     console.error('live updates: cannot listen', e.message);
     retry();

@@ -386,7 +386,11 @@ export function registerFiles(r: Router, authed: Wrap) {
         const acc = own ? { perm: 'owner' as const, shareRoot: null } : await F.access(user.id, node);
         const chain = acc ? await F.breadcrumb(node, acc) : [];
         (item as any).location = chain.slice(own ? 1 : 0, -1).map((c) => c.name).join('/');
-        (item as any).shared = !own;
+        // `shared` here has meant "not the user's own" since 2.6, and the Android app draws others' folders on Home
+        // with it, so it stays true for those. The user's own items keep toJson's "has shares" (the share mark, as in
+        // every other listing). `fromOthers` says "not mine" plainly.
+        (item as any).shared = !own || (item as any).shared === true;
+        (item as any).fromOthers = !own;
         if ('recentAt' in node) (item as any).recentAt = node.recentAt;
         if (node.is_dir) (item as any).items = counts.get(node.id) ?? 0;
       }
@@ -549,21 +553,55 @@ const UPLOAD_COLS = 'id, parent_id, name, size, received, user_id, share_id, no_
 const busy = new Set<string>();
 
 /**
+ * A refusal as it is kept for the upload's id: one every client takes as final. Never 404 (after the last chunk the
+ * apps read "upload not found" as "stored"), and never a status they try again (429, 408, 5xx but 507, the two
+ * "go on" 409s): those keep the session instead. Null: not final.
+ */
+function finalRefusal(e: HttpError): HttpError | null {
+  if (e.status === 404) return new HttpError(409, 'Target folder no longer exists');
+  if (e.status === 507) return e;
+  if (e.status < 400 || e.status >= 500 || e.status === 408 || e.status === 429) return null;
+  if (e.status === 409 && /Offset mismatch|Chunk already in progress/.test(e.message)) return null;
+  return e;
+}
+
+/** Ends the session `id` with refusal `e` (kept a day in upload_refusals). False when the session was already gone. */
+async function endWithRefusal(id: string, e: HttpError): Promise<boolean> {
+  const row = await one(
+    `WITH gone AS (DELETE FROM uploads WHERE id = $1 RETURNING id, user_id)
+     INSERT INTO upload_refusals (id, user_id, status, error) SELECT id, user_id, $2::int, $3::text FROM gone
+       ON CONFLICT (id) DO NOTHING RETURNING id`, [id, e.status, e.message]);
+  return !!row;
+}
+
+/** No session under this id: the refusal kept for it is answered as it was given (to its own sender only), else 404. */
+async function noSession(req: IncomingMessage, id: string): Promise<never> {
+  const r = await one<{ user_id: string | null; status: number; error: string }>(
+    `SELECT user_id, status, error FROM upload_refusals WHERE id = $1`, [id]);
+  if (!r) throw new HttpError(404, 'Upload not found');
+  await ownUpload(req, r);
+  throw new HttpError(r.status, r.error);
+}
+
+/**
  * Stores a completely received upload as its file. The session row goes in the same transaction as the file, so
  * "the session is gone" always means "the file is stored" (the apps rely on that when the last answer is lost).
  * The row used to be deleted first: a stop or crash before the file was saved lost it, and the apps counted it as
  * uploaded. Now such an upload is still there afterwards and is stored by finishStrandedUploads() or the next request.
- * A refusal (folder gone, access revoked, quota, a folder of that name) ends the session; any other failure keeps it.
+ * A refusal (folder gone, access revoked, quota, a folder of that name) ends the session and is kept for its id a day,
+ * so a sender whose answer was lost hears it instead of "not found" (= stored); any other failure keeps the session.
  */
 async function finishUpload(u: Upload): Promise<F.Node> {
   if (busy.has(u.id)) throw new HttpError(409, 'Chunk already in progress');
   busy.add(u.id);
   const file = F.uploadPath(u.id);
   const refuse = async (e: HttpError): Promise<never> => {
-    await q(`DELETE FROM uploads WHERE id = $1`, [u.id]);
+    const kept = finalRefusal(e);
+    if (!kept) throw e; // the server was busy or the like: the session stays and its sender asks again
+    await endWithRefusal(u.id, kept);
     await rm(file, { force: true }).catch(() => {});
     uploadHashes.delete(u.id);
-    throw e;
+    throw kept;
   };
   try {
     const parent = await F.getNode(u.parent_id);
@@ -590,7 +628,7 @@ async function finishUpload(u: Upload): Promise<F.Node> {
     } catch (e: any) {
       if (taken) throw e;
       // Its file is gone (only that: a database that cannot be reached also reports ENOENT, for its socket).
-      if (e?.code === 'ENOENT' && e.path === file) return await refuse(new HttpError(404, 'Upload not found'));
+      if (e?.code === 'ENOENT' && e.path === file) return await refuse(new HttpError(409, 'The uploaded data is missing on the server. Send the file again.'));
       if (e instanceof HttpError) return await refuse(e); // refused for good: quota, a folder of that name, folder gone…
       throw e;
     }
@@ -621,7 +659,10 @@ export async function finishStrandedUploads(): Promise<void> {
     if (!u.no_overwrite && !u.share_id && await one(
       `SELECT 1 FROM uploads u JOIN nodes n ON n.parent_id = u.parent_id AND n.name = u.name AND n.deleted_at IS NULL
         WHERE u.id = $1 AND n.mtime > u.updated_at`, [u.id])) {
-      if (await one(`DELETE FROM uploads WHERE id = $1 RETURNING id`, [u.id])) await rm(F.uploadPath(u.id), { force: true }).catch(() => {});
+      // Said as a refusal, not "not found": that would read as "stored" to a sender that asks after all.
+      if (await endWithRefusal(u.id, new HttpError(409, 'A newer file of that name was saved meanwhile. This upload was not stored.'))) {
+        await rm(F.uploadPath(u.id), { force: true }).catch(() => {});
+      }
       uploadHashes.delete(u.id);
       console.log(`dropped an unfinished upload: a newer "${u.name}" was saved after it`);
       continue;
@@ -637,9 +678,10 @@ export async function finishStrandedUploads(): Promise<void> {
 
 export function registerUploadChunks(r: Router) {
   r.get('/api/uploads/:id', async ({ req, res, params }) => {
+    const id = uploadId(params.id);
     const u = await one<{ received: number; size: number; user_id: string | null }>(
-      `SELECT received, size, user_id FROM uploads WHERE id = $1`, [uploadId(params.id)]);
-    if (!u) throw new HttpError(404, 'Upload not found');
+      `SELECT received, size, user_id FROM uploads WHERE id = $1`, [id]);
+    if (!u) return noSession(req, id);
     await ownUpload(req, u);
     json(res, { received: u.received, size: u.size });
   });
@@ -649,8 +691,9 @@ export function registerUploadChunks(r: Router) {
     // with its own size) would otherwise fill the disk together, past the reserve. (Asked before the session is
     // read, so that what is known of it below is as fresh as it was.)
     const free = await F.freeSpace();
-    const u = await one<Upload>(`SELECT ${UPLOAD_COLS} FROM uploads WHERE id = $1`, [uploadId(params.id)]);
-    if (!u) throw new HttpError(404, 'Upload not found');
+    const id = uploadId(params.id);
+    const u = await one<Upload>(`SELECT ${UPLOAD_COLS} FROM uploads WHERE id = $1`, [id]);
+    if (!u) return noSession(req, id);
     await ownUpload(req, u);
     if (free < Math.min(u.size - u.received, config.chunkSize)) throw new HttpError(507, F.NO_SPACE);
     const file = F.uploadPath(u.id);
@@ -721,13 +764,22 @@ export function registerUploadChunks(r: Router) {
     const row = await one(`DELETE FROM uploads WHERE id = $1 RETURNING id`, [id]);
     if (row) await rm(F.uploadPath(id), { force: true });
     uploadHashes.delete(id);
+    // A refused upload stays refused (the apps ignore what this answers; a later status request still hears it).
+    if (!row && !u) await noSession(req, id).catch((e) => { if (e.status !== 404) throw e; });
     noContent(res);
   });
 }
 
 export async function expireUploads(): Promise<void> {
   // Keyed on the last chunk, not the start: a big upload resumed over days keeps its session while it makes progress.
-  const old = await q<{ id: string }>(`DELETE FROM uploads WHERE updated_at < now() - interval '1 day' RETURNING id`);
+  // One that arrived completely but could not be stored in a day (finishStrandedUploads tried every hour) is kept as
+  // a refusal: dropped silently, it read as "stored" to a sender that asks after its last chunk.
+  const old = await q<{ id: string }>(
+    `WITH old AS (DELETE FROM uploads WHERE updated_at < now() - interval '1 day' RETURNING id, user_id, received >= size AS complete),
+          kept AS (INSERT INTO upload_refusals (id, user_id, status, error)
+                     SELECT id, user_id, 409, $1::text FROM old WHERE complete ON CONFLICT (id) DO NOTHING)
+     SELECT id FROM old`, ['The server could not store this upload. Send the file again.']);
+  await q(`DELETE FROM upload_refusals WHERE created_at < now() - interval '1 day'`);
   await q(`DELETE FROM upload_batches WHERE created_at < now() - interval '1 day'`);
   await Promise.all(old.map((u) => rm(F.uploadPath(u.id), { force: true })));
   // Running hashes of uploads that are gone (expired, cancelled elsewhere, deleted with their user).
