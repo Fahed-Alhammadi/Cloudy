@@ -61,14 +61,24 @@ with your server's address, your username and your password, or with a passkey (
 
 ### Desktop app
 
-Download from the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest): `.dmg` (every Mac),
-`.exe` (Windows), `.AppImage` or `.deb` (Linux). Since 3.0 the app is native: a SwiftUI app on the Mac and a Tauri app
-on Windows and Linux, both on one sync engine written in Rust (a download of a few MB instead of over 100). The Mac app
-is signed and notarized by Apple, so it opens without warnings. The Windows installer isn't signed yet: Windows may
-show "Unknown publisher" the first time; choose "More info" → "Run anyway". The app updates itself.
+A native app for every computer, built on one sync engine written in Rust, so syncing works the same everywhere:
 
-**Coming from version 2.x?** It can't update itself to 3.0: quit Cloudy, delete it, install 3.0 and sign in again.
-Your sync folder (`~/Cloudy/<username>`) is kept: the first sync compares the files and downloads nothing twice.
+| | Built with | Download | Needs |
+|---|---|---|---|
+| Mac | SwiftUI | `.dmg`, one for Intel and Apple silicon, signed and notarized by Apple | macOS 14 Sonoma or later |
+| Windows | Tauri | `.exe` installer | 64-bit Windows 10 or 11 |
+| Linux | Tauri | `.AppImage` or `.deb`, for x64 and ARM64 | a desktop with a system tray |
+
+Get it from the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest). The download is about
+15 MB on a Mac and 6 MB on Windows. Cloudy lives in the menu bar (Mac) or the system tray (Windows, Linux) and opens a
+window for the overview, folders, transfers, activity, conflicts and settings. It updates itself (see
+[Updates](#updates)). The Windows installer isn't code-signed yet: Windows may show "Unknown publisher" the first time;
+choose "More info" → "Run anyway". If the computer has no Microsoft Edge WebView2 yet, the installer downloads it
+from Microsoft.
+
+**Coming from version 2.x?** Versions up to 2.2 can't update themselves to 3.0: quit Cloudy, delete it, install 3.0
+and sign in again. Your sync folder (`~/Cloudy/<username>`) is kept: the first sync compares the files and downloads
+nothing twice.
 
 <p align="center">
   <img src="Website/screenshots/desktop/desktop.png" alt="The Cloudy desktop app's Overview: sync status, synced files, local size, the server, and the synced folders" height="300">
@@ -330,10 +340,11 @@ account or file information is sent; switch it off under *Administration → Set
 
 **Apps.** Android and iPhone update through Google Play and the App Store (TestFlight for the beta). The desktop app
 checks GitHub once a day for a new version and downloads it in the background. On a Mac it's installed when you
-restart or quit Cloudy; on Windows and Linux choose *Restart to update* in the menu (*Settings → Check for updates*
-checks right away; the switch below it turns the daily check off). Every update is checked before it is installed: on a Mac it must be signed with the same
-Apple Developer ID; on Windows and Linux it must match the release's signed list of packages (Ed25519), so a changed or
-swapped download is refused.
+quit Cloudy or choose *Restart to update*; on Windows and Linux choose *Restart to update* in the menu (*Settings → Check for updates*
+checks right away; the switch below it turns the daily check off). Every update is checked before it is installed: on a Mac
+(Sparkle) it must carry Cloudy's EdDSA signature and be signed with the same Apple Developer ID; on Windows and Linux
+(Tauri's updater) each package must carry Cloudy's Ed25519 signature. A changed or swapped download is refused. The
+app reads a fixed file from the newest GitHub release, never GitHub's API.
 
 ## Two-factor authentication
 
