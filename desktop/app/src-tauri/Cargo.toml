@@ -1,7 +1,7 @@
 [package]
 name = "cloudy-desktop"
 # The app's version (tauri.conf.json has none: Tauri takes this one). 3.0.0 at the native release.
-version = "3.0.0"
+version = "3.0.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -47,5 +47,5 @@ apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 
 [dev-dependencies]
 tempfile = "3"
-# Only for the test that reads a sign-in written by keyring 3 (Cloudy 3.0.0 and 3.0.1) with the new code.
+# Only for the test that reads a sign-in written by keyring 3 (Cloudy 3.0.0) with the new code.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }

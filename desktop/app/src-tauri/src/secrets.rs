@@ -3,7 +3,7 @@
 //! development build has its own). Linux without a running Secret Service: `available()` is false, and the core
 //! keeps the sign-in for this session only unless the user ticks "Stay signed in".
 //!
-//! keyring 4 (keyring-core + the store crates) finds the entries keyring 3 wrote (Cloudy ≤ 3.0.1): the Windows
+//! keyring 4 (keyring-core + the store crates) finds the entries keyring 3 wrote (Cloudy 3.0.0): the Windows
 //! store's default naming is keyring 3's "<user>.<service>", and the Linux store searches by service + username,
 //! which keyring 3's items carry (with target "default" and application "rust-keyring" next to them).
 
@@ -104,7 +104,7 @@ fn probe(store: &Arc<CredentialStore>, service: &str) -> bool {
 mod tests {
     use super::Secrets;
 
-    /// A sign-in that keyring 3 stored (Cloudy 3.0.0 and 3.0.1) is read, replaced and deleted by the keyring 4 code.
+    /// A sign-in that keyring 3 stored (Cloudy 3.0.0) is read, replaced and deleted by the keyring 4 code.
     /// Needs a working store; CI sets CLOUDY_TEST_KEYRING=1 on Windows and on Linux (gnome-keyring), where a missing
     /// store fails the test instead of skipping it.
     #[test]
