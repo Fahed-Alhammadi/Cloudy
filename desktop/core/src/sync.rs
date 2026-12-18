@@ -1746,6 +1746,16 @@ impl SyncEngine {
     /// True when everything at `rel` on this computer is exactly what was last synced (matched by inode): removing it
     /// then loses nothing that is not on the server.
     async fn local_tree_unchanged(&self, rel: &str) -> bool {
+        self.local_tree_matches(rel, None).await
+    }
+
+    /// `local_tree_unchanged`, except that with `ruled` the items the ignore rules leave out (never synced, so never
+    /// in the base) are listed there instead of counting as changes.
+    async fn local_tree_matches(&self, rel: &str, mut ruled: Option<&mut Vec<PathBuf>>) -> bool {
+        let rules = self.with(|i| i.cycle_rules.clone().unwrap_or_else(|| i.rules.clone()));
+        if rules.is_empty() {
+            ruled = None; // nothing to look for: no extra lstat per item
+        }
         let index = self.with(|i| i.base_index.clone());
         let index = match index {
             Some(x) => x,
@@ -1802,12 +1812,103 @@ impl SyncEngine {
                 return false;
             };
             for n in names {
-                if !is_ignored(&n) {
-                    stack.push((file.join(&n), format!("{key}/{n}")));
+                if is_ignored(&n) {
+                    continue;
                 }
+                if let Some(list) = ruled.as_deref_mut() {
+                    let dir = fsx::alstat_opt(&file.join(&n))
+                        .await
+                        .is_some_and(|m| m.is_dir);
+                    if rules.matches(&n, dir).is_some() {
+                        list.push(file.join(&n));
+                        continue;
+                    }
+                }
+                stack.push((file.join(&n), format!("{key}/{n}")));
             }
         }
         true
+    }
+
+    /// For a server folder `p` about to be deleted as a whole: the ids to trash instead, when it holds items this
+    /// computer does not sync (excluded subfolders, items the ignore rules leave out). Those are never deleted: only
+    /// the synced items around them go and the folders on the way stay. None: nothing held, trash the folder itself.
+    fn server_trash_around(&self, p: &str) -> Option<Vec<i64>> {
+        let (excluded, rules) = self.with(|i| {
+            (
+                i.cycle_excluded
+                    .clone()
+                    .unwrap_or_else(|| i.excluded.clone()),
+                i.cycle_rules.clone().unwrap_or_else(|| i.rules.clone()),
+            )
+        });
+        let held_here = |q: &str, c: &Child| {
+            excluded.iter().any(|e| q == e || under(q, e))
+                || rules.matches(&c.name, c.is_dir).is_some()
+        };
+        self.with(|i| {
+            let folders = &i.state.folders;
+            folders.get(p)?;
+            // first every held item under p, then the ids around them
+            let mut held = vec![];
+            let mut stack = vec![p.to_string()];
+            while let Some(d) = stack.pop() {
+                for c in folders
+                    .get(&d)
+                    .map(|f| f.children.as_slice())
+                    .unwrap_or(&[])
+                {
+                    let q = join(&d, &c.name);
+                    if held_here(&q, c) {
+                        held.push(q);
+                    } else if c.is_dir {
+                        stack.push(q);
+                    }
+                }
+            }
+            if held.is_empty() {
+                return None;
+            }
+            let mut ids = vec![];
+            let mut stack = vec![p.to_string()];
+            while let Some(d) = stack.pop() {
+                for c in folders
+                    .get(&d)
+                    .map(|f| f.children.as_slice())
+                    .unwrap_or(&[])
+                {
+                    let q = join(&d, &c.name);
+                    if held.contains(&q) {
+                        continue;
+                    }
+                    if c.is_dir && held.iter().any(|h| under(h, &q)) {
+                        stack.push(q);
+                    } else {
+                        ids.push(c.id);
+                    }
+                }
+            }
+            Some(ids)
+        })
+    }
+
+    /// Trashes everything under `dir` except `keep` and the folders on the way to them.
+    async fn trash_around(&self, dir: &Path, keep: &[PathBuf]) -> Result<()> {
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for n in read_names(&d).await? {
+                let f = d.join(&n);
+                if keep.contains(&f) {
+                    continue;
+                }
+                if keep.iter().any(|k| k.starts_with(&f)) {
+                    stack.push(f);
+                    continue;
+                }
+                (self.o.trash)(f).await?;
+            }
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------ one cycle
@@ -3395,9 +3496,23 @@ impl SyncEngine {
             .join(format!(".cloudy-tmp-{}", hex::encode(b)))
     }
 
-    /// `disk`: the item's name on disk (see `spell`).
-    async fn record(&self, p: &str, r: &Remote, disk: Option<&str>) -> Result<()> {
+    /// `disk`: the item's name on disk (see `spell`). `expect`: the file's size and time when it was known to match
+    /// `r` (hashed, or the downloaded temp file). If it differs now, the file was edited meanwhile: nothing is
+    /// recorded (returns false), so the edit is not taken for the server's version and the next pass sees it.
+    async fn record(
+        &self,
+        p: &str,
+        r: &Remote,
+        disk: Option<&str>,
+        expect: Option<(u64, i64)>,
+    ) -> Result<bool> {
         let st = fsx::alstat(&self.full(p)).await?;
+        if let Some((size, mtime)) = expect
+            && !r.dir
+            && (st.is_dir || st.size != size || st.mtime != mtime)
+        {
+            return Ok(false);
+        }
         let e = if r.dir {
             Entry {
                 dir: true,
@@ -3423,7 +3538,7 @@ impl SyncEngine {
         let lname = self.with(|i| i.state.base.get(p).and_then(|b| b.lname.clone()));
         self.set_base(p, Entry { lname, ..e });
         self.spell(p, disk.unwrap_or(name_of(p)));
-        Ok(())
+        Ok(true)
     }
 
     /// Downloads `r` into a temp file next to `p`, dated like on the server.
@@ -3632,14 +3747,20 @@ impl SyncEngine {
         }
         match op {
             Op::Record => {
-                self.record(p, r.as_ref().unwrap(), l.as_ref().map(|l| l.name.as_str()))
-                    .await?;
+                self.record(
+                    p,
+                    r.as_ref().unwrap(),
+                    l.as_ref().map(|l| l.name.as_str()),
+                    None,
+                )
+                .await?;
                 Ok(false)
             }
             Op::MkdirLocal => {
                 tokio::fs::create_dir_all(self.full(p)).await?;
                 let disk = self.disk_name(p).await;
-                self.record(p, r.as_ref().unwrap(), Some(&disk)).await?;
+                self.record(p, r.as_ref().unwrap(), Some(&disk), None)
+                    .await?;
                 self.log(p, "folder", None, None, None);
                 Ok(false)
             }
@@ -3738,10 +3859,13 @@ impl SyncEngine {
                 }
                 let tmp = self.fetch_temp(p, &r).await?;
                 let res: Result<bool> = async {
+                    let got = fsx::alstat(&tmp).await?; // a rename keeps size and time
                     let (kept, disk) = self.place(p, &tmp, l.as_ref()).await?;
-                    self.record(p, &r, Some(&disk)).await?;
+                    let recorded = self
+                        .record(p, &r, Some(&disk), Some((got.size, got.mtime)))
+                        .await?;
                     self.log(p, "downloaded", Some(r.size), None, None);
-                    Ok(kept)
+                    Ok(kept || !recorded)
                 }
                 .await;
                 let _ = tokio::fs::remove_file(&tmp).await;
@@ -3750,21 +3874,24 @@ impl SyncEngine {
             Op::Compare => {
                 // Same size on both sides but no shared history (first sync) or both edited: compare the content.
                 let r = r.unwrap();
+                // Stat before hashing: an edit made while the file is read must not be recorded as the server's.
+                let before = fsx::alstat(&self.full(p)).await?;
+                let hashed = Some((before.size, before.mtime));
                 let ours = fsx::hash_file(&self.full(p)).await?;
                 let disk = l.as_ref().map(|l| l.name.clone());
                 if r.sha256.as_deref() == Some(ours.as_str()) {
-                    self.record(p, &r, disk.as_deref()).await?;
-                    return Ok(false);
+                    return Ok(!self.record(p, &r, disk.as_deref(), hashed).await?);
                 }
                 let tmp = self.fetch_temp(p, &r).await?;
                 let res: Result<bool> = async {
                     if r.sha256.is_none() && fsx::hash_file(&tmp).await? == ours {
-                        self.record(p, &r, disk.as_deref()).await?;
-                        return Ok(false);
+                        return Ok(!self.record(p, &r, disk.as_deref(), hashed).await?);
                     }
+                    let got = fsx::alstat(&tmp).await?;
                     let copy = self.keep_aside(p).await?;
                     tokio::fs::rename(&tmp, self.full(p)).await?;
-                    self.record(p, &r, None).await?;
+                    self.record(p, &r, None, Some((got.size, got.mtime)))
+                        .await?;
                     self.log(p, "conflict", None, None, Some(copy));
                     Ok(true)
                 }
@@ -3778,12 +3905,13 @@ impl SyncEngine {
                     // The server's copy is fetched first and ours renamed only once it is here.
                     let tmp = self.fetch_temp(p, r).await?;
                     let res: Result<bool> = async {
+                        let got = fsx::alstat(&tmp).await?;
                         let (kept, _) = self.place(p, &tmp, None).await?;
                         if !kept {
                             self.log(p, "downloaded", Some(r.size), None, None); // ours was removed meanwhile
                         }
                         self.forget(p); // only now: if ours could not be renamed (in use), the state stays as it was
-                        self.record(p, r, None).await?;
+                        self.record(p, r, None, Some((got.size, got.mtime))).await?;
                         Ok(true)
                     }
                     .await;
@@ -3799,6 +3927,23 @@ impl SyncEngine {
                 // Back here since the scan (or the scan missed it): never trash on the server what this computer has.
                 if fsx::alstat_opt(&self.full(p)).await.is_some() {
                     return Ok(true);
+                }
+                if let Some(ids) = self.server_trash_around(p) {
+                    // It holds what this computer does not sync: only the synced items around them go (see there).
+                    for id in ids {
+                        match self.api.trash(id).await {
+                            Ok(()) => {}
+                            Err(e) if e.status() == Some(404) => {}
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    self.forget(p);
+                    self.log(p, "deleted-remote", None, None, None);
+                    self.problem(
+                        p,
+                        "Kept on the server: it holds items this computer does not sync",
+                    );
+                    return Ok(false);
                 }
                 let id = self
                     .with(|i| i.state.base.get(p).and_then(|b| b.id))
@@ -3821,7 +3966,23 @@ impl SyncEngine {
                     return Ok(true); // edited meanwhile
                 }
                 // A folder: something added or edited in it since the scan is not deleted.
-                if now.is_some_and(|n| n.is_dir) && !self.local_tree_unchanged(p).await {
+                let mut ruled = vec![];
+                if now.is_some_and(|n| n.is_dir)
+                    && !self.local_tree_matches(p, Some(&mut ruled)).await
+                {
+                    return Ok(false);
+                }
+                if !ruled.is_empty() {
+                    // It holds items the ignore rules leave out: they are never deleted. What was synced goes (it is
+                    // in the server's trash); the folder stays with them, and is no longer tracked, so this does not
+                    // come back every pass (the next pass makes the folder again on the server, without them).
+                    self.trash_around(&self.full(p), &ruled).await?;
+                    self.forget(p);
+                    self.log(p, "deleted-local", None, None, None);
+                    self.problem(
+                        p,
+                        "Deleted on the server. Kept here because it holds items your ignore rules leave out",
+                    );
                     return Ok(false);
                 }
                 if now.is_some() {
@@ -3962,6 +4123,34 @@ async fn read_names(dir: &Path) -> std::io::Result<Vec<String>> {
     .unwrap_or_else(|e| Err(std::io::Error::other(e)))
 }
 
+/// Temp names the app layer is writing outside a sync pass (a conflict resolved with "keep this computer's"): a scan
+/// must not take them for crash leftovers and delete them. Held by name (random, so unique enough), since the two
+/// sides may spell the folder's path differently.
+static HELD_TEMPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps one `.cloudy-tmp-…` name away from the scan's clean-up while it lives.
+pub struct HeldTemp(String);
+
+impl HeldTemp {
+    pub fn new(name: &str) -> HeldTemp {
+        HELD_TEMPS.lock().unwrap().push(name.to_string());
+        HeldTemp(name.to_string())
+    }
+}
+
+impl Drop for HeldTemp {
+    fn drop(&mut self) {
+        let mut held = HELD_TEMPS.lock().unwrap();
+        if let Some(i) = held.iter().position(|n| *n == self.0) {
+            held.swap_remove(i);
+        }
+    }
+}
+
+fn is_held_temp(name: &str) -> bool {
+    HELD_TEMPS.lock().unwrap().iter().any(|n| n == name)
+}
+
 /// `.cloudy-tmp-…` (any case): a temp name of ours left by a crash. Compares bytes, so a name whose 12th byte falls
 /// inside a character (emoji, Arabic, CJK) is simply not one, instead of a panic that stopped the folder's sync.
 fn is_temp_name(name: &str) -> bool {
@@ -3983,8 +4172,10 @@ async fn read_listing(
             let e = e?;
             let name = e.file_name().to_string_lossy().to_string();
             if is_temp_name(&name) {
-                let p = dir.join(&name);
-                let _ = std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir_all(&p)); // left by a crash
+                if !is_held_temp(&name) {
+                    let p = dir.join(&name);
+                    let _ = std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir_all(&p)); // left by a crash
+                }
                 continue;
             }
             if !is_ignored(&name) {
@@ -4053,5 +4244,33 @@ mod temp_name_tests {
         ] {
             assert!(!is_temp_name(name), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod held_temp_tests {
+    use super::{HeldTemp, read_listing};
+    use crate::ignore::Rules;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn a_held_temp_survives_the_scan_and_a_leftover_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = ".cloudy-tmp-a1b2c3d4e5f6";
+        std::fs::write(dir.path().join(held), b"mine").unwrap();
+        std::fs::write(dir.path().join(".cloudy-tmp-000000000000"), b"old").unwrap();
+        std::fs::write(dir.path().join("Notes.txt"), b"x").unwrap();
+        let guard = HeldTemp::new(held);
+        let (listing, _) = read_listing(dir.path().to_path_buf(), 0, Arc::new(Rules::new(&[])))
+            .await
+            .unwrap();
+        assert_eq!(listing.names, vec!["Notes.txt".to_string()]);
+        assert!(dir.path().join(held).exists());
+        assert!(!dir.path().join(".cloudy-tmp-000000000000").exists());
+        drop(guard);
+        read_listing(dir.path().to_path_buf(), 0, Arc::new(Rules::new(&[])))
+            .await
+            .unwrap();
+        assert!(!dir.path().join(held).exists());
     }
 }

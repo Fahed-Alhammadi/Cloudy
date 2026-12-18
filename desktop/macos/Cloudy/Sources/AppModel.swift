@@ -25,6 +25,10 @@ final class AppModel {
     private(set) var startError: String?
     @ObservationIgnored private var raw: [String: Any] = [:]
     @ObservationIgnored private var seenGoTo = 0
+    /// Until the first full state is in place, "update" pushes wait here: they carry only what changed since the
+    /// last one, so dropping them could lose a change (see `settle`).
+    @ObservationIgnored private var settling = true
+    @ObservationIgnored private var early: [String] = []
 
     // where the window is
     var page: PageID = .overview
@@ -65,6 +69,7 @@ final class AppModel {
                         model.core = host
                         if let first { model.loadState(first) }
                         if let menu { model.push("menu", menu) }
+                        model.settle(host, tries: 5)
                     }
                 }
             } catch {
@@ -87,9 +92,44 @@ final class AppModel {
         }
     }
 
+    /// Pushes arrived while the first state was read: it may be older than they are. The whole state is read again
+    /// (the core then sends everything anew) until a read passes without a push, so nothing is lost or applied twice.
+    private func settle(_ host: CoreHost, tries: Int) {
+        if early.isEmpty || state == nil {
+            settling = false
+            return
+        }
+        early.removeAll()
+        let model = self
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fresh = host.callBlocking("state")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let fresh, let dict = CoreHost.decodeAny(fresh) as? [String: Any] {
+                        model.raw = dict
+                        model.decode()
+                    }
+                    if tries > 1 {
+                        model.settle(host, tries: tries - 1)
+                    } else {
+                        // pushes keep coming: apply what came, in order, and go on as usual
+                        model.settling = false
+                        let rest = model.early
+                        model.early.removeAll()
+                        for json in rest { model.push("update", json) }
+                    }
+                }
+            }
+        }
+    }
+
     private func push(_ kind: String, _ json: String) {
         switch kind {
         case "update":
+            if settling {
+                early.append(json)
+                return
+            }
             guard state != nil, let dict = CoreHost.decodeAny(json) as? [String: Any] else { return }
             merge(dict)
             decode()

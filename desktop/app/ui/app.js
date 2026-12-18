@@ -30,8 +30,8 @@ let announced = '';
 
 /** The shown account (the first one when the chosen one is gone). */
 const acc = () => state.accounts.find((a) => a.id === ui.current) ?? state.accounts[0] ?? null;
-/** A path in the home folder as "~/…" (shorter; the full path is in its tooltip). */
-const tilde = (p) => (state.home && p && (p === state.home || p.startsWith(state.home + '/')) ? '~' + p.slice(state.home.length) : p);
+/** A path in the home folder as "~/…" (shorter; the full path is in its tooltip). Windows paths use backslashes. */
+const tilde = (p) => (state.home && p && (p === state.home || p.startsWith(state.home + '/') || p.startsWith(state.home + '\\')) ? '~' + p.slice(state.home.length) : p);
 const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 const nameOf = (p) => p.slice(p.lastIndexOf('/') + 1);
 const fileManager = isMac ? t('Finder') : isWin ? t('File Explorer') : t('the file manager');
@@ -1253,13 +1253,14 @@ let setupFor = null;
 let setupFilter = '';
 function setupPage() {
   const a = acc();
-  if (setupFor !== a.id) { setupFor = a.id; setupFolder = a.folder ?? a.defaultFolder; setupExcluded = []; setupFilter = ''; }
+  if (setupFor !== a.id) { setupFor = a.id; setupFolder = a.folder ?? a.defaultFolder ?? ''; setupExcluded = []; setupFilter = ''; }
   const wrap = h('div', { class: 'ob wide' });
   const draw = async () => {
     const sf = serverFolders.get(a.id);
-    const hasFiles = await cloudy.call('folderHasFiles', setupFolder).catch(() => false);
+    // No folder known yet (none suggested): nothing to check, no hint; "Change…" picks one.
+    const hasFiles = setupFolder ? await cloudy.call('folderHasFiles', setupFolder).catch(() => false) : false;
     const error = h('p', { class: 'error', role: 'alert' });
-    const start = h('button', { class: 'btn primary', async onclick() {
+    const start = h('button', { class: 'btn primary', disabled: !setupFolder, async onclick() {
       start.disabled = true;
       const r = await cloudy.call('setup', a.id, setupFolder, setupExcluded).catch((err) => ({ error: cleanError(err) }));
       start.disabled = false;
@@ -1296,7 +1297,7 @@ function setupPage() {
         h('div', { class: 'field' }, h('span', {}, t('Where your files go')),
           h('div', { class: 'place' }, fileIcon('', true), h('span', { class: 'path', dir: 'ltr', title: setupFolder }, tilde(setupFolder)),
             h('button', { class: 'btn secondary sm', onclick: async () => { const p = await cloudy.call('chooseFolder', a.id); if (p) { setupFolder = p; draw(); } } }, t('Change…'))),
-          h('p', { class: 'hint' }, t('You can pick any place on this computer: Cloudy makes a {folder} folder there for this account.', { folder: `Cloudy${sep}${setupFolder.split(/[\\/]/).filter(Boolean).pop()}` }))),
+          setupFolder && h('p', { class: 'hint' }, t('You can pick any place on this computer: Cloudy makes a {folder} folder there for this account.', { folder: `Cloudy${sep}${setupFolder.split(/[\\/]/).filter(Boolean).pop()}` }))),
         hasFiles && h('p', { class: 'note-line warn' }, icon('info'), h('span', {}, t('This folder already has files. They are merged with your Cloudy files; nothing is overwritten.'))),
         h('div', { class: 'field' }, h('span', {}, t('Folders to sync')),
           sf?.list?.length > 0 && h('p', { class: 'hint' }, t('Files at the top of My files are always synced.')),

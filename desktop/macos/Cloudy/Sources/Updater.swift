@@ -87,7 +87,8 @@ final class Updater: NSObject, ObservableObject {
 
 extension Updater: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        if state?.state != "ready" { set(UpdateState(state: "downloading", version: item.displayVersionString, percent: 0)) }
+        // No percentage: Sparkle reports download progress only to its own window, not to this delegate.
+        if state?.state != "ready" { set(UpdateState(state: "downloading", version: item.displayVersionString)) }
     }
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
@@ -110,9 +111,21 @@ extension Updater: SPUUpdaterDelegate {
         set(UpdateState(state: "error", message: error.localizedDescription))
     }
 
+    /// The end of every check, also when the user chose Remind Me Later or Skip, closed Sparkle's window, or the
+    /// download stopped: whatever is not "ready" by now is not coming, so "Check for updates" works again.
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
-        if state?.state == "checking" {
+        switch state?.state {
+        case "checking":
             set(UpdateState(state: "none", checkedAt: Date().timeIntervalSince1970 * 1000))
+        case "downloading":
+            let quiet = [SUError.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError].map { Int($0.rawValue) }
+            if let error, !quiet.contains((error as NSError).code) {
+                set(UpdateState(state: "error", message: error.localizedDescription))
+            } else {
+                set(UpdateState(state: "idle"))
+            }
+        default:
+            break
         }
     }
 }

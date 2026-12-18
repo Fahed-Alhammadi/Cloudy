@@ -7,13 +7,19 @@
 //! store's default naming is keyring 3's "<user>.<service>", and the Linux store searches by service + username,
 //! which keyring 3's items carry (with target "default" and application "rust-keyring" next to them).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use keyring_core::{CredentialStore, Entry, Error};
 
+/// How often a store that did not answer is looked for again (at login the Secret Service may start after Cloudy).
+const PROBE_AGAIN: Duration = Duration::from_secs(5);
+
 pub struct Secrets {
     service: String,
-    store: Option<Arc<CredentialStore>>,
+    weak_test: bool,
+    /// The store once it answered; until then, when it was last looked for.
+    store: Mutex<(Option<Arc<CredentialStore>>, Instant)>,
 }
 
 /// The system's store, or None when there is none (Linux without a session bus).
@@ -41,20 +47,34 @@ impl Secrets {
     pub fn new(service: &str, weak_test: bool) -> Secrets {
         let store = if weak_test { None } else { system_store() }.filter(|s| probe(s, service));
         if store.is_none() {
-            eprintln!("Cloudy: no system secret store: sign-ins are kept for this session only");
+            eprintln!(
+                "Cloudy: no system secret store yet: looked for again when a sign-in is read or kept"
+            );
         }
         Secrets {
             service: service.to_string(),
-            store,
+            weak_test,
+            store: Mutex::new((store, Instant::now())),
         }
     }
 
+    /// The store; one that did not answer yet is looked for again (at most every 5 s), so a keyring that starts
+    /// after Cloudy at login is found instead of every account looking signed out for the whole run.
+    fn store(&self) -> Option<Arc<CredentialStore>> {
+        let mut s = self.store.lock().unwrap();
+        if s.0.is_none() && !self.weak_test && s.1.elapsed() >= PROBE_AGAIN {
+            s.1 = Instant::now();
+            s.0 = system_store().filter(|st| probe(st, &self.service));
+        }
+        s.0.clone()
+    }
+
     pub fn available(&self) -> bool {
-        self.store.is_some()
+        self.store().is_some()
     }
 
     fn entry(&self, key: &str) -> Option<Entry> {
-        Entry::new_in_store(self.store.as_ref()?, &self.service, key).ok()
+        Entry::new_in_store(&self.store()?, &self.service, key).ok()
     }
 
     pub fn get(&self, key: &str) -> Option<String> {

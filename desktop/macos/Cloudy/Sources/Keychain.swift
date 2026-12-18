@@ -19,12 +19,19 @@ struct Keychain: SecretStore {
          kSecAttrAccount as String: key]
     }
 
+    /// nil both when there is no item and when the Keychain cannot be read now (locked at login,
+    /// errSecInteractionNotAllowed): the core asks again for a few minutes for an account whose token it stored,
+    /// so a Keychain that is not ready yet does not sign anyone out.
     func get(_ key: String) -> String? {
         var q = query(key)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            NSLog("Cloudy: the Keychain could not be read now (status %d)", status)
+        }
+        guard status == errSecSuccess, let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 

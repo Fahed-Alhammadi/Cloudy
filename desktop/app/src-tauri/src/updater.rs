@@ -214,6 +214,11 @@ impl Updater {
     /// closes Cloudy and starts it again itself.
     fn install(&self) {
         let Some((update, bytes)) = self.ready.lock().unwrap().take() else {
+            // Nothing ready (a second click on "Restart to update"): `installUpdate` already stopped the engines
+            // and the badge server, so start them again instead of leaving syncing stopped until the next start.
+            if let Some(s) = self.shell.upgrade() {
+                s.spawn_call("installFailed", vec![]);
+            }
             return;
         };
         let version = update.version.clone();

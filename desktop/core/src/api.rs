@@ -630,10 +630,18 @@ impl Api {
             body.extend_from_slice(&e.data);
         }
         let body = Bytes::from(body);
-        UPLOAD_LIMIT
-            .take(body.len() as u64, cancel)
+        let turn = UPLOAD_LIMIT
+            .take_turn(body.len() as u64, cancel)
             .await
             .map_err(|_| cancelled())?;
+        // Cancelled on the way: the rest of its turn goes back to the others.
+        let give_back = || {
+            if let Some(t) = &turn
+                && cancel.is_some_and(|c| c.is_cancelled())
+            {
+                UPLOAD_LIMIT.give_back(t);
+            }
+        };
         let mut attempt = 0;
         loop {
             let r: Result<Value> = self
@@ -678,9 +686,13 @@ impl Api {
                         *self.batch.lock().unwrap() = Some((None, Instant::now()));
                     }
                     if cancel.is_some_and(|c| c.is_cancelled()) || attempt >= 2 || !retryable(&e) {
+                        give_back();
                         return Err(e);
                     }
-                    sleep(Duration::from_millis(1000 << attempt), cancel).await?;
+                    if let Err(e) = sleep(Duration::from_millis(1000 << attempt), cancel).await {
+                        give_back();
+                        return Err(e);
+                    }
                     attempt += 1;
                 }
             }

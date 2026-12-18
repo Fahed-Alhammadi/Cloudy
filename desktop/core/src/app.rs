@@ -362,6 +362,7 @@ impl App {
         }
         self.apply_speed();
         let accounts = self.st().settings.accounts.clone();
+        let mut unread = vec![];
         for a in &accounts {
             let activity = self.store.load_activity(&a.id);
             // Accounts from before the Conflicts page: the pairs still in the activity list.
@@ -405,7 +406,14 @@ impl App {
             r.conflicts = conflicts;
             if let Some(t) = token.filter(|t| !t.is_empty()) {
                 st.tokens.insert(a.id.clone(), t);
+            } else if a.token_stored {
+                unread.push(a.id.clone());
             }
+        }
+        if !unread.is_empty() {
+            let me = self.clone();
+            self.rt
+                .spawn(async move { me.read_tokens_again(unread).await });
         }
         self.move_old_folders().await;
         let all = self.st().settings.accounts.clone();
@@ -433,6 +441,55 @@ impl App {
         }
         self.st().started = true;
         self.refresh();
+    }
+
+    /// Sign-ins the secret store did not give at start. At login it may not be ready yet (a locked Keychain, a Secret
+    /// Service that starts after Cloudy): those accounts would look signed out for the whole run. Asked again for a
+    /// few minutes; a token that turns up starts its account. An item that is really gone just stays not found.
+    async fn read_tokens_again(self: &Arc<Self>, mut ids: Vec<String>) {
+        for wait in [5u64, 10, 20, 30, 60, 120, 300] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            // signed in again, signed out or removed meanwhile: no longer this one's business
+            ids.retain(|id| {
+                let st = self.st();
+                !st.tokens.contains_key(id)
+                    && st
+                        .settings
+                        .accounts
+                        .iter()
+                        .any(|a| a.id == *id && a.token_stored)
+            });
+            let mut found = false;
+            for id in ids.clone() {
+                let k = id.clone();
+                let token = self.blocking(move |p| p.secret_get(k)).await;
+                if let Some(t) = token.filter(|t| !t.is_empty()) {
+                    let mut st = self.st();
+                    let still = !st.tokens.contains_key(&id)
+                        && st
+                            .settings
+                            .accounts
+                            .iter()
+                            .any(|a| a.id == id && a.token_stored);
+                    if still {
+                        st.tokens.insert(id.clone(), t);
+                        found = true;
+                    }
+                    drop(st);
+                    ids.retain(|x| *x != id);
+                    if still {
+                        self.spawn_refresh_me(&id);
+                    }
+                }
+            }
+            if found {
+                self.start_all_engines().await;
+                self.refresh();
+            }
+            if ids.is_empty() {
+                return;
+            }
+        }
     }
 
     /// Starts the engine of every configured account that has none running (at start, and after an update that
@@ -909,7 +966,7 @@ impl App {
             folder.clone(),
             a.root_id.unwrap_or(0),
             save,
-            self.trash_fn(),
+            self.trash_fn(true),
         );
         o.excluded = a.excluded.clone();
         o.ignore = self.st().settings.ignore.clone().unwrap_or_default();
@@ -951,7 +1008,8 @@ impl App {
         }));
         self.st().runs.entry(a.id.clone()).or_default().engine = Some(engine.clone());
         engine.start();
-        if a.paused {
+        // Read again now that the engine is stored: a Pause clicked while it was being made found no engine to pause.
+        if self.account(id).is_ok_and(|a| a.paused) {
             engine.pause();
         }
         self.refresh();
@@ -1128,8 +1186,9 @@ impl App {
 
     /// Puts a file or folder in the system's trash. No trash there, or the item is in use: a rename tells the two
     /// apart. What cannot be renamed is in use and stays (the engine lists it and tries again); what can is removed
-    /// (it is in the server's trash).
-    fn trash_fn(&self) -> crate::sync::TrashFn {
+    /// (it is in the server's trash) when `or_delete`. Without `or_delete` (items that may not be on the server) a
+    /// failed trash is only reported.
+    fn trash_fn(&self, or_delete: bool) -> crate::sync::TrashFn {
         let platform = self.platform.clone();
         Arc::new(
             move |file: PathBuf| -> BoxFut<'static, crate::error::Result<()>> {
@@ -1144,6 +1203,11 @@ impl App {
                     .unwrap_or(false);
                     if done {
                         return Ok(());
+                    }
+                    if !or_delete {
+                        return Err(Error::Other(
+                            "Could not move the file to the Trash. Nothing was changed.".into(),
+                        ));
                     }
                     let aside = file
                         .parent()
@@ -1971,7 +2035,9 @@ impl App {
         ) else {
             return Err(bad());
         };
-        let trash = self.trash_fn();
+        // "server": only the system Trash, never a permanent delete (your copy may not be on the server yet).
+        // "local": what goes is the server's version (in its history) and your copy once it took that version's place.
+        let trash = self.trash_fn(choice == "local");
         let r: crate::error::Result<()> = async {
             if choice == "server" {
                 trash(mine.clone()).await?;
@@ -1979,10 +2045,10 @@ impl App {
             if choice == "local" {
                 // Copied first under a name the engine ignores, then put in place right after the old one went: a pass
                 // in between would see the file deleted here and delete it on the server (losing its history).
-                let tmp = theirs
-                    .parent()
-                    .unwrap_or(Path::new("/"))
-                    .join(format!(".cloudy-tmp-{}", hex6()));
+                let name = format!(".cloudy-tmp-{}", hex6());
+                let tmp = theirs.parent().unwrap_or(Path::new("/")).join(&name);
+                // A scan meanwhile would take it for a crash leftover and delete it.
+                let _held = crate::sync::HeldTemp::new(&name);
                 let (m, t) = (mine.clone(), tmp.clone());
                 tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                     let mut from = std::fs::File::open(&m)?;
@@ -1996,6 +2062,12 @@ impl App {
                 .await
                 .map_err(|e| Error::Other(e.to_string()))??;
                 let placed: crate::error::Result<()> = async {
+                    // The old one goes only when the copy is surely there to take its place.
+                    if crate::fsx::lstat_opt(&tmp).is_none_or(|m| !m.is_file) {
+                        return Err(Error::Other(
+                            "The copy could not be made. Try again.".into(),
+                        ));
+                    }
                     if crate::fsx::lstat_opt(&theirs).is_some() {
                         trash(theirs.clone()).await?;
                     }
@@ -2144,7 +2216,10 @@ impl App {
                 id
             }
         };
-        let persist = !self.st().weak_store || remember.as_bool() == Some(true);
+        // Asked again: a keyring that was not there at start (it started after Cloudy) may be now.
+        let secure = self.blocking(|p| p.secure_storage()).await;
+        self.st().weak_store = !secure;
+        let persist = secure || remember.as_bool() == Some(true);
         self.keep_token(&id, &r.token, persist).await;
         let needs_folder = {
             let mut st = self.st();
@@ -2362,7 +2437,7 @@ impl App {
                         PathBuf::from(&folder),
                         a.root_id.unwrap_or(0),
                         Arc::new(|_| Box::pin(async { Ok(()) })),
-                        self.trash_fn(),
+                        self.trash_fn(true),
                     );
                     o.excluded = a.excluded.clone();
                     o.state = self.store.load_state(id);

@@ -2647,3 +2647,68 @@ async fn speed_limits_hold_real_uploads_and_downloads_to_the_limit() {
 
 #[allow(dead_code)]
 fn _unused(_: PathBuf) {}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_deleted_on_the_server_that_holds_ignored_items_here_keeps_them_and_does_not_loop()
+{
+    let (_g, c) = server!();
+    let Setup { a, b, folder } = setup(&c, "ignore-del", SetupOpts::default()).await;
+    mkdirp(a.p("Proj/Sub"));
+    write(a.p("Proj/x.txt"), "x");
+    write(a.p("Proj/Sub/y.txt"), "y");
+    a.sync().await;
+    b.sync().await;
+    a.engine.set_ignore(vec!["*.tmp".into()]);
+    write(a.p("Proj/Sub/cache.tmp"), "never synced");
+    a.sync().await;
+    std::fs::remove_dir_all(b.p("Proj")).unwrap();
+    b.sync().await;
+    let problems = a.sync().await;
+    assert_eq!(
+        read(a.p("Proj/Sub/cache.tmp")),
+        "never synced",
+        "never deleted"
+    );
+    assert_eq!(a.trashed_sorted(), vec!["Proj/Sub/y.txt", "Proj/x.txt"]);
+    assert!(problems.iter().any(|p| p.path == "Proj"), "{problems:?}");
+    // no loop: the next passes leave it alone (the folder comes back on the server, without the ignored item)
+    a.sync().await;
+    a.sync().await;
+    assert_eq!(a.trashed_sorted(), vec!["Proj/Sub/y.txt", "Proj/x.txt"]);
+    assert!(exists(a.p("Proj/Sub/cache.tmp")));
+    assert!(names(&c.api, folder.id).await.contains(&"Proj".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_deleted_here_keeps_its_excluded_subfolder_on_the_server() {
+    let (_g, c) = server!();
+    let Setup { a, b, .. } = setup(&c, "excl-del", SetupOpts::default()).await;
+    mkdirp(a.p("Proj/Archive"));
+    write(a.p("Proj/x.txt"), "x");
+    write(a.p("Proj/Archive/old.txt"), "old");
+    a.sync().await;
+    b.sync().await;
+    b.engine.set_excluded(vec!["Proj/Archive".into()]);
+    b.sync().await;
+    assert!(!exists(b.p("Proj/Archive")));
+    std::fs::remove_dir_all(b.p("Proj")).unwrap();
+    b.sync().await;
+    let proj = a.state().base["Proj"].id.unwrap();
+    assert_eq!(
+        names(&c.api, proj).await,
+        vec!["Archive"],
+        "only the synced file went"
+    );
+    a.sync().await;
+    assert_eq!(
+        tree(&a.dir),
+        map(&[
+            ("Proj/", ""),
+            ("Proj/Archive/", ""),
+            ("Proj/Archive/old.txt", "old")
+        ])
+    );
+    b.sync().await;
+    b.sync().await;
+    assert_eq!(names(&c.api, proj).await, vec!["Archive"]);
+}
