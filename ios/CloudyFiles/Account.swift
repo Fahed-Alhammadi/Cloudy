@@ -19,6 +19,9 @@ enum Account {
     /// Points `API.shared` at the account and makes sure the index belongs to it; throws `.notAuthenticated` when
     /// the app is signed out.
     static func ready() async throws {
+        // App lock on: the app removes this location, but should that removal fail, the extension must not show
+        // the account's files without Face ID either. ("appLock" in the App Group = AppLock.key in the app.)
+        if defaults.bool(forKey: "appLock") { throw NSFileProviderError(.notAuthenticated) }
         let server = defaults.string(forKey: "server") ?? ""
         let token: String
         // The Keychain first: only "there is no token" means signed out.

@@ -15,6 +15,12 @@ struct ShareView: View {
     @State private var uploaded = Set<UUID>()
     /// Folders already made on the server (key → id): "Upload" after an error doesn't make them again.
     @State private var made: [String: Int64] = [:]
+    /// A top folder whose creation got no answer (key → the name sent): on the next try a folder of that name that is
+    /// still empty is the one made then, not someone else's.
+    @State private var unanswered: [String: String] = [:]
+    /// Files the server refused on their own (a name it doesn't take, …): the rest still goes, these are listed at
+    /// the end with the reason.
+    @State private var refused: [UUID: String] = [:]
     @State private var makingFolders = false
     @State private var task: Task<Void, Never>?
     @State private var closed = false
@@ -154,6 +160,7 @@ struct ShareView: View {
         let count = Double(max(items.count, 1))
         task = Task {
             do {
+                refused = [:]
                 let todo = items.enumerated().filter { !uploaded.contains($0.element.id) }
                 // /api/me: the root folder, and whether the server takes many small files in one request (server 2.3+).
                 var me: User?
@@ -186,6 +193,14 @@ struct ShareView: View {
                     k += group.count
                     if group.count > 1, try await sendBatch(group, to: target, count: count) { continue }
                     for (i, item) in group { try await sendOne(i, item, to: target, count: count) }
+                }
+                if !refused.isEmpty {
+                    let lines = items.compactMap { item in refused[item.id].map { "\(item.name): \($0)" } }
+                    self.error = (refused.count == 1 ? String(localized: "1 file was not uploaded:")
+                                  : String(localized: "\(refused.count) files were not uploaded:"))
+                        + "\n" + lines.prefix(10).joined(separator: "\n")
+                    uploading = false
+                    return
                 }
                 finished = true
                 // Close by itself once the result was seen; "Done" also works.
@@ -227,11 +242,35 @@ struct ShareView: View {
         while true {
             let name = n == 1 ? f.name : "\(f.name) (\(n))"
             do {
-                return try await API.shared.mkdir(parent, name).id
+                let id = try await API.shared.mkdir(parent, name).id
+                unanswered[f.key] = nil
+                return id
             } catch let e as APIError where e.status == 409 && n < 1000 {
+                if unanswered[f.key] == name, let id = try await emptyFolder(named: name, in: parent) {
+                    unanswered[f.key] = nil
+                    return id
+                }
                 n += 1
+            } catch let e as APIError where e.status < 500 {
+                throw e
+            } catch {
+                // No answer (network, a 5xx from a proxy): the folder may exist now.
+                unanswered[f.key] = name
+                throw error
             }
         }
+    }
+
+    /// The folder of that name in `parent` when it is empty, else nil.
+    private func emptyFolder(named name: String, in parent: Int64) async throws -> Int64? {
+        guard let folder = try await API.shared.node(parent).children?.first(where: { $0.isDir && $0.name == name }) else { return nil }
+        return (try await API.shared.node(folder.id).children ?? []).isEmpty ? folder.id : nil
+    }
+
+    /// A refusal that concerns this one file only (its name, its type, its size), so the others still go. Sign-in,
+    /// permission, a missing folder and a full server stop the whole upload.
+    private func ownRefusal(_ e: APIError) -> Bool {
+        [400, 409, 413, 415, 422].contains(e.status)
     }
 
     /// Where a file goes: its folder made above, else the chosen folder.
@@ -242,9 +281,14 @@ struct ShareView: View {
     private func sendOne(_ i: Int, _ item: SharedItem, to target: Int64, count: Double) async throws {
         progress = i
         fraction = Double(i) / count
-        _ = try await API.shared.upload(parent(of: item, target), name: item.name, file: item.url, keepBoth: true) { sent, total in
-            let part = total > 0 ? Double(sent) / Double(total) : 1
-            DispatchQueue.main.async { fraction = (Double(i) + part) / count }
+        do {
+            _ = try await API.shared.upload(parent(of: item, target), name: item.name, file: item.url, keepBoth: true) { sent, total in
+                let part = total > 0 ? Double(sent) / Double(total) : 1
+                DispatchQueue.main.async { fraction = (Double(i) + part) / count }
+            }
+        } catch let e as APIError where ownRefusal(e) {
+            refused[item.id] = e.message
+            return
         }
         uploaded.insert(item.id)
     }
@@ -275,16 +319,25 @@ struct ShareView: View {
         } catch {
             return false
         }
-        var refused: APIError?
+        var stop: Error?
+        var skip = Set<UUID>()
         for (item, result) in zip(group, results) {
             switch result {
             case .stored: uploaded.insert(item.element.id)
-            case .failed(let e): refused = refused ?? e
+            case .failed(let e):
+                if ownRefusal(e) {
+                    refused[item.element.id] = e.message
+                    skip.insert(item.element.id)
+                } else {
+                    stop = stop ?? e
+                }
             case .resend: break // the answer was lost and it isn't on the server: sent on its own below
             }
         }
-        if let refused { throw refused }
-        for (i, item) in group where !uploaded.contains(item.id) { try await sendOne(i, item, to: target, count: count) }
+        if let stop { throw stop }
+        for (i, item) in group where !uploaded.contains(item.id) && !skip.contains(item.id) {
+            try await sendOne(i, item, to: target, count: count)
+        }
         return true
     }
 }

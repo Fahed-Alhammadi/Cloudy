@@ -252,7 +252,8 @@ struct DevicesView: View {
                     .padding(.vertical, 2)
                     .swipeActions {
                         if p.current != true {
-                            Button("Revoke", role: .destructive) { revoking = p }
+                            // No destructive role: it only asks first (see TrashView).
+                            Button("Revoke") { revoking = p }.tint(.red)
                         }
                     }
                 }

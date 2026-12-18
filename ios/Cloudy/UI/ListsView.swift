@@ -447,7 +447,10 @@ struct TrashView: View {
                         .tint(.green)
                 }
                 .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) { purging = item } label: { Label("Delete forever", systemImage: "trash") }
+                    // No destructive role: it only asks first, and a destructive swipe takes the row off the screen
+                    // at once while it is still in `items` (Cancel then leaves the List and its data out of step).
+                    Button { purging = item } label: { Label("Delete forever", systemImage: "trash") }
+                        .tint(.red)
                 }
                 .contextMenu {
                     Button { act { try await API.shared.restore(item.id) } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }

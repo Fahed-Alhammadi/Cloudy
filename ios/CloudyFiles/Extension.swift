@@ -132,9 +132,16 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             }
             // keepBoth: a file created elsewhere under this name since the listing above is not replaced either.
             guard let id = try await API.shared.upload(parentId, name: target, file: file, keepBoth: true, progress: { _, _ in }) else {
-                // Arrived, but the answer naming it was lost: find it by name.
+                // Arrived, but the answer naming it was lost. keepBoth may have stored it as "name (2)", and a file of
+                // the same name may have come from elsewhere meanwhile: only a file that is new since the listing
+                // above and has exactly these bytes is ours. Anything else: iOS tries again later.
+                let before = Set(siblings.map(\.id))
+                let size = fileSize(file)
+                let hash = try? sha256(of: file)
                 let now = try await API.shared.node(parentId).children ?? []
-                guard let node = now.first(where: { $0.name == target }) else { throw NSFileProviderError(.serverUnreachable) }
+                guard let hash, let node = now.last(where: {
+                    !$0.isDir && !before.contains($0.id) && $0.bytes == size && $0.sha256 == hash
+                }) else { throw NSFileProviderError(.serverUnreachable) }
                 return try await Remote.item(NSFileProviderItemIdentifier(node: node.id))
             }
             return try await Remote.item(NSFileProviderItemIdentifier(node: id))
@@ -157,6 +164,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             throw CocoaError(.fileWriteNoPermission)
         }
         // Contents first: our own rename below gives the file a new etag.
+        var fetch = false
         if changedFields.contains(.contents), let newContents {
             let current = try await API.shared.node(id).node
             guard let parentId = current.parentId else { throw CocoaError(.fileWriteNoPermission) }
@@ -164,10 +172,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                 // The contents changed on the server since this iPhone last had them (a rename or move there is not
                 // a change): the edit is kept as a conflicted copy next to it, and the server's version replaces the
                 // local one.
+                // A rename or move made with the same change is still applied below.
                 _ = try await API.shared.upload(parentId, name: conflictName(item.filename), file: newContents, keepBoth: true,
                                                 progress: { _, _ in })
-                return (try await Remote.item(item.itemIdentifier), true)
-            }
+                fetch = true
+            } else {
             do {
                 _ = try await API.shared.upload(parentId, name: current.name, file: newContents, progress: { _, _ in })
             } catch let e as APIError where e.status == 403 {
@@ -175,6 +184,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                 // back instead of failing for ever (which would pause the whole location).
                 filesLog.notice("Edit of read-only \(id) not saved: restoring the server's version")
                 return (try await Remote.item(item.itemIdentifier), true)
+            }
             }
         }
         var patch: [String: Any?] = [:]
@@ -187,7 +197,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
         if !patch.isEmpty { try await API.shared.sendJSON("PATCH", "/api/nodes/\(id)", patch) }
         // Dates, tags and other local metadata stay on the iPhone.
-        return (try await Remote.item(item.itemIdentifier), false)
+        return (try await Remote.item(item.itemIdentifier), fetch)
     }
 
     func deleteItem(identifier: NSFileProviderItemIdentifier, baseVersion version: NSFileProviderItemVersion,
