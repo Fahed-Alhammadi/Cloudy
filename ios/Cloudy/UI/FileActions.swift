@@ -94,7 +94,7 @@ final class FileActions {
             } catch is CancellationError {
             } catch let e as URLError where e.code == .cancelled {
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
             }
             // A download that was replaced by a newer one must not hide the newer one's progress.
             if taskId == me { downloading = nil }
@@ -118,7 +118,7 @@ final class FileActions {
             } catch is CancellationError {
             } catch let e as URLError where e.code == .cancelled {
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
             }
             if taskId == me { downloading = nil }
         }
@@ -207,7 +207,7 @@ final class FileActions {
                 try await work()
                 await changed()
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
             }
         }
     }
@@ -223,7 +223,7 @@ final class FileActions {
                 try await API.shared.setFavorite(node.id, on)
                 if on { starred += 1 }
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
                 if leaves { withAnimation { _ = gone.remove(node.id) } }
                 return
             }
@@ -243,7 +243,7 @@ final class FileActions {
         }
         let download = Offline.shared.pin(node)
         Task {
-            do { try await download.value } catch is CancellationError {} catch { self.error = errorText(error) }
+            do { try await download.value } catch is CancellationError {} catch { self.error = actionErrorText(error) }
         }
     }
 

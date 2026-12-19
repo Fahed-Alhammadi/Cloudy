@@ -140,7 +140,7 @@ struct TextFileView: View {
                 actions.canModify = { _ in false } // nor while the saved copy is showing
                 loadError = nil
             } else {
-                loadError = errorText(error)
+                loadError = actionErrorText(error) // a file deleted meanwhile: says so, and the list it came from reloads
             }
         }
     }

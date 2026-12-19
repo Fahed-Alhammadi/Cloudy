@@ -227,6 +227,12 @@ struct ShareeGroup: Codable, Hashable {
 struct ChangeEvent: Codable {
     var folders: [Int64]?
     var shares: Bool?
+    /// Not sent by the server: set for its `recent` event (2.12+), when the person opened a file on one of their
+    /// devices, so their Recent changed.
+    var recent: Bool?
+
+    /// Only Recent changed: no folder listing, share or file did.
+    var onlyRecent: Bool { recent == true && (folders ?? []).isEmpty && shares != true }
 }
 
 // MARK: - Local file names

@@ -8,6 +8,19 @@ extension Notification.Name {
     static let cloudyResync = Notification.Name("cloudyResync")
 }
 
+/// `errorText` for something the person did to a file or folder (open, send, share, rename…). When the Cloudy
+/// server says the item is not there (deleted, or no longer shared with them), the list it was picked from was out of
+/// date: every screen reloads its list, so the old row goes away. Not for loading a list itself: a list that reloads
+/// on its own 404 would ask again for ever.
+func actionErrorText(_ error: Error) -> String {
+    // The server's 404 for a file or folder ("Not found"); its other 404s are about something else (a person, a share).
+    if let e = error as? APIError, e.said, e.status == 404, e.message == "Not found" {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .cloudyResync, object: nil) }
+        return String(localized: "This item was deleted or is no longer shared with you.")
+    }
+    return errorText(error)
+}
+
 /// Live updates: one Server-Sent Events stream while the app is in the foreground. Screens listen for
 /// `.cloudyChange` and reload when their folder changed. Duplicate or early events just cause a reload.
 enum Live {
@@ -28,7 +41,7 @@ enum Live {
                     }
                 }) { ev in
                     DispatchQueue.main.async {
-                        tellFilesApp()
+                        if !ev.onlyRecent { tellFilesApp() } // a file opened elsewhere changes nothing in the Files app
                         NotificationCenter.default.post(name: .cloudyChange, object: ev)
                     }
                 }
@@ -79,7 +92,10 @@ enum FileCache {
 
     /// Returns a local copy, downloading it when missing. A file kept offline ("Available offline") opens from that
     /// copy when it is this version, and also when it is an older one but the server can't be reached.
-    static func fetch(_ node: FileNode) async throws -> URL {
+    static func fetch(_ listed: FileNode) async throws -> URL {
+        // Asked first: a list can be older than the server (a change it missed), and a copy here must not open a file
+        // that was deleted meanwhile, nor an older version of it. Without a connection the copies below still open.
+        let node = try await current(listed)
         if let kept = Offline.shared.localFile(node) { return kept }
         let dest = url(for: node)
         let fm = FileManager.default
@@ -113,6 +129,26 @@ enum FileCache {
             try? fm.removeItem(at: root.appendingPathComponent(dir))
         }
         return dest
+    }
+
+    /// The file or folder as the server has it now. One the server says is gone (deleted, or no longer shared with
+    /// this person) is its 404, which `actionErrorText` names and which makes the lists reload. Folders too: a folder
+    /// sent as ZIP is kept here by its id and version, and moving it to the trash does not change its version. Without
+    /// an answer from the server within 5 seconds (a home server out of reach, a server error): the listed one, so a
+    /// copy on the phone opens without the usual long wait.
+    static func current(_ node: FileNode) async throws -> FileNode {
+        do {
+            return try await withThrowingTaskGroup(of: FileNode?.self) { group in
+                group.addTask { try await API.shared.node(node.id).node }
+                group.addTask { try await Task.sleep(for: .seconds(5)); return nil }
+                defer { group.cancelAll() }
+                return try await group.next()! ?? node
+            }
+        } catch let e as APIError where e.status >= 500 {
+            return node
+        } catch where serverUnreachable(error) {
+            return node
+        }
     }
 
     static func clear() { try? FileManager.default.removeItem(at: root) }

@@ -78,8 +78,9 @@ private struct HomeView: View {
             actions.canModify = { $0.owner == nil || $0.owner == Session.shared.user?.id } // others' files: their folder isn't ours to change
             await load()
         }
-        // Any change may be a recent file or a favorite: reload, once for a burst of changes, and only while on screen.
-        .onLiveChangeWhileVisible { scheduleReload() }
+        // Any change may be a recent file or a favorite, and a file opened on another device moves up Recent: reload,
+        // once for a burst of changes, and only while on screen.
+        .onLiveChangeWhileVisible(recent: true) { scheduleReload() }
         .fileActions(actions)
         .selectionMode(actions, items: selectable, canModify: actions.canModify)
     }

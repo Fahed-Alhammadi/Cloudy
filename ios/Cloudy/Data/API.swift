@@ -652,6 +652,8 @@ final class API: @unchecked Sendable {
                 event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
                 if event == "change", let ev = try? decoder.decode(ChangeEvent.self, from: Data(line.dropFirst(5).utf8)) { onEvent(ev) }
+                // Server 2.12+: a file opened on one of the person's devices; only their Recent changed.
+                if event == "recent" { onEvent(ChangeEvent(folders: [], shares: false, recent: true)) }
                 event = ""
             }
         }

@@ -103,7 +103,7 @@ struct NodeListView: View {
             actions.reloadAfterPreview = kind == .recent // the file just opened moves to the top
             await load()
         }
-        .onLiveChange(shares: kind == .shared, any: kind != .shared) { Task { await load() } }
+        .onLiveChange(shares: kind == .shared, any: kind != .shared, recent: kind == .recent) { Task { await load() } }
         .fileActions(actions)
         .selectionMode(actions, items: shown, canModify: actions.canModify)
         .onChange(of: actions.selecting) { _, on in selecting.wrappedValue = on }
@@ -264,6 +264,9 @@ struct OutgoingView: View {
         }
         // Back from the sharing sheet: what changed there shows here.
         .onChange(of: actions.sharing) { _, open in if open == nil { Task { await load() } } }
+        // A shared file deleted, moved or unshared on another device: its row (and its link, which no longer works)
+        // goes away, instead of being copied or sent from here.
+        .onLiveChange(any: true) { Task { await load() } }
         .fileActions(actions)
         .sensoryFeedback(.success, trigger: copied) { _, new in new != nil }
         .confirmationDialog(Text("Stop sharing \"\(stopping?.node.name ?? "")\"?"),

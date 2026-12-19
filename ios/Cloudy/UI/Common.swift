@@ -450,10 +450,13 @@ struct ErrorState: View {
 
 extension View {
     /// Calls `action` when the server reports a change in one of `folders` (or in "shared with me" if `shares`),
-    /// and after the live-update stream reconnected (changes may have been missed meanwhile).
-    func onLiveChange(folders: Set<Int64> = [], shares: Bool = false, any: Bool = false, _ action: @escaping () -> Void) -> some View {
+    /// and after the live-update stream reconnected (changes may have been missed meanwhile). `any`: every change of
+    /// files or shares. `recent`: also when the person opened a file on another device (Recent changed, nothing else).
+    func onLiveChange(folders: Set<Int64> = [], shares: Bool = false, any: Bool = false, recent: Bool = false,
+                      _ action: @escaping () -> Void) -> some View {
         onReceive(NotificationCenter.default.publisher(for: .cloudyChange)) { note in
             guard let ev = note.object as? ChangeEvent else { return }
+            if ev.onlyRecent { if recent { action() }; return }
             if any || (shares && ev.shares == true) || !(folders.isDisjoint(with: ev.folders ?? [])) { action() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cloudyResync)) { _ in action() }
@@ -461,19 +464,20 @@ extension View {
 
     /// `onLiveChange(any: true)` for a tab's first screen: acts only while it is on screen. A change while it is hidden
     /// (another tab, or a screen pushed on top) makes it stale, and it acts once when it shows again.
-    func onLiveChangeWhileVisible(_ action: @escaping () -> Void) -> some View {
-        modifier(VisibleLiveChange(action: action))
+    func onLiveChangeWhileVisible(recent: Bool = false, _ action: @escaping () -> Void) -> some View {
+        modifier(VisibleLiveChange(recent: recent, action: action))
     }
 }
 
 private struct VisibleLiveChange: ViewModifier {
+    let recent: Bool
     let action: () -> Void
     @State private var visible = false
     @State private var stale = false
 
     func body(content: Content) -> some View {
         content
-            .onLiveChange(any: true) { if visible { action() } else { stale = true } }
+            .onLiveChange(any: true, recent: recent) { if visible { action() } else { stale = true } }
             .onAppear {
                 visible = true
                 if stale { stale = false; action() }

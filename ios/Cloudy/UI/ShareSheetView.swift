@@ -415,7 +415,7 @@ struct ShareSheetView: View {
     // MARK: actions
 
     private func load() async {
-        do { shares = try await API.shared.shares(node.id) } catch { self.error = errorText(error) }
+        do { shares = try await API.shared.shares(node.id) } catch { self.error = actionErrorText(error) }
     }
 
     private func switchLink(_ on: Bool) {
@@ -456,7 +456,7 @@ struct ShareSheetView: View {
                 withAnimation { draft = next }
                 if let fresh = try? await API.shared.me().sharing { rules = fresh } // the footer says the current rules
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
             }
             creating = false
         }
@@ -482,7 +482,7 @@ struct ShareSheetView: View {
                 let fresh = try await work()
                 if let i = shares?.firstIndex(where: { $0.id == id }) { shares?[i] = fresh }
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
                 await load()
             }
         }
@@ -494,7 +494,7 @@ struct ShareSheetView: View {
             do {
                 for id in ids { try await API.shared.deleteShare(id) }
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
             }
             await load()
         }
@@ -586,7 +586,7 @@ struct AddPeopleView: View {
                 await added()
                 dismiss()
             } catch {
-                self.error = errorText(error)
+                self.error = actionErrorText(error)
             }
             busy = false
         }
