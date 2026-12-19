@@ -113,6 +113,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------- Shared tab
@@ -193,6 +195,11 @@ private fun SharedLinks(nav: NavController) {
     // Again whenever a sharing sheet changed something (a link made, changed or deleted).
     val changed = SharingWork.changes.values.sum()
     LaunchedEffect(changed) { load() }
+    // A linked file deleted, moved or unshared on another device: its row (and its link, which no longer works) goes
+    // away, instead of being copied or sent from here.
+    LaunchedEffect(Unit) {
+        io.cloudy.app.data.Live.events.filter { it.folders.isNotEmpty() || it.shares }.collectLatest { delay(400); load() }
+    }
     var refreshing by remember { mutableStateOf(false) }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } }, modifier = Modifier.fillMaxSize()) {
         val list = links
@@ -315,7 +322,7 @@ object SharingWork {
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (generation != Services.session.generation) return@launch
-                systemToast(app, e.message ?: app.getString(R.string.failed))
+                systemToast(app, actionError(app, e))
             }
             busy?.remove(busyKey)
             changes.bump(node)
@@ -366,7 +373,7 @@ object SharingWork {
                 }
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            QuickLink.Failed(e.message ?: app.getString(R.string.failed))
+            QuickLink.Failed(actionError(app, e))
         }
     }.also { quick[node.id] = it }
 }
@@ -417,7 +424,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (mine == loads[0]) loadError = e.message ?: failed
+            if (mine == loads[0]) loadError = actionError(context, e)
         }
     }
     val changes = SharingWork.changes[node.id] ?: 0

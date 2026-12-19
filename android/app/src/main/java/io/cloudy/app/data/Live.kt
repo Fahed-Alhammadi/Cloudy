@@ -24,6 +24,9 @@ object Live {
     /** A stream was open before in this process (the screens shown since then may be out of date). */
     @Volatile private var connectedBefore = false
 
+    /** Every screen reloads its list once: something it shows may be out of date (an item turned out to be gone). */
+    fun resync() { _events.tryEmit(ChangeEvent(folders = listOf(ANY), shares = true)) }
+
     /** Whether [e] may concern the listing of [folderId]. */
     fun affects(e: ChangeEvent, folderId: Long) = folderId in e.folders || ANY in e.folders
 

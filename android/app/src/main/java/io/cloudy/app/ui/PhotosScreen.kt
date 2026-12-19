@@ -115,15 +115,15 @@ fun PhotosScreen(nav: NavController) {
         items = list; next = cursor
         PhotosCache.account = account; PhotosCache.items = list; PhotosCache.next = cursor
     }
-    /** The first page again: replaces what is shown (later pages are read again as the list is scrolled). */
+    /**
+     * The list again from the top, as many as are shown (up to 500, the server's most per page; the rest is read
+     * again as the list is scrolled), so a picture deleted anywhere in it goes away. (The pages below the first were
+     * kept as they were: a picture deleted there stayed, and opened nothing.)
+     */
     suspend fun loadFirst() {
         try {
-            val page = Services.api.photos(limit = PAGE)
-            // Keep the pages already read below the first one, when the first page still ends where it did.
-            val old = items.orEmpty()
-            val tail = if (page.next != null && old.size > PAGE) old.drop(PAGE).filter { o -> page.items.none { it.id == o.id } } else emptyList()
-            if (tail.isNotEmpty() && old.getOrNull(PAGE - 1)?.id == page.items.lastOrNull()?.id) keep(page.items + tail, next)
-            else keep(page.items, page.next)
+            val page = Services.api.photos(limit = items.orEmpty().size.coerceIn(PAGE, 500))
+            keep(page.items, page.next)
             error = null; unsupported = false
         } catch (e: Exception) {
             if (e is CancellationException) throw e

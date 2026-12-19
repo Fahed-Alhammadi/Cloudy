@@ -244,6 +244,21 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
 /** A short message: a snackbar while the app is on screen, else a system toast (see [Snacks]). */
 fun toast(context: Context, msg: String) = Snacks.show(context, msg)
 
+/**
+ * The message for something the person did to a file or folder (open, send, share, rename…). When the Cloudy server
+ * says the item is not there (deleted, or no longer shared with them), the list it was picked from was out of date:
+ * every screen reloads its list ([Live.resync]), so the old row goes away. Not for loading a list itself: a list that
+ * reloads on its own 404 would ask again for ever.
+ */
+fun actionError(context: Context, e: Throwable): String {
+    // The server's 404 for a file or folder ("Not found"); its other 404s are about something else (a person, a share).
+    if (e is io.cloudy.app.data.ApiException && e.said && e.status == 404 && e.message == "Not found") {
+        io.cloudy.app.data.Live.resync()
+        return context.getString(R.string.item_gone)
+    }
+    return e.message ?: context.getString(R.string.failed)
+}
+
 fun shareText(context: Context, text: String) {
     val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
     context.startActivity(Intent.createChooser(send, null))

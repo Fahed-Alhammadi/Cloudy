@@ -120,7 +120,8 @@ fun HomeScreen(nav: NavController) {
         }
     }
     LaunchedEffect(Unit) { load() }
-    LaunchedEffect(Unit) { Live.events.filter { it.folders.isNotEmpty() || it.shares }.collectLatest { delay(400); load() } }
+    // Also when a file was opened on another device: it moved to the top of Recent there.
+    LaunchedEffect(Unit) { Live.events.filter { it.folders.isNotEmpty() || it.shares || it.recent }.collectLatest { delay(400); load() } }
     // A star set or removed in the app (the server sends no live update for it).
     LaunchedEffect(Unit) { ListCache.stars.drop(1).collectLatest { load() } }
     val reload: () -> Unit = { scope.launch { load() } }

@@ -740,8 +740,30 @@ private fun walkTree(context: Context, tree: Uri): PickedTree {
     return PickedTree(folders, files)
 }
 
+/**
+ * The file as the server has it now: a list can be older than the server (a change it missed), and a copy on the
+ * device must not open a file that was deleted meanwhile, nor an older version of it. A file the server says is gone
+ * throws its 404 ([actionError] names it). Without an answer from the server within 5 seconds (a home server out of
+ * reach, a server error, a Wi-Fi sign-in page): the listed file, so a copy on the phone opens without a long wait.
+ * Folders are not asked.
+ */
+internal suspend fun currentNode(node: FileNode): FileNode {
+    if (node.isDir) return node
+    return try {
+        kotlinx.coroutines.withTimeoutOrNull(5_000) { Services.api.node(node.id).node } ?: node
+    } catch (e: io.cloudy.app.data.ApiException) {
+        if (e.said && e.status < 500) throw e
+        node
+    } catch (_: java.io.IOException) {
+        node
+    } catch (_: IllegalArgumentException) {
+        node // not the server's JSON (kotlinx's SerializationException): something else answered at that address
+    }
+}
+
 /** The file on the device for handing to another app: the offline copy, or a download into the cache. */
-internal suspend fun localCopy(context: Context, node: FileNode): Uri {
+internal suspend fun localCopy(context: Context, listed: FileNode): Uri {
+    val node = currentNode(listed)
     val offline = withContext(Dispatchers.IO) { Services.offline.localFile(node) }
     val file = offline ?: File(context.cacheDir, "open/${node.id}-${SafeName.etag(node.etag)}/${SafeName.segment(node.name)}").also {
         if (!withContext(Dispatchers.IO) { it.exists() }) {
@@ -1129,7 +1151,7 @@ fun NodeList(
     val onSend = {
         val files = selected.filter { !it.isDir }
         if (files.isEmpty()) toast(context, context.getString(R.string.send_files_only))
-        else scope.launch { runCatching { sendManyToApp(context, files) }.onFailure { if (it !is kotlinx.coroutines.CancellationException) toast(context, it.message ?: context.getString(R.string.failed)) } }
+        else scope.launch { runCatching { sendManyToApp(context, files) }.onFailure { if (it !is kotlinx.coroutines.CancellationException) toast(context, actionError(context, it)) } }
         Unit
     }
     val onFavorite = { bulkAct(selected.filter { !it.favorite }) { star(it, true) } }
@@ -1310,7 +1332,7 @@ fun NodeActions(
         Services.appScope.launch {
             try { block(); done?.invoke() } catch (e: Exception) {
                 if (leave) onLeaving(false)
-                toast(app, e.message ?: app.getString(R.string.failed))
+                toast(app, actionError(app, e))
             }
             reload()
         }
@@ -1334,8 +1356,8 @@ fun NodeActions(
                 SheetAction(stringResource(R.string.copy_public_link), Icons.Outlined.Link) { dialog = "copylink" }
             }
             SheetAction(stringResource(if (node.isDir) R.string.download_zip else R.string.download), Icons.Outlined.Download) { saveAs.launch(node.name + if (node.isDir) ".zip" else "") }
-            if (!node.isDir) SheetAction(stringResource(R.string.send_to), Icons.AutoMirrored.Outlined.Send) { onClose(); scope.launch { runCatching { sendToApp(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: failed) } } }
-            if (!node.isDir) SheetAction(stringResource(R.string.open_with), Icons.AutoMirrored.Outlined.OpenInNew) { onClose(); scope.launch { runCatching { openExternally(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: failed) } } }
+            if (!node.isDir) SheetAction(stringResource(R.string.send_to), Icons.AutoMirrored.Outlined.Send) { onClose(); scope.launch { runCatching { sendToApp(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, actionError(context, it)) } } }
+            if (!node.isDir) SheetAction(stringResource(R.string.open_with), Icons.AutoMirrored.Outlined.OpenInNew) { onClose(); scope.launch { runCatching { openExternally(context, node) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, actionError(context, it)) } } }
             if (Services.offline.isPinned(node.id)) SheetAction(stringResource(R.string.remove_offline), Icons.Outlined.CloudOff) { act { Services.offline.unpin(node.id) } }
             else SheetAction(stringResource(R.string.make_offline), Icons.Outlined.DownloadForOffline) { act { Services.offline.pin(node); toast(app, app.getString(R.string.available_offline)) } }
             SheetAction(stringResource(if (node.favorite) R.string.remove_favorite else R.string.add_favorite), if (node.favorite) Icons.Filled.Star else Icons.Outlined.StarOutline) {
@@ -1521,10 +1543,24 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
                 }.mapNotNull { it.node }.distinctBy { it.id }
                 "offline" -> coroutineScope {
                     Services.offline.ready()
+                    var gone = false
                     Services.offline.pinned.map { id ->
-                        // Without a connection: as last seen online. Folders used to drop out of the list (only files were known).
-                        async { runCatching { Services.api.node(id).node }.getOrNull() ?: withContext(Dispatchers.IO) { Services.offline.savedItem(id) } }
-                    }.awaitAll().filterNotNull()
+                        async {
+                            try {
+                                Services.api.node(id).node
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // Deleted on the server (its own 404): not shown as if it were still there. The sync
+                                // below removes the copy once it has made sure this server is the account's.
+                                if (e is io.cloudy.app.data.ApiException && e.said && e.status == 404) { gone = true; null }
+                                // Without a connection: as last seen online. Folders used to drop out of the list (only files were known).
+                                else withContext(Dispatchers.IO) { Services.offline.savedItem(id) }
+                            }
+                        }
+                    }.awaitAll().filterNotNull().also {
+                        if (gone) Services.appScope.launch { runCatching { Services.offline.sync() } }
+                    }
                 }
                 else -> emptyList()
             }.also { ListCache.putList(kind, it) }
@@ -1536,7 +1572,8 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
     val pins = if (kind == "offline") Services.offline.pinnedNow else null
     LaunchedEffect(kind, pins) { load() }
     LaunchedEffect(kind) {
-        if (kind != "offline") Live.events.filter { it.folders.isNotEmpty() || it.shares }.collectLatest { delay(400); load() }
+        // Recent also when a file was opened on another device (it moved to the top there).
+        if (kind != "offline") Live.events.filter { it.folders.isNotEmpty() || it.shares || (kind == "recent" && it.recent) }.collectLatest { delay(400); load() }
     }
     // A star set or removed in the app (the server sends no live update for it); the first value is the count as it is now.
     LaunchedEffect(kind) { if (kind == "favorites") ListCache.stars.drop(1).collectLatest { load() } }

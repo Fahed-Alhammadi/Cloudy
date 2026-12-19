@@ -132,9 +132,11 @@ fun PreviewScreen(nav: NavController, id: Long) {
                 }
             }
             .onFailure { e ->
-                // No connection: open the downloaded copy of an "available offline" file, read-only.
-                val saved = withContext(Dispatchers.IO) { Services.offline.ready(); Services.offline.savedNode(id) }
-                if (saved == null) error = e.message else { node = saved; toast(context, context.getString(R.string.offline_saved_copy)) }
+                // No connection: open the downloaded copy of an "available offline" file, read-only. Not a file the
+                // server says is gone (deleted, or no longer shared): it said so, and the list it came from reloads.
+                val gone = e is io.cloudy.app.data.ApiException && e.said && e.status == 404
+                val saved = if (gone) null else withContext(Dispatchers.IO) { Services.offline.ready(); Services.offline.savedNode(id) }
+                if (saved == null) error = actionError(context, e) else { node = saved; toast(context, context.getString(R.string.offline_saved_copy)) }
             }
     }
 
@@ -162,7 +164,7 @@ fun PreviewScreen(nav: NavController, id: Long) {
                         FileTile(n, 88.dp)
                         Text(n.name, style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
                         Text(formatSize(n.size), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                        Button(colors = cloudyButtonColors(), onClick = { scope.launch { runCatching { openExternally(context, n) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, it.message ?: context.getString(R.string.failed)) } } },
+                        Button(colors = cloudyButtonColors(), onClick = { scope.launch { runCatching { openExternally(context, n) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, actionError(context, it)) } } },
                             modifier = Modifier.padding(top = 16.dp)) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null); Text("  " + stringResource(R.string.open_with))
                         }
@@ -197,7 +199,7 @@ private fun ZoomableImage(n: FileNode) {
         scale = (scale * zoom).coerceIn(1f, 6f)
         offset = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
     }
-    val model: Any = Services.offline.localFile(n) ?: Services.api.downloadUrl(n.id, inline = true)
+    val model: Any = Services.offline.localFile(n) ?: Services.api.downloadUrl(n.id, inline = true, version = n.etag)
     Box(Modifier.fillMaxSize().background(Color.Black).transformable(state)) {
         AsyncImage(model = model, contentDescription = n.name, contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))

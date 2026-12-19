@@ -251,7 +251,14 @@ class Api(private val session: Session) {
     suspend fun removeAvatar() { send("DELETE", "/api/me/avatar") }
 
     // ---------------------------------------------------------------- transfer
-    fun downloadUrl(id: Long, inline: Boolean = false) = url("/api/nodes/$id/download" + if (inline) "?inline" else "")
+    /**
+     * [version]: the file's etag, for addresses that are cached (Coil keeps pictures by address): a new version of the
+     * file then has a new address, instead of showing the old picture. The server ignores it.
+     */
+    fun downloadUrl(id: Long, inline: Boolean = false, version: String? = null) = url(
+        "/api/nodes/$id/download" + (if (inline) "?inline" else "") +
+            (version?.let { (if (inline) "&" else "?") + "v=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""),
+    )
 
     /**
      * A small WebP preview of a picture or PDF (server 1.19+, [User.thumbnails]; 404 when the file has none). The etag
@@ -349,6 +356,8 @@ class Api(private val session: Session) {
                 when {
                     line.isEmpty() -> {
                         if (event == "change" && data.isNotEmpty()) runCatching { onEvent(json.decodeFromString<ChangeEvent>(data.toString())) }
+                        // Server 2.12+: a file opened on one of the person's devices; only their Recent changed.
+                        if (event == "recent") onEvent(ChangeEvent(recent = true))
                         event = ""
                         data.clear()
                     }

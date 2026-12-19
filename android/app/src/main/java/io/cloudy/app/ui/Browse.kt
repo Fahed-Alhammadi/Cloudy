@@ -157,7 +157,7 @@ fun rememberPicture(node: FileNode): PictureSource {
     val model: Any? = when {
         local != null -> local
         stage == 0 -> Services.api.thumbUrl(node)
-        stage == 1 && isImage -> Services.api.downloadUrl(node.id, inline = true)
+        stage == 1 && isImage -> Services.api.downloadUrl(node.id, inline = true, version = node.etag)
         else -> null
     }
     return PictureSource(model) { if (local == null) stage = if (stage == 0 && isImage) 1 else 2 }

@@ -173,7 +173,12 @@ data class ShareeGroup(val id: String)
 
 /** Live update from `GET /api/events`: folders whose listing changed; `shares` = shared-with-me changed. */
 @Serializable
-data class ChangeEvent(val folders: List<Long> = emptyList(), val shares: Boolean = false)
+data class ChangeEvent(
+    val folders: List<Long> = emptyList(),
+    val shares: Boolean = false,
+    /** Not sent by the server: set for its `recent` event (2.12+), when the person opened a file on one of their devices. */
+    val recent: Boolean = false,
+)
 
 /** `GET /api/office`: extensions the server can show as PDF previews (`/api/nodes/{id}/preview`). */
 @Serializable
