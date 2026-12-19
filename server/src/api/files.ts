@@ -17,6 +17,7 @@ import { canonicalTimeZone } from '../timezones.ts';
 import { sendNodeFile, sendBlob, sendZip, sendItemsZip } from '../download.ts';
 import { sendThumbnail } from '../thumbs.ts';
 import { sharingPolicy } from '../policy.ts';
+import { recentChanged } from '../events.ts';
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
 type Wrap = (h: Authed) => (ctx: Ctx) => Promise<void>;
@@ -319,7 +320,11 @@ export function registerFiles(r: Router, authed: Wrap) {
   // and backups download files without calling this, so they never fill Recent. Folders are not remembered.
   r.post('/api/nodes/:id/opened', authed(async ({ res, params }, user) => {
     const { node } = await F.requireAccess(user.id, params.id, 'read');
-    if (!node.is_dir) await F.noteOpened(user.id, node.id);
+    if (!node.is_dir) {
+      await F.noteOpened(user.id, node.id);
+      // The person's other devices (and other tabs) show the file at the top of Recent too, not only after a reload.
+      recentChanged(user.id);
+    }
     noContent(res);
   }));
   r.get('/api/favorites', authed(async ({ res }, user) => json(res, await F.toJson(await F.favoriteNodes(user.id), user.id))));

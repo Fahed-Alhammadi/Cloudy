@@ -59,6 +59,10 @@ function startLiveUpdates() {
     if (affectsView(ev)) scheduleRefresh(liveDelay());
     if (ev.folders.length) refreshUsageSoon();
   });
+  // A file opened on another device (or in another tab) moved to the top of Recent (server 2.12+).
+  source.addEventListener('recent', () => {
+    if (ctx.me && ['home', 'recent'].includes(currentView().view)) scheduleRefresh(liveDelay());
+  });
   source.addEventListener('open', () => {
     reconnectDelay = 5000;
     // Back after a gap (a lost connection, or the tab was in the background): file lists may have missed changes and

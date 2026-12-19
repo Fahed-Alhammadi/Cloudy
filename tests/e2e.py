@@ -1218,9 +1218,13 @@ def listen(client, sink):
         try:
             r = client.op.open(urllib.request.Request(BASE + '/api/events', headers={'Accept': 'text/event-stream'}), timeout=30)
             sink.append('open')
+            name = ''
             for raw in r:
                 line = raw.decode().strip()
-                if line.startswith('data:'): sink.append(json.loads(line[5:]))
+                if line.startswith('event:'): name = line[6:].strip()
+                elif line.startswith('data:'):
+                    data = json.loads(line[5:])
+                    sink.append(data if name == 'change' else {'event': name, **data})
         except Exception:
             pass
     threading.Thread(target=run, daemon=True).start()
@@ -1233,12 +1237,17 @@ listen(bobc, bob_events)
 listen(admin, admin_events)
 check('event stream opens', wait_for(lambda: 'open' in bob_events and 'open' in admin_events))
 time.sleep(0.5)
-admin.req('POST', f"/api/nodes/{live['id']}/files", {'name': 'new.txt', 'content': 'hi'})
+s, live_file = admin.req('POST', f"/api/nodes/{live['id']}/files", {'name': 'new.txt', 'content': 'hi'})
 admin.req('POST', f"/api/nodes/{private['id']}/files", {'name': 'secret.txt', 'content': 'hi'})
-has = lambda evs, fid: any(isinstance(e, dict) and fid in e['folders'] for e in evs)
+has = lambda evs, fid: any(isinstance(e, dict) and fid in e.get('folders', []) for e in evs)
 check('owner gets live update', wait_for(lambda: has(admin_events, live['id']) and has(admin_events, private['id'])))
 check('sharee gets live update for shared folder', wait_for(lambda: has(bob_events, live['id'])), bob_events)
 check('sharee gets no update for private folder', not has(bob_events, private['id']), bob_events)
+# 2.12: opening a file tells the person's other devices that their Recent changed (an event of its own name, which
+# older apps and desktop syncs ignore), and nobody else.
+recent_ev = lambda evs: any(isinstance(e, dict) and e.get('event') == 'recent' for e in evs)
+check('opening a file: live update for the opener only', bobc.req('POST', f"/api/nodes/{live_file['id']}/opened")[0] == 204
+      and wait_for(lambda: recent_ev(bob_events)) and not recent_ev(admin_events), bob_events)
 s, _ = Client().req('GET', '/api/events')
 check('event stream needs login', s == 401)
 
@@ -1649,8 +1658,13 @@ check('changing the rule is a security event', any(e['kind'] == 'admin.security'
 # Sign-ins and refused sign-ins are recorded; the export never has the password. (After the two-step part: in CI the
 # browser tests and this run share one server, and this refused sign-in can be the one that pauses this address.)
 s0, _ = Client().req('POST', '/api/login', {'user': bob, 'password': 'not-bobs-password-zz9'})
-s, ev = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1')
-kinds = [e['kind'] for e in ev['events']]
+# Events are written in the background after the answer is sent: give the row a moment to land.
+for _ in range(30):
+    s, ev = bossc.req('GET', f'/api/admin/events?kind=signin&user={bob}&days=1')
+    kinds = [e['kind'] for e in ev['events']]
+    if s0 == 429 or 'signin.failed' in kinds:
+        break
+    time.sleep(0.1)
 if s0 == 429:
     # This run's earlier wrong guesses (and the browser tests' in CI) already paused this address: the refusal comes
     # before the password is checked, and the pause itself is what was recorded.

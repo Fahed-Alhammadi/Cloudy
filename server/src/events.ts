@@ -62,6 +62,15 @@ function send(userId: string, ev: ChangeEvent): void {
   for (const res of clients.get(userId) ?? []) write(res, data);
 }
 
+/**
+ * Tells every open stream of this person that their Recent changed: they opened a file on one of their devices (not a
+ * change of files, so no trigger sees it). Server 2.12+. Its own event name, `recent`, not `change`: the apps and
+ * desktop syncs released before it act on every `change` (a sync pass, every list reloaded), and ignore other names.
+ */
+export function recentChanged(userId: string): void {
+  for (const res of clients.get(userId) ?? []) write(res, 'event: recent\ndata: {}\n\n');
+}
+
 // ---------------------------------------------------------------- batching and recipients
 
 let pendingFolders = new Map<number, string>(); // folder id -> owner (owner is known even after a purge)

@@ -1018,6 +1018,10 @@ console.log('== photos and the New button');
   await page.keyboard.press('Escape'); await sleep(300);
   await page.goto(`${BASE}/recent`); await page.waitForSelector('.files-view .file-row');
   check('the file just opened is at the top of Recent', /May trip\.jpg/.test(await page.locator('.files-view .file-row').first().innerText()));
+  // 2.12: a file opened on another device moves to the top of this Recent at once (live update, no reload).
+  const second = (await api('GET', '/api/recent')).body[1];
+  await api('POST', `/api/nodes/${second.id}/opened`);
+  check('a file opened elsewhere moves to the top of an open Recent', await page.waitForFunction((name) => document.querySelector('.files-view .file-row')?.innerText.includes(name), second.name, { timeout: 5000 }).then(() => true, () => false), second.name);
   await page.goto(`${BASE}/photos`); await page.waitForSelector('.photos-view');
   await page.locator('.seg.text button', { hasText: 'Videos' }).click();
   await page.waitForFunction(() => document.querySelector('.seg.text button[aria-pressed="true"]')?.textContent === 'Videos');
