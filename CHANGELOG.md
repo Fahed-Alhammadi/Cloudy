@@ -11,6 +11,18 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.12.0 (2026-12-20)
+
+**Recent stays the same on all your devices.** Nothing to do before updating with Docker.
+
+- Opening a file on one device now moves it to the top of Recent on your other devices and browser tabs right
+  away. Before, they showed the old order until something else changed or the page was reloaded. The event has its
+  own name (`recent`), so older apps and desktop syncs ignore it.
+- The web app's Home and Recent reload when that happens.
+- The new Android 1.31 and iPhone 1.29 apps ask the server before opening or sending a copy kept on the phone. A
+  file deleted on another device can no longer be opened, sent or shared from an old Recent, Favorites or Links
+  list: the app says it was deleted and the list reloads.
+
 ## 2.11.0 (2026-12-18)
 
 **Fixes from a full review of the server and web app.** Nothing to do before updating with Docker, unless a script

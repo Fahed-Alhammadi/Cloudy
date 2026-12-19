@@ -1,4 +1,4 @@
-• Fixed a crash after swiping "Delete forever" in Deleted files, or "Revoke" in Signed-in Devices, and then tapping Cancel.
-• Sharing a folder to Cloudy: a file the server refuses no longer stops the upload. The other files still go, and the refused ones are listed at the end.
-• With App lock on, the Cloudy location in the Files app no longer shows your files without Face ID.
-• The Files app keeps a rename made together with an edit, and finds a file whose upload answer was lost more reliably.
+• Recent shows the same files on all your devices: a file you open elsewhere moves to the top here too (server 2.12).
+• A file deleted on another device can no longer be opened, sent or shared from an old list. Cloudy says it was deleted and the list updates.
+• Shared links and the files you shared update on their own.
+• A copy kept on your iPhone still opens at once when the server can't be reached.

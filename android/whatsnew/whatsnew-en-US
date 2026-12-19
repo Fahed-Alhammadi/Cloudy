@@ -1,3 +1,4 @@
-• Photo backup is more reliable: after signing in to another server it backs up all your photos there, a deleted upload folder or a Wi-Fi sign-in page no longer marks photos as failed for a day, and a photo never replaces another file of the same name.
-• "Copy public link" no longer copies a link that has expired.
-• Saving the same file twice in a row works.
+• Recent shows the same files on all your devices: a file you open elsewhere moves to the top here too (server 2.12).
+• A file deleted on another device can no longer be opened, sent or shared from an old list. Cloudy says it was deleted and the list updates.
+• Photos and Available offline drop items deleted elsewhere, and Shared links update on their own.
+• Signing out also clears pictures and copies kept on the phone.
