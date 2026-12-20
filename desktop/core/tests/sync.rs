@@ -2756,3 +2756,68 @@ async fn an_excluded_folder_renamed_on_the_server_stays_out() {
     top.sort();
     assert_eq!(top, vec!["Archive", "Proj", "Videos 2025"]);
 }
+
+/// Windows: a file a program holds open so that nobody may change it (Excel, Word) is left alone, said to be in use,
+/// and not downloaded again on every pass; once the program lets go, the server's version comes down.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_held_open_by_another_program_is_left_alone_until_it_is_closed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_g, c) = server!();
+    let Setup { a, b, .. } = setup(&c, "locked", SetupOpts::default()).await;
+    write(a.p("Budget.xlsx"), "version one");
+    a.sync().await;
+    b.sync().await;
+    assert_eq!(read(b.p("Budget.xlsx")), "version one");
+    // Opened the way Excel opens a workbook: others may read it, nobody may write or delete it.
+    const FILE_SHARE_READ: u32 = 1;
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(b.p("Budget.xlsx"))
+        .unwrap();
+    write(a.p("Budget.xlsx"), "version two, saved on another computer");
+    a.sync().await;
+    // Every download b starts, counted.
+    let fetched = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = fetched.clone();
+    b.engine.api.hooks.write().unwrap().download =
+        Some(Arc::new(move |api, id, to, cancel, progress| {
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move { api.download_direct(id, &to, cancel, progress).await })
+        }));
+    b.sync().await;
+    b.sync().await;
+    b.sync().await;
+    assert_eq!(
+        read(b.p("Budget.xlsx")),
+        "version one",
+        "the open file was changed"
+    );
+    assert_eq!(
+        fetched.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the file was downloaded while it was open"
+    );
+    assert!(
+        b.engine.problems().iter().any(
+            |p| p.path == "Budget.xlsx" && p.message == "The file is in use by another program"
+        ),
+        "not reported as in use: {:?}",
+        b.engine.problems()
+    );
+    drop(held);
+    b.sync().await;
+    assert_eq!(
+        read(b.p("Budget.xlsx")),
+        "version two, saved on another computer"
+    );
+    assert!(
+        !b.engine.problems().iter().any(|p| p.path == "Budget.xlsx"),
+        "the problem stayed after the file was closed"
+    );
+    // Nothing changed on the server while the file was open.
+    let st = a.state();
+    assert_eq!(names(&c.api, st.root_id).await, vec!["Budget.xlsx"]);
+}
