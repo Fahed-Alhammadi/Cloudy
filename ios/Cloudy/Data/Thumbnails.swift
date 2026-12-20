@@ -50,7 +50,7 @@ actor Thumbnails {
             }
             guard let img else { return nil }
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? img.jpegData(compressionQuality: 0.8)?.write(to: file)
+            try? (Self.hasAlpha(img) ? img.pngData() : img.jpegData(compressionQuality: 0.8))?.write(to: file)
             return img
         }
         loading[loadKey] = task
@@ -70,5 +70,14 @@ actor Thumbnails {
     func clear() {
         memory.removeAllObjects()
         try? FileManager.default.removeItem(at: dir)
+    }
+
+}
+
+extension Thumbnails {
+    /// Whether the picture has see-through parts (JPEG has no transparency: they would turn black on disk).
+    nonisolated static func hasAlpha(_ img: UIImage) -> Bool {
+        guard let a = img.cgImage?.alphaInfo else { return false }
+        return ![.none, .noneSkipFirst, .noneSkipLast].contains(a)
     }
 }

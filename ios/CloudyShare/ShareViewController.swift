@@ -99,22 +99,51 @@ final class ShareViewController: UIViewController {
                 guard let src else { continue }
                 // The sharing app's name for it, except for an address (its "name" is then the words "file URL").
                 let given = linked ? nil : provider.suggestedName.flatMap { $0.isEmpty ? nil : $0 }
+                let original = linked ? nil : await originalName(of: provider)
                 if isFolder(src) {
                     addFolder(src, name: safeFileName(given ?? src.lastPathComponent, fallback: String(localized: "Folder")),
                               items: &out, folders: &folders)
                 } else {
                     // Also a folder some app sent as a .zip: uploaded as that file.
-                    add(src, name: given, used: &used, to: &out)
+                    add(src, name: Self.fileName(given: given, original: original, copy: src.lastPathComponent), used: &used, to: &out)
                 }
             }
         }
         return (out, folders)
     }
 
-    /// A shared file at the top: the sharing app chooses the name, kept to one path component inside `work`.
-    private func add(_ src: URL, name given: String?, used: inout Set<String>, to out: inout [SharedItem]) {
-        var name = safeFileName(given ?? src.lastPathComponent)
-        if !name.contains("."), let ext = src.pathExtension.isEmpty ? nil : src.pathExtension { name += ".\(ext)" }
+    /// The name a shared file is uploaded under. The system's copy is named after the type it was asked for, not after
+    /// the file: "nginx.conf" shared as plain text came as "nginx.conf.txt", a Files item even as "Configuration.conf"
+    /// or ".com.apple.Foundation.NSItemProvider.XXXX.conf". So, in this order: the sharing app's name when it has an
+    /// extension; the file's own name (its address, which Files gives), with the app's name in front when it has one;
+    /// the app's name with the copy's extension; the copy's name only when nothing else is known.
+    nonisolated static func fileName(given: String?, original: String?, copy: String) -> String {
+        func ext(_ n: String) -> String { (n as NSString).pathExtension }
+        let copy = copy.hasPrefix(".com.apple.") ? "" : copy
+        if let g = given, !ext(g).isEmpty { return g }
+        if let o = original {
+            guard let g = given else { return o }
+            return ext(o).isEmpty ? g : "\(g).\(ext(o))"
+        }
+        if let g = given { return ext(copy).isEmpty ? g : "\(g).\(ext(copy))" }
+        return copy.isEmpty ? String(localized: "File") : copy
+    }
+
+    /// The shared file's own name, from its address when the sharing app hands one over (Files does).
+    private func originalName(of provider: NSItemProvider) async -> String? {
+        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return nil }
+        return await withCheckedContinuation { cont in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { item, _ in
+                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                let name = url.flatMap { $0.isFileURL ? $0.lastPathComponent : nil }
+                cont.resume(returning: name.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 })
+            }
+        }
+    }
+
+    /// A shared file at the top, under `name` (see `fileName`), kept to one path component inside `work`.
+    private func add(_ src: URL, name: String, used: inout Set<String>, to out: inout [SharedItem]) {
+        let name = safeFileName(name)
         var candidate = name, n = 2
         while used.contains(candidate.lowercased()) {
             let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension

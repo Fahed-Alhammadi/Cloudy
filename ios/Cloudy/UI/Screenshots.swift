@@ -1,5 +1,6 @@
 #if DEBUG
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 /// Debug builds only: opens a screen from the launch environment so App Store screenshots can be taken without
@@ -130,8 +131,20 @@ enum Screenshots {
     @MainActor static func shareTest() {
         guard let spec = env["CLOUDY_SHARE_TEST"] else { return }
         let tmp = FileManager.default.temporaryDirectory
-        let urls: [URL]
-        if spec == "folder" {
+        let urls: [Any]
+        if spec == "names" {
+            // A ".conf" file shared as a file (like Files), and a ".log" that an app hands over only as plain text with
+            // its address: both must arrive under their own names, not "….txt".
+            let conf = tmp.appendingPathComponent("nginx.conf"), log = tmp.appendingPathComponent("server.log")
+            try? "server { listen 80; }".write(to: conf, atomically: true, encoding: .utf8)
+            try? "started".write(to: log, atomically: true, encoding: .utf8)
+            let text = NSItemProvider()
+            text.registerFileRepresentation(forTypeIdentifier: UTType.plainText.identifier, fileOptions: [], visibility: .all) { done in
+                done(log, false, nil); return nil
+            }
+            text.registerItem(forTypeIdentifier: UTType.fileURL.identifier) { done, _, _ in done?(log as NSURL, nil) }
+            urls = [conf, text]
+        } else if spec == "folder" {
             let root = tmp.appendingPathComponent("Trip 2026")
             try? FileManager.default.removeItem(at: root)
             for (path, text) in [("notes.txt", "packing list"), ("Day 1/plan.txt", "museum"), ("Day 1/Photos/a.txt", "photo a"),

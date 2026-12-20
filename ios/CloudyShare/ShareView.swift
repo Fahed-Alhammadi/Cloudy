@@ -214,6 +214,9 @@ struct ShareView: View {
                 // The remembered folder was deleted (or belongs to another account): pick again.
                 folder = Folder(id: 0, name: String(localized: "Files"))
                 folder.remember()
+                // The folders made inside it went with it: the next Upload makes them again, with all their files.
+                made = [:]
+                uploaded.subtract(items.filter { $0.root != nil }.map(\.id))
                 self.error = String(localized: "The folder no longer exists. Choose another one.")
             } catch {
                 self.error = errorText(error)

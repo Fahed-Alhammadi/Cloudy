@@ -27,6 +27,7 @@ final class FileActions {
     func forget(_ ids: Set<Int64>) {
         guard !ids.isEmpty else { return }
         gone.subtract(ids)
+        outOfRecent.subtract(ids)
         confirmed.subtract(ids)
     }
     var leaving: FileNode?
@@ -223,9 +224,10 @@ final class FileActions {
                     self.error = String(localized: "\(failed.count) failed")
                 }
             }
-            // The list read after the server's answer no longer has them; only then may they be forgotten here.
+            // Forgotten here only when a list asked for after the server's answer arrives (see `confirmed`): a reload
+            // that failed kept the old list, and the rows came back.
+            confirmed.formUnion(ids.subtracting(failed))
             await changed()
-            outOfRecent.subtract(ids.subtracting(failed))
         }
     }
 

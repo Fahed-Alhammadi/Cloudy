@@ -71,7 +71,8 @@ struct AddMenu: ViewModifier {
                 actions.run { _ = try await API.shared.mkdir(folder, name) }
             }
             .textPrompt("New text file", isPresented: $newText, text: $newName, action: "Create") { name in
-                let file = name.contains(".") ? name : name + ".txt"
+                let ext = (name as NSString).pathExtension
+                let file = !ext.isEmpty && ext.count <= 10 && !ext.contains(" ") ? name : name + ".txt"
                 actions.run { openText = try await API.shared.createTextFile(folder, file) }
             }
             .navigationDestination(item: $openText) { TextFileView(node: $0) }
@@ -139,7 +140,11 @@ struct AddMenu: ViewModifier {
             do {
                 guard let picked = try await item.loadTransferable(type: PickedFile.self) else { continue }
                 let ext = picked.url.pathExtension.isEmpty ? (item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg") : picked.url.pathExtension
-                let name = "IMG_\(stamp)" + (items.count > 1 ? "_\(i + 1)" : "") + ".\(ext.lowercased())"
+                // The photo's own name, as Camera Backup and Android keep it. A temporary or unnamed copy (an id as its
+                // name) gets the date instead; a name taken in the folder becomes "name (2)" on the server.
+                let own = picked.url.deletingPathExtension().lastPathComponent
+                let anonymous = own.isEmpty || UUID(uuidString: own) != nil || own.hasPrefix(".")
+                let name = anonymous ? "IMG_\(stamp)" + (items.count > 1 ? "_\(i + 1)" : "") + ".\(ext.lowercased())" : picked.url.lastPathComponent
                 uploads.start(picked.url, name: name, parentId: folder)
             } catch {
                 actions.error = errorText(error)

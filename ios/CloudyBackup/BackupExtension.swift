@@ -181,7 +181,7 @@ private struct Pass {
             let job = finished.object(at: i)
             all.append(job)
             guard let key = key(of: job), ours(job, key) else { continue }
-            if job.state == .succeeded, job.responseHeaderFields?["x-cloudy-node"] != nil {
+            if job.state == .succeeded, BackupExtension.storedHeader(job.responseHeaderFields) {
                 notes[key] = .done
                 stored += 1
                 continue
@@ -349,5 +349,14 @@ private struct Pass {
         try library.performChangesAndWait {
             for i in 0..<waiting.count { PHAssetResourceUploadJobChangeRequest(for: waiting.object(at: i))?.cancel() }
         }
+    }
+
+}
+
+extension BackupExtension {
+    /// The server's "X-Cloudy-Node" answer header, in any case: plain HTTP/1.1 (a server on the home network) keeps the
+    /// server's spelling, HTTP/2 makes it lower case, and these keys are compared as they are.
+    nonisolated static func storedHeader(_ fields: [String: String]?) -> Bool {
+        fields?.keys.contains { $0.caseInsensitiveCompare("X-Cloudy-Node") == .orderedSame } == true
     }
 }
