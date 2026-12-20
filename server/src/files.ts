@@ -1501,8 +1501,14 @@ export async function noteOpened(userId: string, nodeId: number): Promise<void> 
  * with them, while they still have access), newest first, 100 at most. `recentAt` = the time the list is ordered by.
  */
 export async function recentFiles(userId: string): Promise<(Node & { recentAt: Date })[]> {
+  // Own files the person removed from Recent (or cleared it) stay out until they change again; opened files leave
+  // Recent with their file_opens row (hideRecent, clearRecent), so an opening after that brings them back.
   const own = await q<Node>(
-    `SELECT ${COLS} FROM nodes WHERE owner = $1 AND deleted_at IS NULL AND NOT is_dir ORDER BY mtime DESC LIMIT 100`,
+    `SELECT ${COLS.split(', ').map((c) => 'n.' + c).join(', ')} FROM nodes n
+      WHERE n.owner = $1 AND n.deleted_at IS NULL AND NOT n.is_dir
+        AND n.mtime > coalesce((SELECT recent_cleared_at FROM users WHERE id = $1), '-infinity')
+        AND NOT EXISTS (SELECT 1 FROM recent_hidden h WHERE h.user_id = $1 AND h.node_id = n.id AND h.hidden_at >= n.mtime)
+      ORDER BY n.mtime DESC LIMIT 100`,
     [userId],
   );
   const opened = await q<Node & { opened_at: Date }>(
@@ -1524,6 +1530,29 @@ export async function recentFiles(userId: string): Promise<(Node & { recentAt: D
     byId.set(n.id, { ...n, recentAt: opened_at });
   }
   return [...byId.values()].sort((a, b) => b.recentAt.getTime() - a.recentAt.getTime() || b.id - a.id).slice(0, 100);
+}
+
+/** "Remove from Recent": these files leave the person's Recent (their own, or opened ones); the files are untouched. */
+export async function hideRecent(userId: string, ids: (number | string)[]): Promise<void> {
+  if (!ids.length) return;
+  await tx(async (c) => {
+    await c.query(`DELETE FROM file_opens WHERE user_id = $1 AND node_id = ANY($2::bigint[])`, [userId, ids]);
+    await c.query(
+      `INSERT INTO recent_hidden (user_id, node_id)
+         SELECT $1, id FROM nodes WHERE id = ANY($2::bigint[]) AND owner = $1
+       ON CONFLICT (user_id, node_id) DO UPDATE SET hidden_at = now()`,
+      [userId, ids],
+    );
+  });
+}
+
+/** "Clear Recent": everything in it now leaves; files changed or opened later show up again. */
+export async function clearRecent(userId: string): Promise<void> {
+  await tx(async (c) => {
+    await c.query(`UPDATE users SET recent_cleared_at = now() WHERE id = $1`, [userId]);
+    await c.query(`DELETE FROM file_opens WHERE user_id = $1`, [userId]);
+    await c.query(`DELETE FROM recent_hidden WHERE user_id = $1`, [userId]);
+  });
 }
 
 export async function favoriteNodes(userId: string): Promise<Node[]> {

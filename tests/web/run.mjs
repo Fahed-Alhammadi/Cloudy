@@ -1022,6 +1022,23 @@ console.log('== photos and the New button');
   const second = (await api('GET', '/api/recent')).body[1];
   await api('POST', `/api/nodes/${second.id}/opened`);
   check('a file opened elsewhere moves to the top of an open Recent', await page.waitForFunction((name) => document.querySelector('.files-view .file-row')?.innerText.includes(name), second.name, { timeout: 5000 }).then(() => true, () => false), second.name);
+  // 2.13: Remove from Recent and Clear Recent take files out of Recent only; Delete stays the one that trashes.
+  await page.locator('.files-view .file-row', { hasText: second.name }).click({ button: 'right' });
+  const recentMenu = await page.getByRole('menuitem').allTextContents();
+  check('a Recent file\'s menu has Remove from Recent next to Delete', recentMenu.some((x) => x.includes('Remove from Recent')) && recentMenu.some((x) => x.includes('Delete')), recentMenu);
+  await page.getByRole('menuitem', { name: 'Remove from Recent' }).click();
+  check('Remove from Recent takes it out of the list', await page.waitForFunction((name) => ![...document.querySelectorAll('.files-view .file-row')].some((r) => r.innerText.includes(name)), second.name, { timeout: 5000 }).then(() => true, () => false));
+  check('...and the file is still there, not in the trash', (await api('GET', `/api/nodes/${second.id}`)).status === 200
+    && !(await api('GET', '/api/trash')).body.some((x) => x.id === second.id));
+  await page.goto(`${BASE}/files/${me.rootId}`); await page.waitForSelector('.file-row');
+  await page.locator('.file-row', { hasText: 'May trip.jpg' }).click({ button: 'right' });
+  check('other lists have no Remove from Recent', !(await page.getByRole('menuitem').allTextContents()).some((x) => x.includes('Remove from Recent')));
+  await page.keyboard.press('Escape');
+  await page.goto(`${BASE}/recent`); await page.waitForSelector('.files-view .file-row');
+  await page.locator('.files-view .toolbar button', { hasText: 'Clear Recent' }).click();
+  await page.locator('dialog[open] button', { hasText: 'Clear Recent' }).click();
+  check('Clear Recent empties the page', await page.waitForFunction(() => document.querySelectorAll('.files-view .file-row').length === 0, null, { timeout: 5000 }).then(() => true, () => false));
+  check('...and every file is still there', (await api('GET', `/api/nodes/${second.id}`)).status === 200 && (await api('GET', '/api/recent')).body.length === 0);
   await page.goto(`${BASE}/photos`); await page.waitForSelector('.photos-view');
   await page.locator('.seg.text button', { hasText: 'Videos' }).click();
   await page.waitForFunction(() => document.querySelector('.seg.text button[aria-pressed="true"]')?.textContent === 'Videos');

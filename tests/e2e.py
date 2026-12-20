@@ -769,6 +769,31 @@ check('recent: a file no longer shared leaves', all(r['id'] != other['id'] for r
 check('recent: folders are not remembered', phc.req('POST', f'/api/nodes/{proot}/opened')[0] == 204
       and all(not r['isDir'] for r in phc.req('GET', '/api/recent')[1]))
 check('recent: opening needs a sign-in', Client().req('POST', f"/api/nodes/{last['id']}/opened")[0] == 401)
+# 2.13: "Remove from Recent" and "Clear Recent" change only the person's Recent, never the files. A removed file comes
+# back when it changes or is opened again.
+in_recent = lambda c, fid: any(r['id'] == fid for r in c.req('GET', '/api/recent')[1])
+check('recent: the server offers Remove from Recent', phc.req('GET', '/api/me')[1].get('recentRemove') is True)
+s, rf = phc.req('POST', f'/api/nodes/{proot}/files', {'name': f'recent-{pho}.txt', 'content': 'one'})
+check('recent: a new file is in Recent', s == 201 and in_recent(phc, rf['id']), s)
+s, _ = phc.req('DELETE', f"/api/recent/{rf['id']}")
+check('recent: Remove from Recent takes it out', s == 204 and not in_recent(phc, rf['id']), s)
+check('recent: ...and out of Home', all(r['id'] != rf['id'] for r in phc.req('GET', '/api/home')[1]['recent']))
+check('recent: ...the file itself stays where it is', phc.req('GET', f"/api/nodes/{rf['id']}")[0] == 200
+      and all(t['id'] != rf['id'] for t in phc.req('GET', '/api/trash')[1]))
+phc.req('PUT', f"/api/nodes/{rf['id']}/content", b'two', headers={'Content-Type': 'application/octet-stream'})
+check('recent: a removed file comes back when it changes', in_recent(phc, rf['id']))
+phc.req('DELETE', f"/api/recent/{rf['id']}")
+phc.req('POST', f"/api/nodes/{rf['id']}/opened")
+check('recent: ...and when it is opened again', phc.req('GET', '/api/recent')[1][0]['id'] == rf['id'])
+s, _ = phc.req('DELETE', f"/api/recent/{other['id']}")
+check("recent: removing someone else's file changes nothing for its owner", s == 204 and in_recent(admin, other['id']), s)
+check('recent: a bad id is 404', phc.req('DELETE', '/api/recent/x1')[0] == 404)
+s, _ = phc.req('DELETE', '/api/recent')
+check('recent: Clear Recent empties it', s == 204 and phc.req('GET', '/api/recent')[1] == [] and phc.req('GET', '/api/home')[1]['recent'] == [], s)
+check('recent: ...and keeps every file', phc.req('GET', f"/api/nodes/{rf['id']}")[0] == 200 and phc.req('GET', f"/api/nodes/{last['id']}")[0] == 200)
+phc.req('POST', f"/api/nodes/{rf['id']}/opened")
+check('recent: after clearing, a file opened again shows', [r['id'] for r in phc.req('GET', '/api/recent')[1]] == [rf['id']])
+check('recent: removing needs a sign-in', Client().req('DELETE', '/api/recent')[0] == 401 and Client().req('DELETE', f"/api/recent/{rf['id']}")[0] == 401)
 admin.req('DELETE', f"/api/nodes/{other['id']}")
 admin.req('POST', f'/api/admin/users/{pho}/delete', {'adminPassword': ADMIN_PW})
 
@@ -1247,6 +1272,9 @@ check('sharee gets no update for private folder', not has(bob_events, private['i
 # older apps and desktop syncs ignore), and nobody else.
 recent_ev = lambda evs: any(isinstance(e, dict) and e.get('event') == 'recent' for e in evs)
 check('opening a file: live update for the opener only', bobc.req('POST', f"/api/nodes/{live_file['id']}/opened")[0] == 204
+      and wait_for(lambda: recent_ev(bob_events)) and not recent_ev(admin_events), bob_events)
+bob_events.clear()
+check('removing from Recent: live update for that person only', bobc.req('DELETE', f"/api/recent/{live_file['id']}")[0] == 204
       and wait_for(lambda: recent_ev(bob_events)) and not recent_ev(admin_events), bob_events)
 s, _ = Client().req('GET', '/api/events')
 check('event stream needs login', s == 401)

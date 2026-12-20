@@ -327,6 +327,18 @@ export function registerFiles(r: Router, authed: Wrap) {
     }
     noContent(res);
   }));
+  // "Remove from Recent" and "Clear Recent" (server 2.13): only the person's Recent changes, never the files. Their other
+  // devices and tabs reload Recent at once (the same "recent" event as an opening).
+  r.delete('/api/recent/:id', authed(async ({ res, params }, user) => {
+    await F.hideRecent(user.id, [numId(params.id)]);
+    recentChanged(user.id);
+    noContent(res);
+  }));
+  r.delete('/api/recent', authed(async ({ res }, user) => {
+    await F.clearRecent(user.id);
+    recentChanged(user.id);
+    noContent(res);
+  }));
   r.get('/api/favorites', authed(async ({ res }, user) => json(res, await F.toJson(await F.favoriteNodes(user.id), user.id))));
 
   // Photos (web): every picture and video of the user's own, newest first by the date it was taken (else the file's

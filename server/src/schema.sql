@@ -100,6 +100,16 @@ CREATE TABLE IF NOT EXISTS file_opens (
 );
 CREATE INDEX IF NOT EXISTS file_opens_user ON file_opens (user_id, opened_at DESC);
 CREATE INDEX IF NOT EXISTS file_opens_node ON file_opens (node_id);
+-- "Remove from Recent" (server 2.13): the file leaves that person's Recent, nothing else happens to it. It comes back
+-- when it changes or is opened after hidden_at. "Clear Recent" is users.recent_cleared_at (everything before it).
+CREATE TABLE IF NOT EXISTS recent_hidden (
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  node_id bigint NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  hidden_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS recent_hidden_node ON recent_hidden (node_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recent_cleared_at timestamptz;
 
 -- User, group and public link shares.
 CREATE TABLE IF NOT EXISTS shares (

@@ -44,6 +44,8 @@ export async function meJson(user: User) {
     uploadBatch: { files: BATCH_FILES, bytes: BATCH_BYTES },
     // One file as the body of one request, safe to send twice (PUT /api/nodes/:id/files/:name, server 2.5+).
     uploadFile: true,
+    // "Remove from Recent" and "Clear Recent" (DELETE /api/recent[/:id], server 2.13+): the apps offer them only with this.
+    recentRemove: true,
     // Administration → Security: this account must turn on two-step verification first (web; the apps say so at sign-in).
     twoStepRequired: needsTwoStep(user),
     // Administration → Sharing: what links may be made on this server.

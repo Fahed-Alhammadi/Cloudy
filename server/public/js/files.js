@@ -170,9 +170,12 @@ function fileTable(opts) {
   }) }, icon('star'), t('Add to favorites'));
   const moveBtn = h('button', { class: 'btn ghost', onclick: busy(() => moveCopy(chosen().filter((i) => opts.canModify(i)), opts)) }, icon('move'), t('Move or copy'));
   const deleteBtn = h('button', { class: 'btn ghost danger', onclick: busy(() => deleteChosen()) }, icon('trash'), t('Delete'));
+  // Recent lists only: takes the files out of Recent and leaves them where they are (Delete is still beside it).
+  const recentBtn = h('button', { class: 'btn ghost', onclick: busy(() => removeFromRecent(chosen(), opts)) }, icon('x'), t('Remove from Recent'));
+  recentBtn.hidden = !opts.recent;
   bar.append(
     h('button', { class: 'icon-btn', 'aria-label': t('Clear selection'), title: t('Clear selection'), onclick: clearSelection }, icon('x')),
-    count, allBtn, downloadBtn, favoriteBtn, moveBtn, deleteBtn);
+    count, allBtn, downloadBtn, favoriteBtn, moveBtn, recentBtn, deleteBtn);
   const updateBar = () => {
     const items = chosen();
     const editable = items.some((i) => opts.canModify(i));
@@ -478,6 +481,29 @@ export async function downloadItems(items, opts) {
   }
 }
 
+/**
+ * "Remove from Recent": only the person's Recent changes, the files stay where they are (Delete is the one that moves
+ * them to the trash). A file comes back to Recent when it is opened, added or changed again.
+ */
+async function removeFromRecent(items, opts) {
+  let failed = 0;
+  for (const it of items) await del(`/api/recent/${it.id}`).catch((e) => { failed++; showError(e); });
+  const done = items.length - failed;
+  if (done === 1 && items.length === 1) toast(t('"{name}" removed from Recent. The file is still in its folder.', { name: items[0].name }));
+  else if (done) toast(t('{n} files removed from Recent. They are still in their folders.', { n: done }));
+  opts.reload();
+}
+
+/** "Clear Recent": everything leaves Recent, nothing else changes. */
+async function clearRecent(reload) {
+  if (!(await confirmDialog(t('Clear Recent?'), t('Your files stay where they are. Files you open, add or change later show up here again.'), t('Clear Recent')))) return;
+  try {
+    await del('/api/recent');
+    toast(t('Recent cleared'));
+  } catch (e) { showError(e); }
+  reload();
+}
+
 function nodeActions(item, opts) {
   const { me } = opts;
   const isOwner = item.owner === me.id;
@@ -502,6 +528,7 @@ function nodeActions(item, opts) {
       await (item.favorite ? del : post)(`/api/nodes/${item.id}/favorite`).catch(showError);
       opts.reload();
     } },
+    opts.recent && { label: t('Remove from Recent'), icon: 'x', onclick: () => removeFromRecent([item], opts) },
     item.shareId && item.shareType === 'user' && { label: t('Leave share'), icon: 'logout', danger: true, onclick: async () => {
       if (!(await confirmDialog(t('Leave share'), t('Remove "{name}" from your shared items?', { name: item.name }), t('Leave'), true))) return;
       await del(`/api/shares/${item.shareId}`).catch(showError);
@@ -1260,14 +1287,15 @@ export function attachDropZone(el, onFiles) {
   });
 }
 
-async function listView(main, ctx, { title, iconName, items, emptyText, extraColumn, canModify, note, tabs, showInFolder = true }) {
+async function listView(main, ctx, { title, iconName, items, emptyText, extraColumn, canModify, note, tabs, showInFolder = true, recent = false, tools = null }) {
   const opts = {
-    items, me: ctx.me, extraColumn, emptyText, emptyIcon: iconName, showInFolder, moveTargets: false,
+    items, me: ctx.me, extraColumn, emptyText, emptyIcon: iconName, showInFolder, moveTargets: false, recent,
     canModify: canModify || ((i) => i.owner === ctx.me.id),
     reload: () => ctx.rerender(),
     onOpen: (item) => openItem(item, items, opts),
   };
-  const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, icon(iconName), h('span', { dir: 'auto', class: 'title-text' }, title)));
+  const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, icon(iconName), h('span', { dir: 'auto', class: 'title-text' }, title)),
+    tools && h('div', { class: 'grow' }), tools);
   main.replaceChildren(h('section', { class: 'files-view' }, toolbar, tabs, note && h('p', { class: 'muted small' }, note), fileTable(opts)));
   if (toolbar.isConnected) watchToolbar(toolbar);
 }
@@ -1310,7 +1338,7 @@ export async function renderHome(main, ctx) {
 
   const items = data.recent;
   const opts = {
-    items, me: ctx.me, emptyText: t('Files you add or change show up here'), emptyIcon: 'clock', showInFolder: true, moveTargets: false,
+    items, me: ctx.me, emptyText: t('Files you add or change show up here'), emptyIcon: 'clock', showInFolder: true, moveTargets: false, recent: true,
     canModify: (i) => i.owner === ctx.me.id,
     reload: () => ctx.rerender(),
     onOpen: (item) => openItem(item, items, opts),
@@ -1362,7 +1390,8 @@ export async function renderHome(main, ctx) {
 export async function renderRecent(main, ctx) {
   const items = await get('/api/recent');
   await listView(main, ctx, { title: t('Recent'), iconName: 'clock', items, emptyText: t('Files you open, add or change show up here'),
-    note: items.length >= 100 ? t('The {n} most recent files.', { n: items.length }) : null });
+    note: items.length >= 100 ? t('The {n} most recent files.', { n: items.length }) : null, recent: true,
+    tools: items.length > 0 && h('button', { class: 'btn ghost', onclick: () => clearRecent(() => ctx.rerender()) }, icon('x'), t('Clear Recent')) });
 }
 
 export async function renderFavorites(main, ctx) {
