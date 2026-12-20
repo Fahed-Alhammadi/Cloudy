@@ -24,6 +24,8 @@ Newer apps work with older servers and the other way round.
   whole download, and names that differ only in case get "(2)" in every folder.
 - Web: the viewer checks for each file whether you may edit it; an upload whose folder can't be read stops instead of
   replacing same-named files without asking.
+- Web: "New text file" adds ".txt" only when the name has no real extension ("Notes." becomes "Notes.txt"), the same
+  rule as the apps.
 
 ## 2.13.0 (2026-12-20)
 

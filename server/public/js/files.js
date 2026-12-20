@@ -1209,8 +1209,10 @@ function typeName(item) {
 async function newTextFile(parentId, reload) {
   const name = await promptDialog(t('New text file'), t('File name'), 'Notes.md', t('Create'), { selectBase: true });
   if (!name) return;
-  // Without an extension it would be a file the editor does not open: it becomes a .txt file.
-  const fileName = /\.[^.\s]+$/.test(name) ? name : `${name}.txt`;
+  // Without an extension it would be a file the editor does not open: it becomes a .txt file. The same rule in the
+  // apps: an extension is 1 to 10 characters after the last dot, no spaces ("v1.2 notes" has none, "Notes." neither).
+  const base = name.replace(/\.+$/, '');
+  const fileName = /\.[^.\s]{1,10}$/.test(base) ? base : `${base}.txt`;
   try {
     const node = await post(`/api/nodes/${parentId}/files`, { name: fileName, content: '' });
     await reload();
