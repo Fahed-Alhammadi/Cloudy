@@ -1,8 +1,9 @@
 import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { blobPath, children } from './files.ts';
+import { blobPath, children, splitName } from './files.ts';
 import type { Node } from './files.ts';
 
 /** Types the browser may render inline (never HTML/SVG: those could run script on our origin). */
@@ -15,7 +16,10 @@ const ACTIVE = /^(text\/(javascript|ecmascript|css|html|xml)|application\/(x-)?(
 
 export function contentDisposition(kind: 'inline' | 'attachment', name: string): string {
   const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
-  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+  // RFC 5987 value: encodeURIComponent leaves ' ( ) * as they are, and a "'" in it ("L'été.jpg") split the value, so
+  // browsers fell back to the plain name, where every non-ASCII letter is "_" ("L'_t_.jpg").
+  const ext = encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${ext}`;
 }
 
 /** Streams a stored file blob, honoring Range and If-None-Match. */
@@ -27,9 +31,10 @@ export function sendBlob(
 ): void {
   const etag = `"${opts.etag}"`;
   const inline = !!opts.inline && INLINE_SAFE.test(opts.mime);
-  // Text is always delivered as plain text so it cannot execute.
+  // Text is always delivered as plain text so it cannot execute. A download (not shown in the page) goes as plain
+  // bytes: a browser or system that sees a type may "correct" the name to match it ("nginx.conf" → "nginx.conf.txt").
   const type = inline && opts.mime.startsWith('text/') ? 'text/plain; charset=utf-8'
-    : !inline && ACTIVE.test(opts.mime) ? 'application/octet-stream' : opts.mime;
+    : !inline ? 'application/octet-stream' : opts.mime;
   const headers: Record<string, string | number> = {
     'Content-Type': type,
     'Accept-Ranges': 'bytes',
@@ -92,6 +97,20 @@ export function sendNodeFile(req: IncomingMessage, res: ServerResponse, node: No
 
 // ---------------------------------------------------------------- zip
 
+/**
+ * Extended timestamp (0x5455) with the modification time in UTC. The DOS time beside it has no time zone, so unzip
+ * tools read it in the computer's zone, while the server writes it in its own (UTC in the container): a file changed
+ * at 14:00 in Dubai showed 10:00. Tools that know this field (most) use it instead.
+ */
+function utcExtra(d: Date): Buffer {
+  const b = Buffer.alloc(9);
+  b.writeUInt16LE(0x5455, 0);
+  b.writeUInt16LE(5, 2);
+  b.writeUInt8(1, 4); // the modification time follows
+  b.writeUInt32LE(Math.max(0, Math.min(0xffffffff, Math.floor(d.getTime() / 1000))), 5);
+  return b;
+}
+
 function dosTime(d: Date): { time: number; date: number } {
   return {
     time: (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2),
@@ -106,8 +125,7 @@ export function sendZip(res: ServerResponse, root: Node): Promise<void> {
 
 /** `name`, or `name (2)`, `name (3)`… (before the extension of a file) when the archive already has it. */
 function unusedName(name: string, isDir: boolean, taken: Set<string>): string {
-  const dot = isDir ? -1 : name.lastIndexOf('.');
-  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  const [base, ext] = splitName(name, isDir);
   let out = name;
   for (let i = 2; taken.has(out.toLowerCase()); i++) out = `${base} (${i})${ext}`;
   taken.add(out.toLowerCase());
@@ -145,9 +163,20 @@ export async function sendItemsZip(res: ServerResponse, zipName: string, items: 
     });
 
   const addEntry = async (name: string, node: Node | null) => {
-    const nameBuf = Buffer.from(name, 'utf8');
-    const { time, date } = dosTime(node ? new Date(node.mtime) : new Date());
     const isDir = !node || node.is_dir;
+    // Opened before anything of the entry is written: a stored file that can't be read (lost or damaged disk) is left
+    // out, the rest of the archive still comes (it used to stop the whole download midway as a network error).
+    let file: Awaited<ReturnType<typeof open>> | undefined;
+    if (!isDir && node!.blob) {
+      try { file = await open(blobPath(node!.blob), 'r'); } catch (e: any) {
+        console.error(`ZIP: left out "${name}": ${e?.code ?? e?.message}`);
+        return;
+      }
+    }
+    const nameBuf = Buffer.from(name, 'utf8');
+    const when = node ? new Date(node.mtime) : new Date();
+    const { time, date } = dosTime(when);
+    const extra = utcExtra(when);
     const flags = isDir ? 0x0800 : 0x0808;
     const headerOffset = offset;
 
@@ -159,12 +188,13 @@ export async function sendItemsZip(res: ServerResponse, zipName: string, items: 
     local.writeUInt16LE(time, 10);
     local.writeUInt16LE(date, 12);
     local.writeUInt16LE(nameBuf.length, 26);
-    await write(Buffer.concat([local, nameBuf]));
+    local.writeUInt16LE(extra.length, 28);
+    await write(Buffer.concat([local, nameBuf, extra]));
 
     let crc = 0;
     let size = 0;
-    if (!isDir && node!.blob) {
-      for await (const chunk of createReadStream(blobPath(node!.blob))) {
+    if (file) {
+      for await (const chunk of file.createReadStream({ autoClose: true })) {
         crc = crc32(chunk, crc);
         size += chunk.length;
         await write(chunk);
@@ -189,15 +219,19 @@ export async function sendItemsZip(res: ServerResponse, zipName: string, items: 
     cen.writeUInt32LE(size, 20);
     cen.writeUInt32LE(size, 24);
     cen.writeUInt16LE(nameBuf.length, 28);
+    cen.writeUInt16LE(extra.length, 30);
     cen.writeUInt32LE(isDir ? 0x10 : 0, 38);
     cen.writeUInt32LE(headerOffset, 42);
-    central.push(cen, nameBuf);
+    central.push(cen, nameBuf, extra);
     count++;
   };
 
+  // Names that differ only in case ("Report.pdf", "report.pdf") may share a folder here, but not on Windows or a Mac:
+  // unpacking would overwrite one. The second gets "(2)", as at the top.
   const walk = async (dir: Node, prefix: string) => {
+    const taken = new Set<string>();
     for (const c of await children(dir.id)) {
-      const name = prefix + c.name + (c.is_dir ? '/' : '');
+      const name = prefix + unusedName(c.name, c.is_dir, taken) + (c.is_dir ? '/' : '');
       await addEntry(name, c);
       if (c.is_dir) await walk(c, name);
     }

@@ -11,6 +11,20 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## Unreleased
+
+**File names and types: nothing renames your files any more.**
+
+- Downloads are sent as plain bytes, so no browser changes a name to match a type ("nginx.conf" stays "nginx.conf").
+- Names with an apostrophe and accented letters download correctly in Chrome ("L'été.jpg" came out as "L'_t_.jpg").
+- ".ts" files are videos (camera and TV recordings), and ".3gp", ".mts", ".m2ts", ".avi", ".mpg", ".wmv" and ".jfif"
+  now have a type, so they show in Photos and the type filters. Existing files get the new type once, at the first start.
+- "(2)" goes in the right place: never inside a folder name ("Photos 2024.06 (2)"), and before ".tar.gz".
+- ZIP downloads: times are right in every time zone, a stored file that can't be read is left out instead of ending the
+  whole download, and names that differ only in case get "(2)" in every folder.
+- Web: the viewer checks for each file whether you may edit it; an upload whose folder can't be read stops instead of
+  replacing same-named files without asking.
+
 ## 2.13.0 (2026-12-20)
 
 **Remove a file from Recent without deleting it.** Nothing to do before updating with Docker.

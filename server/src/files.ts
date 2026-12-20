@@ -263,12 +263,15 @@ async function hashBlob(blob: string): Promise<void> {
 const MIME: Record<string, string> = {
   txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', log: 'text/plain', json: 'application/json',
   xml: 'application/xml', html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript',
-  ts: 'text/plain', py: 'text/x-python', sh: 'text/x-shellscript', yml: 'text/yaml', yaml: 'text/yaml',
+  ts: 'video/mp2t', py: 'text/x-python', sh: 'text/x-shellscript', yml: 'text/yaml', yaml: 'text/yaml',
   ini: 'text/plain', conf: 'text/plain', ics: 'text/calendar', vcf: 'text/vcard',
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
   avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon', heic: 'image/heic', heif: 'image/heif',
   tif: 'image/tiff', tiff: 'image/tiff',
+  jfif: 'image/jpeg', jpe: 'image/jpeg',
   mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', m4v: 'video/mp4',
+  '3gp': 'video/3gpp', '3g2': 'video/3gpp2', mts: 'video/mp2t', m2ts: 'video/mp2t', avi: 'video/x-msvideo',
+  mpg: 'video/mpeg', mpeg: 'video/mpeg', wmv: 'video/x-ms-wmv',
   mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg',
   opus: 'audio/opus', wav: 'audio/wav', flac: 'audio/flac',
   pdf: 'application/pdf', zip: 'application/zip', gz: 'application/gzip', tar: 'application/x-tar',
@@ -294,7 +297,7 @@ export function mimeOf(name: string): string {
  */
 export async function repairNamesAndTypes(): Promise<void> {
   // Marked done only once it has run through: every step can simply run again after a crash or a failure.
-  if (await one(`SELECT 1 FROM settings WHERE key = 'repair:names-types'`)) return;
+  if (await one(`SELECT 1 FROM settings WHERE key = 'repair:names-types'`)) { await retype(); return; }
   let renamed = 0;
   let complete = true;
   try {
@@ -320,6 +323,20 @@ export async function repairNamesAndTypes(): Promise<void> {
     console.warn(`names were not converted to one Unicode form: ${e.message}`);
     if (!/encoding/i.test(String(e?.message))) complete = false;
   }
+  const typed = await retype(true);
+  if (complete) await q(`INSERT INTO settings (key, value) VALUES ('repair:names-types', $1) ON CONFLICT DO NOTHING`, [new Date().toISOString()]);
+  if (renamed || typed) console.log(`repaired ${renamed} name(s) to one Unicode form and the type of ${typed} file(s)`);
+}
+
+/** Bumped whenever MIME above changes: existing files then get the type their name now says, once. */
+const TYPES_KEY = 'repair:types-2026-12-20';
+
+/**
+ * Gives every file the type its name says, once per change of the table above (".ts" files were typed as text but
+ * are mostly camera and TV videos; ".3gp", ".mts", ".avi"… had no type and were missing from Photos).
+ */
+async function retype(quiet = false): Promise<number> {
+  if (await one(`SELECT 1 FROM settings WHERE key = $1`, [TYPES_KEY])) return 0;
   // In batches, so a server with millions of files does not hold them all in memory.
   let typed = 0;
   for (let after = 0; ;) {
@@ -340,8 +357,9 @@ export async function repairNamesAndTypes(): Promise<void> {
       typed += ids.length;
     }
   }
-  if (complete) await q(`INSERT INTO settings (key, value) VALUES ('repair:names-types', $1) ON CONFLICT DO NOTHING`, [new Date().toISOString()]);
-  if (renamed || typed) console.log(`repaired ${renamed} name(s) to one Unicode form and the type of ${typed} file(s)`);
+  await q(`INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [TYPES_KEY, new Date().toISOString()]);
+  if (typed && !quiet) console.log(`gave ${typed} file(s) the type their name says`);
+  return typed;
 }
 
 // ---------------------------------------------------------------- lookup
@@ -594,13 +612,22 @@ async function checkQuota(db: Db, owner: string, extra: number): Promise<void> {
   }
 }
 
-/** Returns "name (2).ext" style names until free. */
-export async function uniqueName(parentId: number, name: string, db: Db = pool): Promise<string> {
+/**
+ * A name split where a number goes: "report" + ".pdf", "backup" + ".tar.gz". A folder has no extension ("Photos
+ * 2024.06" became "Photos 2024 (2).06"), nor has a name whose "extension" is half of it or has a space in it.
+ */
+export function splitName(name: string, isDir = false): [string, string] {
+  if (isDir) return [name, ''];
+  const m = /^(.+?)(\.tar\.(?:gz|bz2|xz|zst)|\.[^.\s]{1,16})$/i.exec(name);
+  return m ? [m[1], m[2]] : [name, ''];
+}
+
+/** "name (2).ext", "name (3).ext"… until free ([splitName] decides where the number goes). */
+export async function uniqueName(parentId: number, name: string, db: Db = pool, isDir = false): Promise<string> {
   if (!(await childByName(parentId, name, db))) return name;
-  const dot = name.lastIndexOf('.');
-  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  const [base, ext] = splitName(name, isDir);
   for (let i = 2; ; i++) {
-    const candidate = `${base} (${i})${ext}`;
+    const candidate = numbered(base, ext, i);
     if (!(await childByName(parentId, candidate, db))) return candidate;
   }
 }
@@ -791,10 +818,7 @@ export async function addFile(
         // Every one of these names is asked for the same content first (nothing stored, that file is the answer):
         // `name`, `alt`, then the numbered names up to the first gap. Stopping at the first free name stored a file
         // twice when the name it could not have the first time had become free since.
-        const last = alt ?? name;
-        const dot = last.lastIndexOf('.');
-        // (An "extension" of half the name is no extension: the number then goes at the very end.)
-        const [base, ext] = dot > 0 && last.length - dot <= 32 ? [last.slice(0, dot), last.slice(dot)] : [last, ''];
+        const [base, ext] = splitName(alt ?? name);
         let free: string | undefined;
         for (let i = 0; ; i++) {
           const candidate = i === 0 ? name : i === 1 ? alt : numbered(base, ext, i);
@@ -1152,7 +1176,7 @@ export async function restoreNode(node: Node): Promise<Node> {
     const size = await sizeOf(db, node.id);
     let target = node.parent_id ? await getNode(node.parent_id, db) : undefined;
     if (!target || target.deleted_at) target = await rootOf(node.owner, db);
-    const name = await uniqueName(target.id, node.name, db);
+    const name = await uniqueName(target.id, node.name, db, node.is_dir);
     // The item's contents first; the item itself comes back in one statement with its (possibly new) name and place.
     // Undeleting it under its old name first failed (500) whenever another item had taken that name meanwhile.
     await q(

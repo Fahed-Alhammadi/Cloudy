@@ -49,7 +49,7 @@ async function readText(res) {
 
 /**
  * files: the sibling files (for prev/next), start: index.
- * src = { url(node, inline) -> string, preview?(node) -> PDF preview URL or null, canEdit: bool, onSaved?(),
+ * src = { url(node, inline) -> string, preview?(node) -> PDF preview URL or null, canEdit: bool | (node) -> bool, onSaved?(),
  *         share?(node) -> null or a function that opens the Share dialog,
  *         menu?(node) -> the ⋯ menu's items (those marked `leaves` close the viewer first: rename, move, delete) }
  */
@@ -203,8 +203,11 @@ export function openViewer(files, start, src) {
     const { text, bom, crlf, utf8 } = await readText(res);
     // The user may have gone on to another file while this one loaded.
     if (files[index] !== node) return;
-    if (!src.canEdit || !utf8) {
-      if (!utf8 && src.canEdit) stage.append(h('p', { class: 'viewer-note' }, t('This file is not UTF-8 text. It is shown read-only, so that saving cannot damage it.')));
+    // Asked per file: next/previous in Recent or Search goes through files of other owners (one read-only share among
+    // them got an editable box whose Save then failed, and the other way round).
+    const canEdit = typeof src.canEdit === 'function' ? !!src.canEdit(node) : !!src.canEdit;
+    if (!canEdit || !utf8) {
+      if (!utf8 && canEdit) stage.append(h('p', { class: 'viewer-note' }, t('This file is not UTF-8 text. It is shown read-only, so that saving cannot damage it.')));
       stage.append(h('pre', { class: 'text-view', dir: 'auto' }, text));
       return;
     }

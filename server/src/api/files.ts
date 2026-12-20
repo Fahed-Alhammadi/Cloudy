@@ -184,7 +184,7 @@ export function registerFiles(r: Router, authed: Wrap) {
     const { node } = await F.requireAccess(user.id, params.id, 'read');
     const b = await readJson(req);
     const { node: dest } = await F.requireAccess(user.id, b.parentId, 'edit');
-    const name = b.name != null ? checkName(b.name) : await F.uniqueName(dest.id, node.name);
+    const name = b.name != null ? checkName(b.name) : await F.uniqueName(dest.id, node.name, undefined, node.is_dir);
     const copy = await F.copyNode(node, dest, name);
     json(res, (await F.toJson([copy], user.id))[0], 201);
   }));

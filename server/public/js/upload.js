@@ -263,12 +263,10 @@ async function askConflicts(items, existing) {
   });
 }
 
-/** "name (2).ext", the first one not in `names`. */
+/** "Folder (2)", the first one not in `names`. For folders: the number goes at the end ("Photos 2024.06 (2)"). */
 function freeName(name, names) {
   if (!names.has(name)) return name;
-  const dot = name.lastIndexOf('.');
-  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-  for (let i = 2; ; i++) if (!names.has(`${base} (${i})${ext}`)) return `${base} (${i})${ext}`;
+  for (let i = 2; ; i++) if (!names.has(`${name} (${i})`)) return `${name} (${i})`;
 }
 
 /** Runs fn over list, at most n at a time. */
@@ -417,7 +415,12 @@ export async function uploadAll(items, target, onFinished, info = {}) {
   let onConflict = info.retry?.onConflict ?? 'replace';
   let existing = null;
   if (target.askConflicts !== false && !info.retry) {
-    existing = await target.listChildren(target.parentId).catch(() => null);
+    // Without the folder's list nobody can say which names are taken: stop rather than replace files unasked (a busy
+    // server or a dropped connection here used to mean "replace" without the question).
+    try { existing = await target.listChildren(target.parentId); } catch (err) {
+      toast(t('Nothing was uploaded: the folder could not be read ({error}). Try again.', { error: err?.message ?? err }), 'error');
+      return;
+    }
     const choice = await askConflicts(items, existing ?? []);
     if (!choice) return;
     onConflict = choice;

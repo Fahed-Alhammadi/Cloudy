@@ -964,7 +964,7 @@ function openItem(item, siblings, opts) {
     url: nodeUrl,
     opened: noteOpened,
     preview: (node) => (isOfficeFile(node) ? officePreviewUrl(node) : null),
-    canEdit: opts.canModify(item) || item.owner === opts.me.id || opts.editable || !!item.canEdit,
+    canEdit: (node) => opts.canModify(node) || node.owner === opts.me.id || opts.editable || !!node.canEdit,
     onSaved: opts.reload,
     share: (node) => (node.owner === opts.me.id ? () => shareDialog(node, opts.reload) : null),
     // The ⋯ menu: the file's actions without those already in the header (View, Download, Share). Those that change
