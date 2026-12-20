@@ -292,7 +292,7 @@ fn clicked(shell: &Arc<Shell>, _app: &AppHandle, id: &str) {
     let rest = parts.next().map(|s| Value::String(s.into()));
     let a = || vec![acc.clone().unwrap_or(Value::Null)];
     match what {
-        "show" => shell.spawn_call(
+        "show" => shell.spawn_call_shown(
             "showItem",
             vec![
                 acc.clone().unwrap_or(Value::Null),

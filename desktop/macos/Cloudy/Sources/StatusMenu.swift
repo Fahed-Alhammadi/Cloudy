@@ -102,7 +102,7 @@ final class StatusMenu: NSObject {
             out.append(disabled("Recent"))
             for x in a.recent {
                 let title = "\(x.arrow)  \(Self.short(x.name))\(x.keptBoth ? " · kept both" : "")"
-                let it = action(title) { [weak self] in self?.model.send("showItem", a.id, x.path) }
+                let it = action(title) { [weak self] in if let m = self?.model { showOrOpen(m, "showItem", a.id, x.path) } }
                 it.isEnabled = x.canShow
                 it.attributedTitle = Self.withTime(title, x.when)
                 out.append(it)

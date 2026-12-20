@@ -2697,7 +2697,8 @@ impl SyncEngine {
                     .children
                     .unwrap_or_default()
                     .into_iter()
-                    .find(|c| c.name == name && c.is_dir);
+                    // The server keeps names in NFC; a name typed on a Mac or Linux is often NFD.
+                    .find(|c| c.is_dir && c.name.nfc().eq(name.nfc()));
                 existing.ok_or(e)
             }
             Err(e) => Err(e),
@@ -3401,28 +3402,29 @@ impl SyncEngine {
         });
         self.emit(EngineEvent::Transfers);
         let paths: Vec<String> = ops.iter().map(|(_, p)| p.clone()).collect();
-        let singles: HashSet<String> = match self.upload_many(&paths, remote, local).await {
-            Ok((again, singles)) => {
-                if again {
-                    ctx.again.store(true, Ordering::Relaxed);
-                }
-                ctx.server_errors.store(0, Ordering::Relaxed);
-                singles
-            }
-            Err(e) => {
-                let halted = self.with(|i| i.paused || i.stopped);
-                if halted || e.is_fatal() {
-                    if !halted {
-                        ctx.set_fatal(e);
+        let (singles, stored): (HashSet<String>, HashSet<String>) =
+            match self.upload_many(&paths, remote, local).await {
+                Ok((again, singles, stored)) => {
+                    if again {
+                        ctx.again.store(true, Ordering::Relaxed);
                     }
-                    for (_, p) in &ops {
-                        self.set_busy(p, false, None);
-                    }
-                    return;
+                    ctx.server_errors.store(0, Ordering::Relaxed);
+                    (singles, stored)
                 }
-                paths.iter().cloned().collect() // refused as a whole: each file on its own
-            }
-        };
+                Err(e) => {
+                    let halted = self.with(|i| i.paused || i.stopped);
+                    if halted || e.is_fatal() {
+                        if !halted {
+                            ctx.set_fatal(e);
+                        }
+                        for (_, p) in &ops {
+                            self.set_busy(p, false, None);
+                        }
+                        return;
+                    }
+                    (paths.iter().cloned().collect(), HashSet::new()) // refused as a whole: each file on its own
+                }
+            };
         for (_, p) in &ops {
             if singles.contains(p) {
                 self.with(|i| {
@@ -3430,6 +3432,12 @@ impl SyncEngine {
                         x.t.state = TransferState::Waiting;
                     }
                 });
+                continue;
+            }
+            // Left out of the batch or refused by the server (Problems says why): not "Uploaded" in Transfers.
+            if !stored.contains(p) {
+                self.end_transfer(p, TransferState::Failed, None);
+                self.set_busy(p, false, None);
                 continue;
             }
             self.with(|i| {
@@ -3469,7 +3477,15 @@ impl SyncEngine {
         } else {
             String::new()
         };
-        let out = format!("{stem} ({label} {stamp}{num}){ext}");
+        // At most 255 bytes, like any name (a long name plus the label could never be made, and the file stayed in
+        // conflict for good): the stem gives way, on a character boundary.
+        let tail = format!(" ({label} {stamp}{num}){ext}");
+        let mut stem = stem;
+        while stem.len() + tail.len() > 255 && !stem.is_empty() {
+            let cut = stem.char_indices().last().map(|(i, _)| i).unwrap_or(0);
+            stem = &stem[..cut];
+        }
+        let out = format!("{}{tail}", stem.trim_end());
         join(parent_of(p), &out)
     }
 
@@ -3618,11 +3634,12 @@ impl SyncEngine {
         paths: &[String],
         remote: &Mutex<HashMap<String, Remote>>,
         local: &HashMap<String, Local>,
-    ) -> Result<(bool, HashSet<String>)> {
+    ) -> Result<(bool, HashSet<String>, HashSet<String>)> {
         let mut singles = HashSet::new();
+        let mut stored = HashSet::new();
         let abort = self.with(|i| i.abort.clone());
         let Some(limits) = self.api.batch_limits(Some(&abort)).await? else {
-            return Ok((false, paths.iter().cloned().collect()));
+            return Ok((false, paths.iter().cloned().collect(), stored));
         };
         struct Go {
             p: String,
@@ -3680,7 +3697,7 @@ impl SyncEngine {
             });
         }
         if go.is_empty() {
-            return Ok((false, singles));
+            return Ok((false, singles, stored));
         }
         let entries = go
             .iter()
@@ -3715,6 +3732,7 @@ impl SyncEngine {
                     lname: None,
                 },
             );
+            stored.insert(g.p.clone());
             let disk = local
                 .get(&g.p)
                 .map(|l| l.name.clone())
@@ -3727,7 +3745,7 @@ impl SyncEngine {
                 again = true;
             }
         }
-        Ok((again, singles))
+        Ok((again, singles, stored))
     }
 
     async fn execute(
@@ -3775,7 +3793,10 @@ impl SyncEngine {
                     self.problem(p, self.msg("noParent"));
                     return Ok(false);
                 };
-                let before = fsx::alstat(&self.full(p)).await?;
+                // Deleted since the scan: the next pass sees it gone (it showed a "No such file" problem).
+                let Some(before) = fsx::alstat_opt(&self.full(p)).await else {
+                    return Ok(true);
+                };
                 if !before.is_file {
                     return Ok(false);
                 }

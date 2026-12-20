@@ -98,6 +98,23 @@ impl Shell {
         });
     }
 
+    /// Like `spawn_call`, for an action the user chose in a menu: an `{error}` answer is shown in a message.
+    pub fn spawn_call_shown(&self, name: &'static str, args: Vec<Value>) {
+        let me = self.me();
+        tauri::async_runtime::spawn(async move {
+            match me.core().await.call(name, args).await {
+                Ok(v) => {
+                    if let Some(e) = v["error"].as_str() {
+                        let _ =
+                            crate::dialogs::ask(&me.app, e.to_string(), "OK".into(), None, true)
+                                .await;
+                    }
+                }
+                Err(e) => eprintln!("Cloudy: {name}: {e}"),
+            }
+        });
+    }
+
     pub fn start(&self) {
         let me = self.me();
         #[cfg(target_os = "macos")]

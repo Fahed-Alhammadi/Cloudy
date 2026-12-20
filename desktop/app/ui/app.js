@@ -713,10 +713,10 @@ function conflictsPage() {
         h('small', { dir: 'ltr' }, `${tilde(a.folder + (parentOf(c.path) ? '/' + parentOf(c.path) : ''))} · ${t('edited in two places')}`))),
       h('div', { class: 'sides' },
         side('local', t('This computer'), 'laptop', nameOf(c.copy), c.local, [
-          h('button', { class: 'btn secondary sm', onclick: () => cloudy.call('openItem', a.id, c.copy) }, t('Open')),
-          h('button', { class: 'btn secondary sm', onclick: () => cloudy.call('showItem', a.id, c.copy) }, t('Show in {app}', { app: fileManager }))]),
+          h('button', { class: 'btn secondary sm', onclick: () => itemCall('openItem', a.id, c.copy) }, t('Open')),
+          h('button', { class: 'btn secondary sm', onclick: () => itemCall('showItem', a.id, c.copy) }, t('Show in {app}', { app: fileManager }))]),
         side('server', a.host, 'cloud', nameOf(c.path), c.server, [
-          c.server && h('button', { class: 'btn secondary sm', onclick: () => cloudy.call('openItem', a.id, c.path) }, t('Open')),
+          c.server && h('button', { class: 'btn secondary sm', onclick: () => itemCall('openItem', a.id, c.path) }, t('Open')),
           h('button', { class: 'btn secondary sm', title: t('Its versions are under ⋯ → Versions'), onclick: () => cloudy.call('openOnWeb', a.id, c.path) }, t('Version history'), icon('arrow-up-right'))])),
       h('div', { class: 'choices', role: 'radiogroup', 'aria-label': t('Which to keep') }, options.map(([k, title, sub]) => h('label', { class: 'choice' },
         h('input', { type: 'radio', name: 'keep', value: k, 'data-key': `keep:${k}`, checked: ui.choice === k,
@@ -806,6 +806,15 @@ function activityPage() {
   return pageBox('page tight', head, list);
 }
 
+/** "Change…" on the Sync folders page: a new place for the folder; the account then syncs into it from the start. */
+async function changeFolder(a) {
+  const p = await cloudy.call('chooseFolder', a.id).catch((e) => { cloudy.tell(cleanError(e)); return null; });
+  if (!p || p === a.folder) return;
+  if (!await cloudy.ask(t('Sync into {path}? Cloudy syncs your files into the new folder from the start. {old} stays as it is and is no longer updated.', { path: tilde(p), old: tilde(a.folder) }), t('Use this folder'))) return;
+  const r = await cloudy.call('setup', a.id, p, a.excluded).catch((e) => ({ error: cleanError(e) }));
+  if (r?.error) cloudy.tell(r.error);
+}
+
 /** Show or open an Activity item; the core answers {error} when the file was deleted or moved since. */
 async function itemCall(name, id, rel) {
   const r = await cloudy.call(name, id, rel).catch((e) => ({ error: cleanError(e) }));
@@ -814,7 +823,8 @@ async function itemCall(name, id, rel) {
 
 /** Empties this account's Activity (and the Recent items of the tray menu). Files are not touched. */
 async function clearActivity(a) {
-  if (!a.activity?.length) return;
+  const now = state.accounts.find((x) => x.id === a.id);
+  if (!now?.activity?.length) return;
   if (!await cloudy.ask(t('Clear activity? Only this list is emptied. Your files stay where they are, on this computer and on the server.'), t('Clear activity'))) return;
   await cloudy.call('clearActivity', a.id).catch((e) => cloudy.tell(cleanError(e)));
 }
@@ -1342,8 +1352,11 @@ function merge(data) {
 }
 
 let seenGoTo = 0;
+// An update that comes before the first `state` answer cannot be merged (and may be older or newer than that answer);
+// it may carry an account's problems, activity or picture, which are sent only once: the state is then asked for again.
+let missed = false;
 cloudy.onUpdate((data) => {
-  if (!state) return;
+  if (!state) { missed = true; return; }
   merge(data);
   if (data.goTo && data.goTo.seq !== seenGoTo) { // a notification was clicked: show what it was about
     seenGoTo = data.goTo.seq;
@@ -1354,6 +1367,7 @@ cloudy.onUpdate((data) => {
 
 cloudy.call('state').then((s) => {
   state = s;
+  if (missed) { missed = false; void cloudy.call('state').then((again) => { state = again; render(); }).catch(() => {}); }
   seenGoTo = s.goTo?.seq ?? 0;
   if (s.goTo && s.accounts.some((a) => a.id === s.goTo.id)) { ui.page = s.goTo.page; ui.current = s.goTo.id; render(); return; }
   // Start with the first account that needs attention (not signed in, or no folder yet).

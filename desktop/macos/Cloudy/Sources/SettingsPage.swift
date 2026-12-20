@@ -258,6 +258,7 @@ struct SpeedRow: View {
     let title: String
     let v: AppState.SpeedLimit?
     @State private var text = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         let on = v?.on ?? false
@@ -277,7 +278,10 @@ struct SpeedRow: View {
             if on {
                 HStack(spacing: 6) {
                     TextField("—", text: $text).textFieldStyle(.roundedBorder).frame(width: 72).multilineTextAlignment(.trailing)
+                        .focused($focused)
                         .onSubmit { save(mbps) }
+                        // Saved when the field is left too (clicking elsewhere used to keep an unsaved number on show).
+                        .onChange(of: focused) { if !focused { save(mbps) } }
                         .accessibilityLabel("\(title) in megabytes per second")
                     Text("MB/s").font(.caption).foregroundStyle(Theme.muted).fixedSize()
                 }

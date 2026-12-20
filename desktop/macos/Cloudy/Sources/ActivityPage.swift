@@ -2,6 +2,16 @@
 import AppKit
 import SwiftUI
 
+/// Show (in Finder) or open an item of an account's folder. The core answers {error} when the file was deleted or
+/// moved since it was listed (Activity, Conflicts, the menu bar's Recent): that is said instead of doing nothing.
+@MainActor func showOrOpen(_ model: AppModel, _ call: String, _ id: String, _ rel: String) {
+    Task { @MainActor in
+        let answer: Any?
+        do { answer = try await model.call(call, id, rel) } catch { showError(error.localizedDescription); return }
+        if let e = model.errorOf(answer) { showError(e, title: "Not on this computer") }
+    }
+}
+
 struct ActivityPage: View {
     let model: AppModel
     let account: Account
@@ -99,17 +109,7 @@ struct ActivityPage: View {
         .padding(.horizontal, 16).padding(.vertical, 7)
     }
 
-    /// Show or open an item; the core answers {error} when the file was deleted or moved since it was listed.
-    private func item(_ call: String, _ a: Account, _ rel: String) {
-        Task { @MainActor in
-            let answer = try? await model.call(call, a.id, rel)
-            guard let e = model.errorOf(answer) else { return }
-            let alert = NSAlert()
-            alert.messageText = "Not on this computer"
-            alert.informativeText = e
-            alert.runModal()
-        }
-    }
+    private func item(_ call: String, _ a: Account, _ rel: String) { showOrOpen(model, call, a.id, rel) }
 
     /// Empties the account's Activity (and the Recent items of the menu bar menu). No file is touched.
     private func clear(_ a: Account) {
@@ -198,11 +198,11 @@ struct ConflictsPage: View {
             .padding(.bottom, 16)
             HStack(alignment: .top, spacing: 12) {
                 side(title: "This computer", symbol: "laptopcomputer", name: Rel.name(c.copy), info: c.local, newer: newer == "local") {
-                    Button("Open") { model.send("openItem", a.id, c.copy) }
-                    Button("Show in Finder") { model.send("showItem", a.id, c.copy) }
+                    Button("Open") { showOrOpen(model, "openItem", a.id, c.copy) }
+                    Button("Show in Finder") { showOrOpen(model, "showItem", a.id, c.copy) }
                 }
                 side(title: a.host, symbol: "cloud", name: Rel.name(c.path), info: c.server, newer: newer == "server") {
-                    if c.server != nil { Button("Open") { model.send("openItem", a.id, c.path) } }
+                    if c.server != nil { Button("Open") { showOrOpen(model, "openItem", a.id, c.path) } }
                     Button { model.send("openOnWeb", a.id, c.path) } label: { Label("Version history", systemImage: "arrow.up.right") }
                         .help("Its versions are under ⋯ → Versions")
                 }

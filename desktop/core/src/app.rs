@@ -811,13 +811,7 @@ impl App {
                     return Ok(Value::Null);
                 };
                 if crate::fsx::lstat_opt(&p).is_none() {
-                    let name = p
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    return Ok(
-                        json!({ "error": format!("“{name}” is no longer on this computer. It was deleted, moved or renamed after this was listed.") }),
-                    );
+                    return Ok(json!({ "error": gone_text(&p) }));
                 }
                 if name == "showItem" {
                     self.platform
@@ -1780,8 +1774,13 @@ impl App {
                     && !r.is_empty()
                     && !r.split('/').any(|n| n == "..")
                 {
+                    // The panel's list is a second old: the file may have gone since (same answer as showItem).
+                    let p = join_rel(Path::new(&f), r);
+                    if crate::fsx::lstat_opt(&p).is_none() {
+                        return Ok(json!({ "error": gone_text(&p) }));
+                    }
                     self.platform
-                        .show_in_file_manager(join_rel(Path::new(&f), r).to_string_lossy().into());
+                        .show_in_file_manager(p.to_string_lossy().into());
                 }
             }
             _ => return Err(bad()),
@@ -3164,6 +3163,17 @@ fn item_path(a: &Account, rel: &Value) -> R<Option<PathBuf>> {
     }
     let p = join_rel(Path::new(folder), &r);
     Ok(inside(&p, Path::new(folder)).then_some(p))
+}
+
+/// What Show/Open answer for an item that is no longer there.
+fn gone_text(p: &Path) -> String {
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    format!(
+        "“{name}” is no longer on this computer. It was deleted, moved or renamed after this was listed."
+    )
 }
 
 /// The activity entry's file is still in the account's sync folder (it may have been deleted or moved since).

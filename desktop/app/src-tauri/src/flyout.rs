@@ -228,7 +228,12 @@ pub async fn act(shell: &std::sync::Arc<Shell>, args: Vec<Value>) -> Result<Valu
         }
         "folder" | "web" | "settings" | "account" | "activity" | "show" => {
             hide(shell);
-            shell.core().await.call("flyoutDo", args).await?;
+            let v = shell.core().await.call("flyoutDo", args).await?;
+            // "show" of a file that went in the second since the panel was drawn: say so.
+            if let Some(e) = v["error"].as_str() {
+                let _ =
+                    crate::dialogs::ask(&shell.app, e.to_string(), "OK".into(), None, true).await;
+            }
         }
         _ => return Err("bad argument".into()),
     }

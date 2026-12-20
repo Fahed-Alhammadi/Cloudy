@@ -332,7 +332,10 @@ pub enum EngineEvent {
 }
 
 static IGNORED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)^(\.DS_Store|\._.*|Thumbs\.db|desktop\.ini|\.directory|Icon\r|~\$.*|\.~lock\..*#|.*\.swp|\.cloudy-tmp-.*)$").unwrap()
+    // Editors' safe-save names too (Word's ~WRL0001.tmp, gedit's .goutputstream-…, macOS's "x.sb-1a2b3c4d-…", vim's
+    // "file~"): an editor renames the original to one of them for a moment, and a scan in that moment took it for a
+    // rename, so the server file lost its history, shares and links.
+    Regex::new(r"(?is)^(\.DS_Store|\._.*|Thumbs\.db|desktop\.ini|\.directory|Icon\r|~\$.*|\.~lock\..*#|.*\.swp|\.cloudy-tmp-.*|~WR[A-Z]\d+\.tmp|\.goutputstream-.*|.*\.sb-[0-9a-f]{8}-.*|.*~)$").unwrap()
 });
 pub(crate) static WINDOWS_BAD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)[<>:"|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$"#).unwrap()
@@ -406,4 +409,33 @@ pub(crate) fn extname(name: &str) -> &str {
 
 pub fn now_ms() -> i64 {
     crate::fsx::ms_of(std::time::SystemTime::now())
+}
+
+#[cfg(test)]
+mod ignored_names_tests {
+    use super::is_ignored;
+
+    #[test]
+    fn editor_safe_save_names_are_ignored() {
+        for n in [
+            "~WRL0001.tmp",
+            "~WRD1234.tmp",
+            ".goutputstream-ABC123",
+            "notes.txt.sb-1a2b3c4d-XyZ",
+            "file.txt~",
+            ".DS_Store",
+        ] {
+            assert!(is_ignored(n), "{n}");
+        }
+        for n in [
+            "nginx.conf",
+            "report.tmp",
+            "WRL0001.tmp",
+            "a~b.txt",
+            "notes.sb.txt",
+            "Makefile",
+        ] {
+            assert!(!is_ignored(n), "{n}");
+        }
+    }
 }
