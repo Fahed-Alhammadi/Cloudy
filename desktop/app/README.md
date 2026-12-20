@@ -95,3 +95,11 @@ GitHub API) a minute after it starts and then once a day while Settings → "Loo
 downloads the new version in the background and offers "Restart to update" (menu, tray panel, Settings). It never
 restarts by itself. Every package is checked against the public key in `tauri.conf.json` before it is installed.
 An AppImage the user may not write, and development builds, only link to the release page.
+
+### Testing an update on Windows
+
+`scripts/windows-update-test.mjs` runs on the owner's Windows test VM (it needs that VM's GUI helper and Playwright
+setup, so it does not run anywhere else). It installs an older release from GitHub, signs in to a test server, waits
+for the app to download the newest release by itself, presses "Restart and update", and checks that the restarted
+app is the new version, is still signed in and uploads a new file. Then it removes the app, its data, the sync folder
+and the saved sign-in. Run it after a desktop release is out; the comment at its top shows the command.
