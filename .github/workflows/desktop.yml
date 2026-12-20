@@ -261,11 +261,16 @@ jobs:
           passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
           echo "$passed tests passed"
           if [ "$passed" -lt "$MIN_TESTS" ]; then echo "::error::Only $passed tests passed (at least $MIN_TESTS expected)"; exit 1; fi
-      - name: File Explorer badges (CloudyBadges.dll)
+      # The DLL itself against the badge server: badges shown, and nothing when it cannot prove the app knows the key.
+      - name: File Explorer badges (CloudyBadges.dll, tried against the badge server)
         working-directory: desktop
         run: |
-          node explorer/build.mjs
+          node explorer/build.mjs --test
           test -s explorer/build/CloudyBadges.dll
+          CLOUDY_TEST_EXPLORER="$(cygpath -w "$PWD/explorer/build")" \
+            cargo test -p cloudy-core --locked --test finder the_explorer_dll -- --nocapture 2>&1 | tee "$RUNNER_TEMP/dll.log"
+          grep -q 'the_explorer_dll_proves_itself_and_shows_the_badges ... ok' "$RUNNER_TEMP/dll.log" \
+            || { echo "::error::The Explorer DLL test did not run"; exit 1; }
       - name: License texts for About
         working-directory: desktop
         run: node app/scripts/notices.mjs

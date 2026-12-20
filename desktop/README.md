@@ -124,11 +124,14 @@ Development runs can act as such a desktop with `CLOUDY_TEST_WEAK_STORE=1`.
 A green tick (synced), blue arrows (being synced, or new and not synced yet) or a red mark (not synced: the account's
 problem list; folders above a problem show it too) on the items in every running account's folder, in Finder, File
 Explorer, GNOME Files, Nemo, Caja and Dolphin. The file manager side holds no state: `core/src/finder.rs` serves the
-answers on `127.0.0.1` (random port) and writes the port and two random values to `finder.json` (0600, removed at
+answers on `127.0.0.1` (random port) and writes the port and a random key to `finder.json` (0600, removed at
 quit) at a fixed place: `~/Library/Application Support/Cloudy/` (macOS), `%APPDATA%\Cloudy\` (Windows),
-`~/.config/Cloudy/` (Linux). The app sends the first value when an extension connects (an extension checks it before
-saying anything: a process of another user that took over the port learns nothing), the extension must answer with the
-second. Then one JSON object per line (`folders`, `ask`, `badges`, `changed`; see the comment at the top of finder.rs).
+`~/.config/Cloudy/` (Linux). Since 3.0.5 both sides prove they know the key without sending it: the extension sends a
+random challenge, the app answers it with an HMAC-SHA256 of the key and adds its own challenge, which the extension
+answers the same way. Only the two challenges and the two answers travel, all of them new each time, so a process of
+another user that connects to the app, or takes over the port after a crash, learns nothing it can use. (Up to 3.0.4
+the file held two fixed values and the app sent one of them to whoever connected.) Then one JSON object per line
+(`folders`, `ask`, `badges`, `changed`; see the comment at the top of finder.rs).
 The answers come from `SyncEngine.badge(path)`; the engine announces changed paths (`badges` event), so the badges
 update live. The badges show only while Cloudy runs. Settings has one switch per computer ("Finder", "File Explorer"
 or "File manager"; on Windows and Linux stored as `badges: false` in settings.json, on macOS by pluginkit).

@@ -1,8 +1,8 @@
 // Cloudy's sync badges in Dolphin (KDE): a green tick on synced items, blue arrows while they sync, a red mark on
 // items that could not be synced. Dolphin asks every overlay plugin about each item it shows (getOverlays, which must
 // answer at once): this one answers from what the Cloudy app said, asks the app about the rest over a loopback
-// connection, and announces the answer (overlaysChanged). The app writes its port and two random values to
-// ~/.config/Cloudy/finder.json; protocol and the two proofs: see desktop/core/src/finder.rs. When Cloudy is not
+// connection, and announces the answer (overlaysChanged). The app writes its port and a random key to
+// ~/.config/Cloudy/finder.json; protocol and the challenges: see desktop/core/src/finder.rs. When Cloudy is not
 // running there are no badges. Pictures: the emblem-cloudy-* icons the app puts into ~/.local/share/icons/hicolor.
 #include <KOverlayIconPlugin>
 
@@ -12,6 +12,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMessageAuthenticationCode>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTcpSocket>
@@ -46,7 +48,8 @@ class Connection : public QObject {
  private:
   QTcpSocket m_sock;
   QByteArray m_in;
-  QString m_app, m_secret;
+  QString m_secret;     // the key in finder.json
+  QByteArray m_challenge; // ours, new for each connection
   bool m_verified = false;
   QStringList m_folders;
   QHash<QString, QString> m_badges; // path -> "synced" | "syncing" | "error" | "" (answered)
@@ -61,14 +64,34 @@ class Connection : public QObject {
     m_retry.setSingleShot(true);
     m_retry.setInterval(3000);
     connect(&m_retry, &QTimer::timeout, this, &Connection::open);
-    // Cloudy says who it is at once; something else that took over a stale port gets 10 seconds.
+    // Cloudy answers our challenge at once; something else that took over a stale port gets 10 seconds.
     m_proof.setSingleShot(true);
     m_proof.setInterval(10000);
     connect(&m_proof, &QTimer::timeout, this, [this] { if (!m_verified) lost(); });
+    connect(&m_sock, &QTcpSocket::connected, this, [this] {
+      quint32 r[8];
+      QRandomGenerator::system()->fillRange(r);
+      m_challenge = QByteArray(reinterpret_cast<const char *>(r), sizeof r).toHex();
+      send({{QStringLiteral("challenge"), QString::fromLatin1(m_challenge)}});
+    });
     connect(&m_sock, &QTcpSocket::readyRead, this, &Connection::readable);
     connect(&m_sock, &QTcpSocket::disconnected, this, &Connection::lost);
     connect(&m_sock, &QTcpSocket::errorOccurred, this, &Connection::lost);
     QTimer::singleShot(0, this, &Connection::open);
+  }
+
+  /** HMAC-SHA256 over "<who> <challenge>", keyed with the key's text, in lower-case hex. */
+  QByteArray answer(const char *who, const QByteArray &challenge) const {
+    return QMessageAuthenticationCode::hash(QByteArray(who) + ' ' + challenge, m_secret.toUtf8(),
+                                            QCryptographicHash::Sha256).toHex();
+  }
+
+  /** Compares in time that does not depend on where the values differ. */
+  static bool same(const QByteArray &a, const QByteArray &b) {
+    if (a.size() != b.size()) return false;
+    char d = 0;
+    for (qsizetype i = 0; i < a.size(); ++i) d |= a[i] ^ b[i];
+    return d == 0;
   }
 
   static QStringList emblem(const QString &badge) {
@@ -98,9 +121,9 @@ class Connection : public QObject {
     if (!f.open(QIODevice::ReadOnly)) { m_retry.start(); return; }
     const QJsonObject o = QJsonDocument::fromJson(f.read(4096)).object();
     const int port = o.value(QStringLiteral("port")).toInt();
-    m_secret = o.value(QStringLiteral("secret")).toString();
-    m_app = o.value(QStringLiteral("app")).toString();
-    if (port <= 0 || port > 65535 || m_secret.isEmpty() || m_app.isEmpty()) { m_retry.start(); return; }
+    m_secret = o.value(QStringLiteral("key")).toString();
+    if (port <= 0 || port > 65535 || m_secret.isEmpty()) { m_retry.start(); return; }
+    m_challenge.clear();
     m_in.clear();
     m_verified = false;
     m_sock.connectToHost(QStringLiteral("127.0.0.1"), quint16(port));
@@ -139,10 +162,14 @@ class Connection : public QObject {
 
   bool handle(const QJsonObject &msg) {
     if (!m_verified) {
-      // The app proves first that it read finder.json (else this is someone else on that port: say nothing).
-      if (msg.value(QStringLiteral("app")).toString() != m_app) return false;
+      // The app proves first that it knows the key in finder.json (else this is someone else on that port: say
+      // nothing more), then gets the answer to our challenge.
+      if (m_challenge.isEmpty()) return false;
+      const QByteArray given = msg.value(QStringLiteral("app")).toString().toLatin1();
+      const QByteArray theirs = msg.value(QStringLiteral("challenge")).toString().toLatin1();
+      if (!same(given, answer("app", m_challenge)) || theirs.size() != 64) return false;
       m_verified = true;
-      send({{QStringLiteral("hello"), m_secret}});
+      send({{QStringLiteral("hello"), QString::fromLatin1(answer("client", theirs))}});
       return true;
     }
     if (msg.value(QStringLiteral("folders")).isArray()) {

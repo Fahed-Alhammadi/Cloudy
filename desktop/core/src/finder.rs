@@ -1,11 +1,16 @@
 //! File manager badges (Finder Sync extension on macOS, the Explorer overlay DLL on Windows, the Nautilus/Nemo/Caja
 //! and Dolphin plugins on Linux). Port of src/main/finder.ts; the wire format is unchanged, byte for byte.
 //!
-//! The app listens on a random loopback port and writes `finder.json` (`{"port":…,"secret":…,"app":…}`, mode 0600,
-//! new values on every start) where only this user can read it. Both sides prove they read that file: the app first
-//! sends `{"app": proof}` (so a process of another user that took over the port after a crash learns nothing: the
-//! client checks it before saying anything), then the client's first line must be `{"hello": secret}`; anything else
-//! closes the connection. Then one JSON object per line each way:
+//! The app listens on a random loopback port and writes `finder.json` (`{"port":…,"key":…}`, mode 0600, a new key on
+//! every start) where only this user can read it. Both sides prove they know the key without ever sending it or
+//! anything that could be used again (challenge and answer; HMAC-SHA256 with the key's text as the key, answers in
+//! lower-case hex):
+//!   client → app  `{"challenge": c1}`                        64 random hex digits
+//!   app → client  `{"app": HMAC("app " + c1), "challenge": c2}`  the client checks it before saying anything else
+//!   client → app  `{"hello": HMAC("client " + c2)}`          anything else closes the connection
+//! So a process of another user that connects to the app, or takes over the port after a crash, learns nothing it
+//! can use: it cannot answer a challenge it has not seen. (Up to 3.0.4 the file held two fixed values and the app
+//! sent one of them to whoever connected.) Then one JSON object per line each way:
 //!   app → client  `{"folders": [abs, …]}`         the sync folders to badge (sent on connect and on change)
 //!   client → app  `{"ask": [abs, …]}`             badges wanted for these items
 //!   app → client  `{"badges": {abs: id, …}}`      "synced" | "syncing" | "error" | "" (none)
@@ -60,10 +65,23 @@ struct Inner {
 pub struct FinderBadges {
     port_file: PathBuf,
     secret: String,
-    app_proof: String,
     badge_of: BadgeOf,
     next_id: AtomicU64,
     inner: Mutex<Inner>,
+}
+
+/// A challenge: 64 hex digits.
+fn is_challenge(c: &str) -> bool {
+    c.len() == 64 && c.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The answer to a challenge: HMAC-SHA256 over `"<who> <challenge>"`, keyed with the key's text, in lower-case hex.
+pub fn answer(key: &str, who: &str, challenge: &str) -> String {
+    use hmac::{KeyInit, Mac};
+    let mut m =
+        hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).expect("HMAC takes any key");
+    m.update(format!("{who} {challenge}").as_bytes());
+    hex::encode(m.finalize().into_bytes())
 }
 
 fn random_hex() -> String {
@@ -102,14 +120,13 @@ impl FinderBadges {
         Arc::new(Self {
             port_file: port_file.into(),
             secret: random_hex(),
-            app_proof: random_hex(),
             badge_of,
             next_id: AtomicU64::new(1),
             inner: Mutex::default(),
         })
     }
 
-    /// The secret written to finder.json (tests).
+    /// The key written to finder.json (tests).
     pub fn secret(&self) -> &str {
         &self.secret
     }
@@ -152,10 +169,7 @@ impl FinderBadges {
             std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
             b.create(dir)?;
         }
-        let text = format!(
-            "{}\n",
-            json!({ "port": port, "secret": self.secret, "app": self.app_proof })
-        );
+        let text = format!("{}\n", json!({ "port": port, "key": self.secret }));
         crate::fsx::write_atomic(&self.port_file, text.as_bytes())
     }
 
@@ -182,7 +196,7 @@ impl FinderBadges {
         std::fs::read(&self.port_file)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .is_some_and(|v| v.get("secret").and_then(Value::as_str) == Some(&self.secret))
+            .is_some_and(|v| v.get("key").and_then(Value::as_str) == Some(&self.secret))
     }
 
     /// At quit, when there is no time for close(): the client must not find a port that is gone.
@@ -285,7 +299,9 @@ impl FinderBadges {
             unread,
             kill: kill.clone(),
         };
-        send(&client, &line(&json!({ "app": self.app_proof })));
+        // The client speaks first (its challenge); our own challenge, answered once.
+        let mine = random_hex();
+        let mut challenged = false;
         let mut verified = false;
         let mut buf: Vec<u8> = Vec::new();
         let mut chunk = vec![0u8; 64 * 1024];
@@ -311,10 +327,26 @@ impl FinderBadges {
                     ok = false;
                     break;
                 };
+                if !challenged {
+                    // First line: the client's challenge. Answered with ours, which proves we know the key.
+                    let Some(c) = msg
+                        .get("challenge")
+                        .and_then(Value::as_str)
+                        .filter(|c| is_challenge(c))
+                    else {
+                        ok = false;
+                        break;
+                    };
+                    challenged = true;
+                    let proof = answer(&self.secret, "app", &c.to_ascii_lowercase());
+                    send(&client, &line(&json!({ "app": proof, "challenge": mine })));
+                    continue;
+                }
                 if !verified {
-                    // The first line proves the other side read finder.json (only this user can).
+                    // Second line: the answer to our challenge proves the other side read finder.json.
                     let given = msg.get("hello").and_then(Value::as_str).unwrap_or("");
-                    if !same_secret(given.as_bytes(), self.secret.as_bytes()) {
+                    let want = answer(&self.secret, "client", &mine);
+                    if !same_secret(given.as_bytes(), want.as_bytes()) {
                         ok = false;
                         break;
                     }

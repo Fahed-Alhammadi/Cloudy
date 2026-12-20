@@ -330,8 +330,18 @@ async fn sign_in_set_up_sync_badges_conflicts_stop_and_sign_out() {
         )
         .unwrap()
     };
-    assert_eq!(next().await["app"], info["app"]);
-    wr.write_all(format!("{}\n", json!({ "hello": info["secret"] })).as_bytes())
+    let key = info["key"].as_str().unwrap();
+    let c1 = "ab".repeat(32);
+    wr.write_all(format!("{}\n", json!({ "challenge": c1 })).as_bytes())
+        .await
+        .unwrap();
+    let first = next().await;
+    assert_eq!(
+        first["app"],
+        json!(cloudy_core::finder::answer(key, "app", &c1))
+    );
+    let hello = cloudy_core::finder::answer(key, "client", first["challenge"].as_str().unwrap());
+    wr.write_all(format!("{}\n", json!({ "hello": hello })).as_bytes())
         .await
         .unwrap();
     assert_eq!(next().await, json!({ "folders": [suggested] }));

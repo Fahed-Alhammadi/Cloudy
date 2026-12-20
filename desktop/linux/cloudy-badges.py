@@ -4,9 +4,10 @@
 # The Cloudy app copies this file into ~/.local/share/{nautilus,nemo,caja}-python/extensions/ with HOST set in its
 # first line, and the emblem pictures into ~/.local/share/icons/hicolor/. It needs the file manager's Python extension
 # package (python3-nautilus, python3-nemo or python3-caja on Debian and Ubuntu). The extension knows nothing itself:
-# it asks the Cloudy app over a loopback connection whose port and two random values the app writes to
+# it asks the Cloudy app over a loopback connection whose port and random key the app writes to
 # ~/.config/Cloudy/finder.json. Protocol: see desktop/core/src/finder.rs. When Cloudy is not running there are no
 # badges.
+import hmac
 import json
 import os
 import socket
@@ -45,6 +46,11 @@ def port_file():
     return os.path.join(config, 'Cloudy', 'finder.json')
 
 
+def answer(key, who, challenge):
+    """HMAC-SHA256 over "<who> <challenge>", keyed with the key's text, in lower-case hex (desktop/core/src/finder.rs)."""
+    return hmac.new(key.encode(), f'{who} {challenge}'.encode(), 'sha256').hexdigest()
+
+
 class Connection:
     """The link to the Cloudy app, on the file manager's main loop (no threads: GLib calls back when data comes)."""
 
@@ -54,7 +60,7 @@ class Connection:
         self.inbuf = b''
         self.outbuf = b''
         self.out_watch = None
-        self.app = None
+        self.challenge = None
         self.secret = None
         self.verified = False
         self.folders = []
@@ -95,8 +101,8 @@ class Connection:
             with open(port_file(), encoding='utf-8') as f:
                 o = json.load(f)
             port = o['port']
-            if isinstance(port, int) and 0 < port < 65536 and isinstance(o['secret'], str) and isinstance(o['app'], str):
-                return port, o['secret'], o['app']
+            if isinstance(port, int) and 0 < port < 65536 and isinstance(o['key'], str) and o['key']:
+                return port, o['key']
         except (OSError, ValueError, KeyError, TypeError):
             pass
         return None
@@ -106,7 +112,7 @@ class Connection:
         if not found:
             GLib.timeout_add_seconds(3, self.connect)
             return False
-        port, self.secret, self.app = found
+        port, self.secret = found
         try:
             s = socket.create_connection(('127.0.0.1', port), timeout=2)
         except OSError:
@@ -118,7 +124,10 @@ class Connection:
         self.outbuf = b''
         self.verified = False
         self.watch = GLib.io_add_watch(s.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.readable)
-        # Cloudy says who it is at once; something else that took over a stale port gets 10 seconds.
+        # A new challenge each time: only the Cloudy that wrote finder.json can answer it (see desktop/core/src/finder.rs).
+        self.challenge = os.urandom(32).hex()
+        self.send({'challenge': self.challenge})
+        # Cloudy answers at once; something else that took over a stale port gets 10 seconds.
         GLib.timeout_add_seconds(10, self.no_proof, s)
         return False
 
@@ -176,11 +185,16 @@ class Connection:
 
     def handle(self, msg):
         if not self.verified:
-            # The app proves first that it read finder.json (else this is someone else on that port: say nothing).
-            if msg.get('app') != self.app:
+            # The app proves first that it knows the key in finder.json (else this is someone else on that port: say
+            # nothing more), then gets the answer to its own challenge.
+            want = answer(self.secret, 'app', self.challenge)
+            given, theirs = msg.get('app'), msg.get('challenge')
+            if not isinstance(given, str) or not hmac.compare_digest(given, want):
+                return False
+            if not isinstance(theirs, str) or len(theirs) != 64:
                 return False
             self.verified = True
-            self.send({'hello': self.secret})
+            self.send({'hello': answer(self.secret, 'client', theirs)})
             return True
         if isinstance(msg.get('folders'), list):
             self.folders = [f for f in msg['folders'] if isinstance(f, str)]

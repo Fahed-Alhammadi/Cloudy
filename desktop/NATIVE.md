@@ -84,7 +84,8 @@ desktop/
   The app never calls an engine method that may emit an event (pause, resume, start, set_excluded) while holding its
   own lock.
 - **Speed limits:** two process-wide limiters (`throttle::UPLOAD_LIMIT`, `DOWNLOAD_LIMIT`) shared by every account, as before.
-- **Badge server:** byte-compatible with finder.ts (`{"port","secret","app"}` file, proof line first, hello within 10 s,
+- **Badge server:** was byte-compatible with finder.ts up to 3.0.4 (`{"port","secret","app"}` file, proof line first);
+  since 3.0.5 `{"port","key"}` and challenge-response with HMAC-SHA256 (comment at the top of finder.rs). Hello within 10 s,
   limits 512 bytes before hello / 4 MiB per line / 10,000 asks / 8 MiB unread, batches every 250 ms). The pre-hello limit
   counts bytes (Node counted UTF-16 units); no client sends non-ASCII there. `Config.badge_port_file = None` means no
   server (development builds), so a test run never touches the installed app's finder.json.

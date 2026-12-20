@@ -2,9 +2,10 @@
 // and every program that shows a file dialog, asks each handler about each item it draws (IsMemberOf); that call must
 // be quick, so it only looks in a cache. Items not in the cache are asked of the Cloudy app by a background thread
 // over a loopback connection; when the answer comes, Explorer is told to draw that item again (SHChangeNotify).
-// The app writes its port and two random values to %APPDATA%\Cloudy\finder.json; protocol and the two proofs: see
+// The app writes its port and a random key to %APPDATA%\Cloudy\finder.json; protocol and the challenges: see
 // desktop/core/src/finder.rs. When Cloudy is not running there are no badges.
-// Build: explorer/build.mjs (MSVC). The Cloudy app registers this DLL for the current user (src/main/badges-win.ts).
+// Build: explorer/build.mjs (MSVC). The Cloudy app registers this DLL for the current user
+// (app/src-tauri/src/badges/windows.rs).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
@@ -12,6 +13,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <bcrypt.h>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -25,6 +27,7 @@
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "bcrypt.lib")
 
 namespace {
 
@@ -288,7 +291,7 @@ class Client {
     return out;
   }
 
-  bool ReadPortFile(int &port, std::string &secret, std::string &app) {
+  bool ReadPortFile(int &port, std::string &secret) {
     std::wstring file = PortFile();
     if (file.empty()) return false;
     HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -300,13 +303,46 @@ class Client {
     if (!ok || got == 0 || got >= sizeof data) return false;
     Json j;
     if (!ParseJson(std::string(data, got), j) || j.type != Json::Obj) return false;
-    const Json *jp = j.Get("port"), *js = j.Get("secret"), *ja = j.Get("app");
-    if (!jp || !js || !ja || jp->type != Json::Num || js->type != Json::Str || ja->type != Json::Str) return false;
+    const Json *jp = j.Get("port"), *jk = j.Get("key");
+    if (!jp || !jk || jp->type != Json::Num || jk->type != Json::Str || jk->str.empty()) return false;
     port = atoi(jp->str.c_str());
     if (port <= 0 || port > 65535) return false;
-    secret = js->str;
-    app = ja->str;
+    secret = jk->str;
     return true;
+  }
+
+  /** 32 random bytes as 64 lower-case hex digits. */
+  static bool RandomHex(std::string &out) {
+    unsigned char b[32];
+    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, b, sizeof b, BCRYPT_USE_SYSTEM_PREFERRED_RNG))) return false;
+    out = Hex(b, sizeof b);
+    return true;
+  }
+
+  static std::string Hex(const unsigned char *b, size_t n) {
+    static const char d[] = "0123456789abcdef";
+    std::string s;
+    for (size_t i = 0; i < n; ++i) { s += d[b[i] >> 4]; s += d[b[i] & 15]; }
+    return s;
+  }
+
+  /** HMAC-SHA256 over "<who> <challenge>", keyed with the key's text, in lower-case hex (desktop/core/src/finder.rs). */
+  static bool Answer(const std::string &key, const char *who, const std::string &challenge, std::string &out) {
+    std::string msg = std::string(who) + " " + challenge;
+    unsigned char mac[32];
+    NTSTATUS st = BCryptHash(BCRYPT_HMAC_SHA256_ALG_HANDLE, (PUCHAR)key.data(), (ULONG)key.size(), (PUCHAR)msg.data(),
+                             (ULONG)msg.size(), mac, sizeof mac);
+    if (!BCRYPT_SUCCESS(st)) return false;
+    out = Hex(mac, sizeof mac);
+    return true;
+  }
+
+  /** Compares in time that does not depend on where the values differ. */
+  static bool Same(const std::string &a, const std::string &b) {
+    if (a.size() != b.size()) return false;
+    unsigned char d = 0;
+    for (size_t i = 0; i < a.size(); ++i) d |= (unsigned char)(a[i] ^ b[i]);
+    return d == 0;
   }
 
   bool SendLine(const std::string &line) {
@@ -379,8 +415,8 @@ class Client {
 
   void Session() {
     int port;
-    std::string secret, app;
-    if (!ReadPortFile(port, secret, app)) return;
+    std::string secret;
+    if (!ReadPortFile(port, secret)) return;
     sock_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock_ == INVALID_SOCKET) return;
     sockaddr_in addr{};
@@ -391,19 +427,29 @@ class Client {
     BOOL nodelay = TRUE;
     setsockopt(sock_, IPPROTO_TCP, TCP_NODELAY, (const char *)&nodelay, sizeof nodelay);
 
-    // The app proves first that it read finder.json (else this is someone else on that port: say nothing). Its line
-    // is short; anything longer is not Cloudy and is not read on.
+    // A new challenge each time: only the Cloudy that wrote finder.json can answer it. The app proves first that it
+    // knows the key (else this is someone else on that port: say nothing more). Its line is short; anything longer
+    // is not Cloudy and is not read on.
+    std::string challenge;
+    if (!RandomHex(challenge)) return;
+    std::string ask = "{\"challenge\":";
+    Quote(ask, challenge);
+    if (!SendLine(ask + "}")) return;
     std::vector<std::string> lines;
     for (int waited = 0; lines.empty(); waited += 100) {
       if (waited > 10000 || !ReadSome(lines, 100, 512)) return;
     }
     Json first;
-    const Json *proof;
-    if (!ParseJson(lines[0], first) || !(proof = first.Get("app")) || proof->type != Json::Str || proof->str != app) return;
+    const Json *proof, *theirs;
+    std::string want, hello;
+    if (!ParseJson(lines[0], first) || !(proof = first.Get("app")) || proof->type != Json::Str ||
+        !(theirs = first.Get("challenge")) || theirs->type != Json::Str || theirs->str.size() != 64 ||
+        !Answer(secret, "app", challenge, want) || !Same(proof->str, want) || !Answer(secret, "client", theirs->str, hello))
+      return;
     lines.erase(lines.begin());
-    std::string hello = "{\"hello\":";
-    Quote(hello, secret);
-    if (!SendLine(hello + "}")) return;
+    std::string line = "{\"hello\":";
+    Quote(line, hello);
+    if (!SendLine(line + "}")) return;
     {
       std::lock_guard<std::mutex> lock(mu_);
       verified_ = true;

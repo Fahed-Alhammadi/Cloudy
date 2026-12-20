@@ -1,4 +1,4 @@
-// Test helper for test/explorer.test.ts (Windows only, built by explorer/build.mjs --test).
+// Test helper for core/tests/finder.rs (Windows only, built by explorer/build.mjs --test).
 //   harness direct <dll> <path>=<synced|syncing|error|none> ...
 //       loads the DLL itself and asks its three handlers until every item has the expected badge (10 s at most)
 // Exit code 0 when everything came as expected.

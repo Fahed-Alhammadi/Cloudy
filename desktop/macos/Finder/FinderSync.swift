@@ -5,6 +5,7 @@
 // sent), then this extension sends the other. Protocol: see desktop/core/src/finder.rs. When
 // Cloudy is not running there are no badges (no folders are watched).
 import Cocoa
+import CryptoKit
 import FinderSync
 
 final class FinderSync: FIFinderSync {
@@ -18,7 +19,9 @@ final class FinderSync: FIFinderSync {
     private var waiting = Set<String>()
     private var flushPlanned = false
     /** What the app must send first, and what to answer once it did (from finder.json, per connection). */
-    private var expectedApp: String?
+    /// Our challenge for this connection (a new one each time; see desktop/core/src/finder.rs).
+    private var challenge = ""
+    /// The key in finder.json.
     private var secret = ""
     private var verified = false
 
@@ -55,20 +58,23 @@ final class FinderSync: FIFinderSync {
 
     // MARK: Talking to Cloudy
 
-    /** Port and secret of the running Cloudy app (the file is in the real home folder, not this sandbox's). */
-    private func portFile() -> (port: UInt16, secret: String, app: String)? {
+    /** Port and key of the running Cloudy app (the file is in the real home folder, not this sandbox's). */
+    private func portFile() -> (port: UInt16, key: String)? {
         guard let pw = getpwuid(getuid()), let home = pw.pointee.pw_dir else { return nil }
         let url = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Application Support/Cloudy/finder.json")
         guard let data = try? Data(contentsOf: url),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let port = obj["port"] as? Int, port > 0, port < 65536,
-              let secret = obj["secret"] as? String, let app = obj["app"] as? String else { return nil }
-        return (UInt16(port), secret, app)
+              let key = obj["key"] as? String, !key.isEmpty else { return nil }
+        return (UInt16(port), key)
     }
 
     private func connect() {
         guard fd < 0 else { return }
-        guard let (port, secret, app) = portFile() else { return retryLater() }
+        guard let (port, key) = portFile() else { return retryLater() }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return retryLater() }
+        challenge = bytes.map { String(format: "%02x", $0) }.joined()
         let s = socket(AF_INET, SOCK_STREAM, 0)
         guard s >= 0 else { return retryLater() }
         var addr = sockaddr_in()
@@ -84,15 +90,28 @@ final class FinderSync: FIFinderSync {
         setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         fd = s
         buffer.removeAll()
-        expectedApp = app
-        self.secret = secret
+        secret = key
         verified = false
         let src = DispatchSource.makeReadSource(fileDescriptor: s, queue: queue)
         src.setEventHandler { [weak self] in self?.readAvailable() }
         src.setCancelHandler { close(s) }
         source = src
         src.resume()
-        // Nothing is sent before the app proved itself (see handle).
+        // Only our challenge goes out before the app proved itself (see handle).
+        if !send(["challenge": challenge]) { return disconnected() }
+    }
+
+    /** HMAC-SHA256 over "<who> <challenge>", keyed with the key's text, in lower-case hex. */
+    private func answer(_ who: String, _ challenge: String) -> String {
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(who) \(challenge)".utf8), using: SymmetricKey(data: Data(secret.utf8)))
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /** Compares in time that does not depend on where the values differ. */
+    private func same(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        guard x.count == y.count else { return false }
+        return zip(x, y).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
     private func retryLater() {
@@ -115,7 +134,7 @@ final class FinderSync: FIFinderSync {
         let n = read(fd, &chunk, chunk.count)
         if n <= 0 { return disconnected() }
         buffer.append(contentsOf: chunk[0..<n])
-        if buffer.count > 16 * 1024 * 1024 { return disconnected() }
+        if buffer.count > (verified ? 16 * 1024 * 1024 : 512) { return disconnected() } // the app's first line is short
         while let nl = buffer.firstIndex(of: 0x0A) {
             let line = buffer[buffer.startIndex..<nl]
             buffer.removeSubrange(buffer.startIndex...nl)
@@ -125,9 +144,12 @@ final class FinderSync: FIFinderSync {
 
     private func handle(_ msg: [String: Any]) {
         if !verified {
-            guard let app = msg["app"] as? String, let want = expectedApp, app == want else { return disconnected() }
+            // The app proves first that it knows the key in finder.json (else this is someone else on that port: say
+            // nothing more), then gets the answer to its own challenge.
+            guard let app = msg["app"] as? String, same(app, answer("app", challenge)),
+                  let theirs = msg["challenge"] as? String, theirs.utf8.count == 64 else { return disconnected() }
             verified = true
-            guard send(["hello": secret]) else { return disconnected() }
+            guard send(["hello": answer("client", theirs)]) else { return disconnected() }
             // Everything Finder already shows is asked again (Cloudy was restarted, or started after Finder).
             if !known.isEmpty { ask(Array(known.values)) }
             return
