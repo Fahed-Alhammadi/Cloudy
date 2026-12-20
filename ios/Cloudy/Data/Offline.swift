@@ -127,7 +127,20 @@ final class Offline: @unchecked Sendable {
             // as "nothing is kept" (the next save would then write an empty list over it).
             try? await Task.sleep(for: .seconds(2))
         }
-        let read = data.flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+        var read: Saved?
+        if let data {
+            read = Self.decode(data)
+            if read == nil, lock.withLock({ epoch == 0 }) {
+                // Not a list at all (never written like this: writes are whole). Kept aside to look at; the copies
+                // no list knows are nobody's, as when there is no list.
+                saveLock.withLock {
+                    let aside = root.appendingPathComponent("state.damaged.json", isDirectory: false)
+                    try? fm.removeItem(at: aside)
+                    try? fm.moveItem(at: stateFile, to: aside)
+                    for dir in [filesDir, dirsDir, tmpDir] { try? fm.removeItem(at: dir) }
+                }
+            }
+        }
         let changed: Bool = lock.withLock {
             defer { loaded = true }
             // Everything was removed while the file was being read (a sign-out right at the start): it stays removed.
@@ -145,6 +158,26 @@ final class Offline: @unchecked Sendable {
             return true
         }
         if changed { publish() }
+    }
+
+    /// state.json as written. When the whole no longer decodes (one entry the app can't read any more, e.g. after a
+    /// change to `FileNode`), every part that still does is kept: the pins and whose account it is above all, so one
+    /// bad entry can't drop every pin (and the next save write an empty list over them). What is left out comes back
+    /// with the next sync. Nil only when this is not a JSON object.
+    private static func decode(_ data: Data) -> Saved? {
+        if let whole = try? JSONDecoder().decode(Saved.self, from: data) { return whole }
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        func part<T: Decodable>(_ value: Any?, as: T.Type) -> T? {
+            guard let value, JSONSerialization.isValidJSONObject([value]),
+                  let d = try? JSONSerialization.data(withJSONObject: [value]) else { return nil }
+            return (try? JSONDecoder().decode([T].self, from: d))?.first
+        }
+        var out = Saved()
+        out.pinned = (obj["pinned"] as? [Any])?.compactMap { part($0, as: Int64.self) }
+        out.account = part(obj["account"], as: Account.self)
+        out.etags = (obj["etags"] as? [String: Any])?.compactMapValues { $0 as? String }
+        out.nodes = (obj["nodes"] as? [String: Any])?.compactMapValues { part($0, as: FileNode.self) }
+        return out
     }
 
     /// Returns once the saved state is in memory.
