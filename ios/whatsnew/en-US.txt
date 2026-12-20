@@ -1,3 +1,6 @@
-• Remove a file from Recent without deleting it: swipe it and tap Remove, or use "Remove from Recent" in its menu, also for several selected files. "Clear Recent" is in the Recent page's menu. Your files stay where they are (server 2.13).
-• Swiping a file in Recent no longer offers Delete there, so it can't be deleted by mistake. Delete is still in the file's menu.
-• Recent shows the same files on all your devices, and a file deleted elsewhere can no longer be opened or sent from an old list.
+• Files shared to Cloudy keep their own names: "nginx.conf" no longer becomes "nginx.conf.txt".
+• Sharing a folder keeps hidden files such as .env; only system clutter like .DS_Store is left out.
+• Transfers shows the name a file was stored under, such as "photo (2).jpg".
+• Photos picked in Cloudy keep their own names, and pictures with transparency keep it.
+• Camera Backup counts uploads correctly on more home servers.
+• New text file adds ".txt" only when the name has no extension.

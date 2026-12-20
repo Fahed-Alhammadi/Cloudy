@@ -1,2 +1,5 @@
-• Remove a file from Recent without deleting it: "Remove from Recent" in its menu, also for several selected files. "Clear Recent" in the Recent page's menu. Your files stay where they are (server 2.13).
-• Recent shows the same files on all your devices, and a file deleted elsewhere can no longer be opened or sent from an old list.
+• Save to device keeps the file's own name: "nginx.conf" no longer becomes "nginx.conf.txt".
+• Files shared from another app still upload after Android closes Cloudy in the background.
+• Offline videos and music play, and text that isn't UTF-8 opens read-only instead of being damaged on save.
+• Long unsaved text survives turning the phone.
+• New text file adds ".txt" only when the name has no extension.

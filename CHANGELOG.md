@@ -11,9 +11,9 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
-## Unreleased
+## 2.14.0 (2026-12-20)
 
-**File names and types: nothing renames your files any more.**
+**File names and types: nothing renames your files any more.** Nothing to do before updating with Docker.
 
 - Downloads are sent as plain bytes, so no browser changes a name to match a type ("nginx.conf" stays "nginx.conf").
 - Names with an apostrophe and accented letters download correctly in Chrome ("L'été.jpg" came out as "L'_t_.jpg").

@@ -24,8 +24,8 @@ android {
         applicationId = "io.cloudy.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 60
-        versionName = "1.32.0"
+        versionCode = 61
+        versionName = "1.32.1"
     }
 
     signingConfigs {
