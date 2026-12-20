@@ -69,6 +69,7 @@ struct NodeListView: View {
     @State private var loading: Task<Void, Never>?
     @State private var waiting: Task<Void, Never>?
     @State private var actions = FileActions()
+    @State private var askingClear = false
 
     init(kind: ListKind, selecting: Binding<Bool> = .constant(false)) {
         self.kind = kind
@@ -78,7 +79,7 @@ struct NodeListView: View {
 
     var body: some View {
         List(shown, selection: actions.ticked) { node in
-            FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node)).cloudyPlainRows()
+            FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node), recentList: kind == .recent).cloudyPlainRows()
         }
         .listStyle(.plain)
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
@@ -94,6 +95,24 @@ struct NodeListView: View {
             if !actions.selecting && !shown.isEmpty && kind != .shared {
                 ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() } }
             }
+            // Recent: Clear Recent empties the list and leaves every file where it is (server 2.13+).
+            if !actions.selecting && !shown.isEmpty && kind == .recent && actions.canRemoveRecent {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button(role: .destructive) { askingClear = true } label: { Label("Clear Recent", systemImage: "clock.badge.xmark") }
+                    } label: { Label("More", systemImage: "ellipsis.circle") }
+                }
+            }
+        }
+        .confirmationDialog("Clear Recent?", isPresented: $askingClear, titleVisibility: .visible) {
+            Button("Clear Recent", role: .destructive) {
+                Task {
+                    do { try await API.shared.clearRecent() } catch { actions.error = actionErrorText(error) }
+                    await load()
+                }
+            }
+        } message: {
+            Text("Your files stay where they are. Files you open, add or change later show up here again.")
         }
         .refreshable { await load() }
         .task {
@@ -101,6 +120,7 @@ struct NodeListView: View {
             actions.canModify = { $0.owner == Session.shared.user?.id } // others' files: their folder isn't ours to change
             actions.unstarredLeave = kind == .favorites // a star removed here takes its row along at once
             actions.reloadAfterPreview = kind == .recent // the file just opened moves to the top
+            actions.recentList = kind == .recent // the selection bar offers "Remove" (from Recent)
             await load()
         }
         .onLiveChange(shares: kind == .shared, any: kind != .shared, recent: kind == .recent) { Task { await load() } }
@@ -110,7 +130,7 @@ struct NodeListView: View {
     }
 
     /// Files moved to the trash leave at once (`actions.gone`), before the server answers.
-    private var shown: [FileNode] { (nodes ?? []).filter { !actions.gone.contains($0.id) } }
+    private var shown: [FileNode] { (nodes ?? []).filter { !actions.gone.contains($0.id) && !actions.outOfRecent.contains($0.id) } }
 
     private var title: LocalizedStringKey {
         switch kind {

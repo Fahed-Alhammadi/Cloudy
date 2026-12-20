@@ -64,6 +64,14 @@ final class FileActions {
     var removed = 0
     /// Recent lists: opening a file moves it to the top, so the list reloads when the viewer closes.
     var reloadAfterPreview = false
+    /// The Recent list ("See All") sets this: the selection bar offers "Remove" (from Recent) there.
+    var recentList = false
+    /// Files taken out of Recent here: the Recent lists leave them out at once, before the server answers (a swipe
+    /// that removes a row must change the list's data in the same step). Not `gone`: the file itself stays, and Home
+    /// shows it under Favorites all the same.
+    var outOfRecent = Set<Int64>()
+    /// The server can take files out of Recent (2.13+); older servers only have Delete.
+    var canRemoveRecent: Bool { Session.shared.user?.recentRemove == true }
     private var task: Task<Void, Never>?
     private var taskId: UUID?
 
@@ -194,6 +202,33 @@ final class FileActions {
         }
     }
 
+    /// "Remove from Recent": only the person's Recent changes, the files stay where they are ("Delete" is the one that
+    /// moves them to the trash). A file comes back to Recent when it is opened, added or changed again.
+    @MainActor
+    func removeFromRecent(_ nodes: [FileNode]) {
+        guard !nodes.isEmpty else { return }
+        let ids = Set(nodes.map(\.id))
+        if selecting { endSelection() }
+        withAnimation { outOfRecent.formUnion(ids) }
+        Task {
+            var failed = Set<Int64>()
+            for n in nodes {
+                do { try await API.shared.removeRecent(n.id) } catch { failed.insert(n.id) }
+            }
+            if !failed.isEmpty {
+                withAnimation { outOfRecent.subtract(failed) }
+                if nodes.count == 1, let n = nodes.first {
+                    self.error = String(localized: "\"\(isolated(n.name))\" could not be removed from Recent.")
+                } else {
+                    self.error = String(localized: "\(failed.count) failed")
+                }
+            }
+            // The list read after the server's answer no longer has them; only then may they be forgotten here.
+            await changed()
+            outOfRecent.subtract(ids.subtracting(failed))
+        }
+    }
+
     @MainActor
     func cancelDownload() {
         task?.cancel()
@@ -257,7 +292,7 @@ final class FileActions {
     /// The row's ⋯ menu and long-press menu: the same labels, order and groups as the viewer's actions sheet
     /// (`FileActionsSheet`), with Select and Open first.
     @MainActor @ViewBuilder
-    func menu(for node: FileNode) -> some View {
+    func menu(for node: FileNode, recent: Bool = false) -> some View {
         let modify = canModify(node)
         let leave = node.shareId != nil && node.shareType == "user"
         Section {
@@ -281,6 +316,10 @@ final class FileActions {
             }
             Button { self.setFavorite(node, !node.isFavorite) } label: {
                 node.isFavorite ? Label("Remove from Favorites", systemImage: "star.slash") : Label("Add to Favorites", systemImage: "star")
+            }
+            // Shown from Recent: out of Recent only, nothing happens to the file.
+            if recent && canRemoveRecent {
+                Button { self.removeFromRecent([node]) } label: { Label("Remove from Recent", systemImage: "clock.badge.xmark") }
             }
         }
         Section {
@@ -435,8 +474,13 @@ private struct SelectionBar: View {
             item("Move", "folder", enabled: !modifiable.isEmpty) {
                 actions.transferring = FileActions.Transfer(nodes: modifiable, copy: false)
             }
-            item("Copy", "doc.on.doc", enabled: !chosen.isEmpty) {
-                actions.transferring = FileActions.Transfer(nodes: chosen, copy: true)
+            if actions.recentList && actions.canRemoveRecent {
+                // Recent: "Remove" (from Recent, the files stay) takes Copy's place; Copy is still in each file's menu.
+                item("Remove", "clock.badge.xmark", enabled: !chosen.isEmpty) { actions.removeFromRecent(chosen) }
+            } else {
+                item("Copy", "doc.on.doc", enabled: !chosen.isEmpty) {
+                    actions.transferring = FileActions.Transfer(nodes: chosen, copy: true)
+                }
             }
             item("Favorite", "star", enabled: chosen.contains { !$0.isFavorite }) {
                 actions.runEach(chosen.filter { !$0.isFavorite }, counting: \.starred) { try await API.shared.setFavorite($0.id, true) }
@@ -491,9 +535,11 @@ struct ActionsButton: View {
     let node: FileNode
     let actions: FileActions
     var circle = false
+    /// Shown in a Recent list: the menu offers "Remove from Recent".
+    var recent = false
 
     var body: some View {
-        Menu { actions.menu(for: node) } label: {
+        Menu { actions.menu(for: node, recent: recent) } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(circle ? Theme.text : Theme.textMuted)
@@ -516,6 +562,9 @@ struct FileRow: View {
     var person: RowPerson? = nil
     /// More → Available Offline: the swipe removes the offline copy instead of deleting the file.
     var offlineList = false
+    /// Recent (Home's and "See All"): the menu offers "Remove from Recent", and the swipe takes the row out of Recent
+    /// instead of deleting the file (a swipe in Recent used to put the file itself in the trash).
+    var recentList = false
 
     var body: some View {
         Group {
@@ -530,8 +579,8 @@ struct FileRow: View {
                     HStack(spacing: 2) {
                         NodeRow(node: node, subtitle: subtitle, person: person)
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityActions { actions.menu(for: node) }
-                        ActionsButton(node: node, actions: actions)
+                            .accessibilityActions { actions.menu(for: node, recent: recentList) }
+                        ActionsButton(node: node, actions: actions, recent: recentList)
                     }
                 }
             } else {
@@ -542,17 +591,25 @@ struct FileRow: View {
                         NodeRow(node: node, subtitle: subtitle, person: person)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityActions { actions.menu(for: node) }
-                    ActionsButton(node: node, actions: actions)
+                    .accessibilityActions { actions.menu(for: node, recent: recentList) }
+                    ActionsButton(node: node, actions: actions, recent: recentList)
                 }
             }
         }
-        .contextMenu { if !actions.selecting { actions.menu(for: node) } }
+        .contextMenu { if !actions.selecting { actions.menu(for: node, recent: recentList) } }
         .swipeActions(edge: .trailing) {
             if actions.selecting {
             } else if offlineList {
                 Button(role: .destructive) { actions.setOffline(node, false) } label: {
                     Label("Remove Offline Copy", systemImage: "xmark.circle")
+                }
+            } else if recentList && actions.canRemoveRecent {
+                Button(role: .destructive) { actions.removeFromRecent([node]) } label: {
+                    Label("Remove", systemImage: "clock.badge.xmark")
+                }
+                .tint(.gray)
+                if actions.isOwner(node) {
+                    Button { actions.sharing = node } label: { Label("Share", systemImage: "person.crop.circle.badge.plus") }.tint(.accentColor)
                 }
             } else {
                 if actions.canModify(node) {

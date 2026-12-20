@@ -2,6 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "\"%@\" could not be moved to the trash." : {},
+    "\"%@\" could not be removed from Recent." : {},
     "\"%@\" will be deleted forever." : {},
     "%@ can no longer open it." : {},
     "%@ items" : {},
@@ -84,6 +85,8 @@
     "Choose “Make Available Offline” in a file's or folder's menu to keep a copy on this iPhone." : {},
     "Clear" : {},
     "Clear completed transfers" : {},
+    "Clear Recent" : {},
+    "Clear Recent?" : {},
     "Close" : {},
     "Cloudy" : {
       "shouldTranslate" : false
@@ -280,6 +283,7 @@
     "Recent" : {},
     "Remove" : {},
     "Remove \"%@\" from your shared items?" : {},
+    "Remove from Recent" : {},
     "Remove Offline Copy" : {},
     "Remove Password" : {},
     "Remove expiry date" : {},
@@ -421,6 +425,7 @@
     "You're offline. Showing files from %@." : {},
     "You're offline. Showing the files saved on this iPhone." : {},
     "Your Cloudy server is online." : {},
+    "Your files stay where they are. Files you open, add or change later show up here again." : {},
     "Your initials are shown instead." : {},
     "or" : {},
     "until %@." : {}

@@ -24,6 +24,8 @@ struct User: Codable, Hashable {
     var uploadFile: Bool?
     /// The administrator's rules for public links (`/api/me` only, server 2.6+); nil: a server without them.
     var sharing: SharingRules?
+    /// "Remove from Recent" and "Clear Recent" (`DELETE /api/recent[/{id}]`, server 2.13+, `/api/me` only).
+    var recentRemove: Bool?
 
     var name: String { (displayName ?? "").isEmpty ? id : displayName! }
 }

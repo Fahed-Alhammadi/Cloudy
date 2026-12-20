@@ -44,7 +44,7 @@ private struct HomeView: View {
             .listRowBackground(Theme.plain)
             if let home {
                 section("Recent", route: .recent, nodes: home.recent, max: Self.recentShown,
-                        empty: "Files you open, add or change show up here.")
+                        empty: "Files you open, add or change show up here.", recent: true)
                 section("Favorites", route: .favorites, nodes: home.favorites, max: Self.favoritesShown,
                         empty: "Star a file or folder to find it here.")
             }
@@ -101,7 +101,7 @@ private struct HomeView: View {
     // MARK: Sections
 
     private var shownRecent: [FileNode] {
-        Array((home?.recent ?? []).filter { !actions.gone.contains($0.id) }.prefix(Self.recentShown))
+        Array((home?.recent ?? []).filter { !actions.gone.contains($0.id) && !actions.outOfRecent.contains($0.id) }.prefix(Self.recentShown))
     }
 
     private var shownFavorites: [FileNode] {
@@ -115,8 +115,9 @@ private struct HomeView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: LocalizedStringKey, route: Route, nodes: [FileNode], max: Int, empty: LocalizedStringKey) -> some View {
-        let shown = Array(nodes.filter { !actions.gone.contains($0.id) }.prefix(max))
+    private func section(_ title: LocalizedStringKey, route: Route, nodes: [FileNode], max: Int, empty: LocalizedStringKey,
+                         recent: Bool = false) -> some View {
+        let shown = Array(nodes.filter { !actions.gone.contains($0.id) && !(recent && actions.outOfRecent.contains($0.id)) }.prefix(max))
         Section {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.title2.bold()).foregroundStyle(Theme.text)
@@ -137,7 +138,7 @@ private struct HomeView: View {
                     .listRowSeparator(.hidden)
                     .selectionDisabled()
             }
-            ForEach(shown) { node in FileRow(node: node, actions: actions) }
+            ForEach(shown) { node in FileRow(node: node, actions: actions, recentList: recent) }
         }
         .cloudyPlainRows()
     }

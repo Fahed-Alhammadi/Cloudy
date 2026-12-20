@@ -180,6 +180,10 @@ final class API: @unchecked Sendable {
     func setFavorite(_ id: Int64, _ fav: Bool) async throws { try await send(fav ? "POST" : "DELETE", "/api/nodes/\(id)/favorite") }
     func favorites() async throws -> [FileNode] { try await get("/api/favorites") }
     func recent() async throws -> [FileNode] { try await get("/api/recent") }
+    /// Takes a file out of the person's Recent only; the file stays where it is (server 2.13+).
+    func removeRecent(_ id: Int64) async throws { try await send("DELETE", "/api/recent/\(id)") }
+    /// Empties the person's Recent; no file is touched (server 2.13+).
+    func clearRecent() async throws { try await send("DELETE", "/api/recent") }
     /// The person opened this file in Cloudy's viewer: it goes to the top of Recent (server 2.8+; older servers answer
     /// 404). Best effort, never shown: sync, offline copies and backups don't call it.
     func noteOpened(_ id: Int64) { Task { try? await send("POST", "/api/nodes/\(id)/opened") } }
