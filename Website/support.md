@@ -38,6 +38,23 @@ to reset it.
 - **Server:** run `docker compose pull && docker compose up -d`. Read [what changed](https://github.com/Fahed-Alhammadi/Cloudy/blob/main/CHANGELOG.md)
   first: some versions ask you to change a setting.
 
+## Clearing Recent
+
+Recent lists the files you opened, added or changed lately. To take files off it without deleting them:
+
+- **Web:** in *Recent* or on *Home*, open a file's menu and choose *Remove from Recent* (select several files to remove
+  them together). *Clear Recent* at the top of the Recent page empties it.
+- **iPhone:** swipe a file in Recent and tap *Remove*, or choose *Remove from Recent* in its menu. *Clear Recent* is in the
+  Recent page's menu.
+- **Android:** choose *Remove from Recent* in a file's menu, or select several files. *Clear Recent* is in the Recent
+  page's menu.
+- **Mac, Windows and Linux:** the desktop app's *Activity* page has *Clear activity*, and *Remove from list* in each
+  entry's menu. This also empties the Recent part of the menu bar or tray menu.
+
+The files themselves stay where they are, on your devices and on the server. A file shows up in Recent again when it is
+opened, added or changed later. *Delete* is still in each file's menu, and moves the file itself to Deleted files. The
+phone apps and the web need server 2.13 or newer for this.
+
 ## Deleting your account
 
 In the web app open *Settings → Delete account*, or in the phone apps open *More*, tap your account at the top and tap *Delete account* (versions before iPhone 1.25 and Android 1.26: tap your profile picture and open your account at the top of Settings), then confirm with your password. This

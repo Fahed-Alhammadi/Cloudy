@@ -94,7 +94,7 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
 - **Files:** a list or a grid with thumbnails of photos (HEIC too) and PDFs, sorted by name, date or size.
   Drag files or whole folders from your computer onto the page or onto a folder: a strip at the top names where
   they go. Resumable uploads, previews for images, video, audio and PDF, a text editor, versions, trash, favorites,
-  recent files (the ones you open, add or change), search (accents ignored, folders shared with you included), and download a folder or several items
+  recent files (the ones you open, add or change; take one off Recent or clear it, the files stay where they are), search (accents ignored, folders shared with you included), and download a folder or several items
   as one ZIP.
 - **Sharing:** with users or groups, read-only or editable; public links with a password, an expiry date, and
   optional upload into the shared folder.
@@ -102,11 +102,11 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
   transferred again; edits in two places keep both copies; deletions go to the trash. Several accounts at once, each
   in its own folder (`~/Cloudy/<username>`). Badges in Finder, File Explorer and Linux file managers (GNOME Files,
   Nemo, Caja, Dolphin) show what is synced, still syncing or could not be synced. A window shows the overview,
-  transfers (cancel, retry), activity and conflicts (keep both, this computer's or the server's), lets you turn
+  transfers (cancel, retry), activity (clear it or remove one entry; your files stay) and conflicts (keep both, this computer's or the server's), lets you turn
   subfolders off one by one, limit upload and download speed and add your own ignore rules. It runs in the menu bar
   (status and recent files) or the system tray (on Windows a small panel above the tray icon).
 - **Phone apps:** five tabs: Home (camera backup, transfers and the server at a glance, recent files, including the ones you
-  open, and favorites), Files, Photos (every picture by date, server 2.6+), Shared (with you, by you, links) and More. Browse,
+  open, and favorites; "Remove from Recent" or "Clear Recent" never touches the files, server 2.13+), Files, Photos (every picture by date, server 2.6+), Shared (with you, by you, links) and More. Browse,
   preview and share files, send them to other apps and receive files from any app's share sheet ("Share to Cloudy"),
   upload whole folders with everything inside them (Android: + › Upload folder; iPhone: share a folder to Cloudy, for
   example from the Files app; a name that is already taken becomes "Name (2)"),
