@@ -710,6 +710,14 @@ object Uploads {
         if (items.size > 1 || items.firstOrNull()?.ticket == 0) toast(app, app.getString(R.string.uploaded_n_of_m, n, items.size))
     }
 
+    /** [uri] when it is a copy the app made of a shared file (in cache/incoming), as a file. */
+    private fun keptCopy(app: Context, uri: Uri): File? {
+        if (uri.scheme != "file") return null
+        val f = File(uri.path ?: return null)
+        val incoming = File(app.cacheDir, io.cloudy.app.MainActivity.INCOMING).canonicalPath + File.separator
+        return f.takeIf { it.canonicalPath.startsWith(incoming) && it.isFile }
+    }
+
     private fun copyShared(app: Context, uris: List<Uri>, transfers: List<Transfer>): List<UploadItem> {
         val all = File(app.cacheDir, "shared")
         all.listFiles()?.forEach { if (it.name != session) it.deleteRecursively() }
@@ -719,11 +727,20 @@ object Uploads {
         // and opening takes a moment where copying videos can take long.
         for ((g, group) in uris.chunked(50).withIndex()) {
             val opened = group.map { uri ->
-                Triple(uri, runCatching { queryName(app, uri).first }.getOrNull(), runCatching { app.contentResolver.openInputStream(uri) }.getOrNull())
+                Triple(uri, runCatching { queryName(app, uri).first }.getOrNull(),
+                    if (keptCopy(app, uri) != null) null else runCatching { app.contentResolver.openInputStream(uri) }.getOrNull())
             }
             for ((i, o) in opened.withIndex()) {
                 val (uri, name, input) = o
                 val t = transfers[g * 50 + i]
+                // Copied when it was shared (MainActivity.keepCopies): moved into this upload's folder, not copied again.
+                keptCopy(app, uri)?.let { kept ->
+                    val copy = File(dir, copies.incrementAndGet().toString())
+                    val ok = t.status != Transfer.Status.CANCELLED && kept.renameTo(copy)
+                    if (name != null) t.name = name
+                    out += UploadItem(uri, name, copy.takeIf { ok }, t)
+                    continue
+                }
                 name?.let { t.name = it }
                 // The banner already names what is being prepared, unless it is busy showing another batch.
                 if (name != null && !queue.isLocked) { state.name = name; state.progress = 0f }
@@ -910,7 +927,9 @@ fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: B
     }
     if (newTextFile) TextPrompt(stringResource(R.string.new_text_file), "Notes.txt", confirm = stringResource(R.string.create), onDismiss = { newTextFile = false }) { name ->
         newTextFile = false
-        val fileName = if ('.' in name) name else "$name.txt"
+        // Same rule as the web and iPhone: an extension is 1 to 10 characters after the last dot, no spaces.
+        val base = name.trimEnd('.')
+        val fileName = if (Regex("\\.[^.\\s]{1,10}$").containsMatchIn(base)) base else "$base.txt"
         scope.launch {
             runCatching { Services.api.createTextFile(folderId, fileName) }
                 .onSuccess { onChanged(); nav.navigate("preview/${it.id}") }
@@ -952,7 +971,12 @@ fun SharedUploadRow(sharedUris: MutableState<List<Uri>>, folderId: Long) {
         leadingContent = { Icon(Icons.Outlined.UploadFile, null) },
         trailingContent = {
             Row {
-                TextButton(onClick = { sharedUris.value = emptyList() }) { Text(stringResource(R.string.dismiss)) }
+                TextButton(onClick = {
+                    sharedUris.value = emptyList()
+                    // The copies made when the files were shared are not needed any more.
+                    val incoming = File(context.cacheDir, io.cloudy.app.MainActivity.INCOMING)
+                    Services.appScope.launch(Dispatchers.IO) { incoming.deleteRecursively() }
+                }) { Text(stringResource(R.string.dismiss)) }
                 TextButton(onClick = { val u = sharedUris.value; sharedUris.value = emptyList(); Uploads.startShared(context, folderId, u) }) { Text(stringResource(R.string.upload)) }
             }
         },

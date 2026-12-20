@@ -315,7 +315,27 @@ private class PdfDoc(file: File) {
     }
 }
 
-private val draftSaver = Saver<String?, String>(save = { it?.takeIf { s -> s.length <= 100_000 } }, restore = { it })
+/**
+ * Keeps an unsaved draft over rotation and process death. A long one does not fit the saved state (Android refuses
+ * more than about 1 MB there), so it goes to a file in the app's cache and only its place is kept (it was dropped).
+ */
+private fun draftSaver(dir: java.io.File, id: Long) = Saver<String?, String>(
+    save = { s ->
+        when {
+            s == null -> null
+            s.length <= 100_000 -> s
+            else -> runCatching {
+                val f = java.io.File(dir.apply { mkdirs() }, "$id.txt")
+                f.writeText(s)
+                DRAFT_FILE + f.path
+            }.getOrNull()
+        }
+    },
+    restore = { saved ->
+        if (saved.startsWith(DRAFT_FILE)) runCatching { java.io.File(saved.removePrefix(DRAFT_FILE)).readText() }.getOrNull() else saved
+    },
+)
+private const val DRAFT_FILE = "\u0000draft-file:"
 
 /** [bytes] as text when they are valid UTF-8, else null. */
 internal fun strictUtf8(bytes: ByteArray): String? = runCatching {
@@ -332,7 +352,8 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf<String?>(null) }
     // The draft survives rotation (up to a size the saved-state bundle can hold); null until the file is loaded.
-    var draft by rememberSaveable(n.id, stateSaver = draftSaver) { mutableStateOf<String?>(null) }
+    val drafts = java.io.File(androidx.compose.ui.platform.LocalContext.current.cacheDir, "drafts")
+    var draft by rememberSaveable(n.id, stateSaver = remember(n.id) { draftSaver(drafts, n.id) }) { mutableStateOf<String?>(null) }
     val text = draft ?: ""
     var failed by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }

@@ -54,7 +54,7 @@ class CloudyApp : Application(), SingletonImageLoader.Factory {
         loader.memoryCache?.clear()
         Services.appScope.launch(Dispatchers.IO) {
             loader.diskCache?.clear()
-            listOf("open", "pdf", "video-frames").forEach { java.io.File(cacheDir, it).deleteRecursively() }
+            listOf("open", "pdf", "video-frames", "drafts", MainActivity.INCOMING).forEach { java.io.File(cacheDir, it).deleteRecursively() }
         }
     }
 

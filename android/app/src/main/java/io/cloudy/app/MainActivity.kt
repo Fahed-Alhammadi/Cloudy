@@ -16,6 +16,12 @@ import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.cloudy.app.data.AppLock
+import io.cloudy.app.data.SafeName
+import io.cloudy.app.ui.queryName
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.cloudy.app.ui.CloudyTheme
 import io.cloudy.app.ui.LockScreen
 import io.cloudy.app.ui.LoginScreen
@@ -85,6 +91,38 @@ class MainActivity : FragmentActivity() {
         }
         if (uris.isNullOrEmpty()) return false
         sharedUris.value = uris
+        keepCopies(uris)
         return true
+    }
+
+    /**
+     * The other app's permission to read what it shared lasts only while this screen lives: when Android ended the
+     * app while the user was picking a folder, the upload later failed ("cannot read"). So the files are copied into
+     * the app's cache right away, under their own names, and those copies are what is offered and uploaded.
+     */
+    private fun keepCopies(uris: List<Uri>) {
+        val app = applicationContext
+        Services.appScope.launch(Dispatchers.IO) {
+            val all = File(app.cacheDir, INCOMING)
+            all.listFiles()?.forEach { it.deleteRecursively() } // earlier shares: uploaded or dismissed by now
+            val dir = File(all, System.currentTimeMillis().toString())
+            val copies = uris.mapIndexed { i, uri ->
+                runCatching {
+                    val name = SafeName.segment(queryName(app, uri).first)
+                    val f = File(File(dir, i.toString()).apply { mkdirs() }, name)
+                    app.contentResolver.openInputStream(uri)!!.use { input -> f.outputStream().use { input.copyTo(it) } }
+                    Uri.fromFile(f)
+                }.getOrNull() ?: uri // no room or unreadable: the original, as before
+            }
+            withContext(Dispatchers.Main) {
+                // Only if this share is still the one waiting (not uploaded, dismissed or replaced meanwhile).
+                if (sharedUris.value == uris) sharedUris.value = copies
+            }
+        }
+    }
+
+    companion object {
+        /** Copies of shared files waiting to be uploaded (see keepCopies). */
+        const val INCOMING = "incoming"
     }
 }
