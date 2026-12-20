@@ -1,6 +1,4 @@
+• Available offline is sturdier: if the list of offline files on this iPhone is ever damaged, Cloudy keeps what it can still read instead of forgetting every offline file.
 • Files shared to Cloudy keep their own names: "nginx.conf" no longer becomes "nginx.conf.txt".
 • Sharing a folder keeps hidden files such as .env; only system clutter like .DS_Store is left out.
 • Transfers shows the name a file was stored under, such as "photo (2).jpg".
-• Photos picked in Cloudy keep their own names, and pictures with transparency keep it.
-• Camera Backup counts uploads correctly on more home servers.
-• New text file adds ".txt" only when the name has no extension.
