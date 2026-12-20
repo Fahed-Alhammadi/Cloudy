@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
@@ -195,16 +196,44 @@ class UploadState {
     var remaining by mutableIntStateOf(0)
 }
 
+/**
+ * The type to save [name] under with the system "Save" screen. Android adds the type's own extension to a name whose
+ * extension it does not link to that type: "app.ini" saved as text/plain (the server's type for .ini, .conf, .log …)
+ * became "app.ini.txt". So only the type Android itself links to the name's extension is given; for any other name
+ * it gets plain bytes, which it never renames.
+ */
+fun saveType(name: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext.takeIf { it.isNotEmpty() && '/' !in it }?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        ?: "application/octet-stream"
+}
+
 fun queryName(context: Context, uri: Uri): Pair<String, Long> {
-    var name = uri.lastPathSegment ?: "file"
+    var name: String? = null
     var size = -1L
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-        if (c.moveToFirst()) {
-            c.getString(0)?.let { name = it }
-            if (!c.isNull(1)) size = c.getLong(1)
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                c.getString(0)?.takeIf { it.isNotBlank() }?.let { name = it }
+                if (!c.isNull(1)) size = c.getLong(1)
+            }
         }
     }
-    return name to size
+    return uploadName(context, uri, name) to size
+}
+
+/**
+ * The name to upload [uri] under: the app's own name for it ([given], DISPLAY_NAME) as it is. Without one, the last
+ * part of its address, which can be "1000012345" or "image:1234": only the part after any "/" or ":" is kept, and it
+ * gets the extension Android links to the content's type, so the file still opens elsewhere. A name the app gave is
+ * never changed ("Makefile" stays "Makefile").
+ */
+fun uploadName(context: Context, uri: Uri, given: String?): String {
+    given?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    val base = uri.lastPathSegment.orEmpty().substringAfterLast('/').substringAfterLast(':').trim().ifEmpty { "file" }
+    if ('.' in base.drop(1)) return base
+    val ext = runCatching { context.contentResolver.getType(uri) }.getOrNull()?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+    return if (ext.isNullOrEmpty()) base else "$base.$ext"
 }
 
 /**
@@ -233,8 +262,8 @@ private suspend fun prepare(context: Context, item: UploadItem): Prepared {
     val uri = item.uri
     // Content-provider queries can take seconds (cloud-backed pickers): never on the UI thread.
     val (queried, knownSize) = try {
-        withContext(Dispatchers.IO) { item.copy?.let { (item.name ?: uri.lastPathSegment ?: "file") to it.length() } ?: queryName(context, uri) }
-    } catch (e: Exception) { uri.lastPathSegment.orEmpty() to -1L }
+        withContext(Dispatchers.IO) { item.copy?.let { (item.name ?: uploadName(context, uri, null)) to it.length() } ?: queryName(context, uri) }
+    } catch (e: Exception) { uploadName(context, uri, null) to -1L }
     return Prepared(item, item.name ?: queried, knownSize).also {
         item.transfer.name = it.name
         item.transfer.size = it.size
@@ -1302,7 +1331,7 @@ fun NodeActions(
     // The sheet stays open while the system "Save" screen is up and closes when it answers: this launcher lives in the
     // sheet, so closing the sheet first unregistered it and the answer was lost — the picker had already created the
     // file, which then stayed empty (0 KB).
-    val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(node.mime.ifEmpty { "application/octet-stream" })) { uri ->
+    val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(saveType(if (node.isDir) node.name + ".zip" else node.name))) { uri ->
         onClose()
         // App scope, like uploads: leaving the screen mid-download must not leave an empty file behind either.
         if (uri != null) Services.appScope.launch {

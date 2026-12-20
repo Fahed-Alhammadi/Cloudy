@@ -96,6 +96,10 @@ class Api(private val session: Session) {
     private val uploadHttp: OkHttpClient by lazy { http.newBuilder().retryOnConnectionFailure(false).build() }
 
     private suspend fun send(method: String, path: String, body: RequestBody? = null, headers: Map<String, String> = emptyMap(), server: String = session.server, client: OkHttpClient = http): String =
+        sendBytes(method, path, body, headers, server, client).decodeToString()
+
+    /** [send], answering the body's bytes as they came (a text file may not be UTF-8). */
+    private suspend fun sendBytes(method: String, path: String, body: RequestBody? = null, headers: Map<String, String> = emptyMap(), server: String = session.server, client: OkHttpClient = http): ByteArray =
         withContext(Dispatchers.IO) {
             val req = Request.Builder().url(url(path, server)).method(method, body ?: if (method in listOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody(null) else null)
             headers.forEach { (k, v) -> req.header(k, v) }
@@ -105,7 +109,8 @@ class Api(private val session: Session) {
             try {
                 execute(client.newCall(req.build())) { res ->
                     if (ours) { if (res.code in 502..504) Connection.failed() else Connection.answered() }
-                    val text = res.body.string()
+                    val bytes = res.body.bytes()
+                    val text = if (res.isSuccessful) "" else bytes.decodeToString()
                     if (!res.isSuccessful) {
                         // Only when the rejected token is still the current one: a late answer to a request sent before
                         // logging out and in again must not sign the new session out.
@@ -116,7 +121,7 @@ class Api(private val session: Session) {
                         val twoFactor = body?.get("twoFactor")?.jsonPrimitive?.content == "true"
                         throw ApiException(res.code, msg ?: "HTTP ${res.code}", twoFactor, said = msg != null)
                     }
-                    text
+                    bytes
                 }
             } catch (e: IOException) {
                 if (ours && unreachable(e)) Connection.failed()
@@ -374,6 +379,9 @@ class Api(private val session: Session) {
 
     suspend fun downloadText(id: Long): String = send("GET", "/api/nodes/$id/download?inline")
 
+    /** A file's bytes (the text editor checks they are UTF-8 before it lets anyone change them). */
+    suspend fun downloadBytes(id: Long): ByteArray = sendBytes("GET", "/api/nodes/$id/download?inline")
+
     /**
      * Resumable chunked upload; returns the new node id (0 when the last chunk landed but its answer was lost).
      * [resumeId]: an upload session from an earlier, interrupted attempt ([onSession] reports each new one), so a
@@ -420,7 +428,7 @@ class Api(private val session: Session) {
      * stored after its last chunk, refused, cancelled, or expired a day after its last chunk).
      */
     suspend fun uploadState(id: String): UploadStatus? =
-        try { decode(send("GET", "/api/uploads/$id")) } catch (e: ApiException) { if (e.status == 404) null else throw e }
+        try { decode(send("GET", "/api/uploads/$id")) } catch (e: ApiException) { if (e.status == 404 && e.said) null else throw e }
 
     /** Drops the server's partial upload [id] (a paused upload that was cancelled, or one that failed). */
     suspend fun discardUpload(id: String) { send("DELETE", "/api/uploads/$id") }
@@ -646,7 +654,7 @@ class Api(private val session: Session) {
                     } catch (g: ApiException) {
                         // Gone after the last chunk: it was stored, and its answer lost. Not after a 409, though: the
                         // server also drops the session when it refuses the finished file.
-                        if (g.status == 404 && !saw409 && offset + n == size) return ChunkResult(size, true, null)
+                        if (g.status == 404 && g.said && !saw409 && offset + n == size) return ChunkResult(size, true, null)
                         throw e
                     } catch (g: IOException) {
                         if (++attempt > 8) throw e // network still down: ask again (resending could not tell the difference)

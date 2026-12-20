@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -215,7 +216,9 @@ class PlayerHolder(app: android.app.Application) : androidx.lifecycle.AndroidVie
     private var player: ExoPlayer? = null
 
     fun player(n: FileNode): ExoPlayer = player ?: ExoPlayer.Builder(getApplication())
-        .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(Services.api.http)))
+        // DefaultDataSource: a copy kept offline is a file:// address, which OkHttp alone can't read (pinned videos
+        // and songs did not play at all); http(s) still goes through the app's OkHttp client.
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(getApplication(), OkHttpDataSource.Factory(Services.api.http))))
         .build().apply {
             val local = Services.offline.localFile(n)
             setMediaItem(MediaItem.fromUri(local?.toURI()?.toString() ?: Services.api.downloadUrl(n.id, inline = true)))
@@ -314,6 +317,14 @@ private class PdfDoc(file: File) {
 
 private val draftSaver = Saver<String?, String>(save = { it?.takeIf { s -> s.length <= 100_000 } }, restore = { it })
 
+/** [bytes] as text when they are valid UTF-8, else null. */
+internal fun strictUtf8(bytes: ByteArray): String? = runCatching {
+    Charsets.UTF_8.newDecoder()
+        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+}.getOrNull()
+
 /** Text file; editable (with Save) when the user may change it. Saving keeps the old content as a version. */
 @Composable
 private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, onSaved: (FileNode) -> Unit) {
@@ -328,16 +339,24 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
     // The version this text was read from: sent with Save, so a newer save by someone else is not replaced unseen.
     var etag by rememberSaveable(n.id) { mutableStateOf(n.etag) }
     var changedElsewhere by rememberSaveable(n.id) { mutableStateOf(false) }
+    // Not UTF-8 (an old Windows or Latin-1 file): shown, not edited. Saving wrote it back as UTF-8 with replacement
+    // characters in place of every special one.
+    var notUtf8 by remember { mutableStateOf(false) }
     LaunchedEffect(n.id) {
         runCatching {
-            withContext(Dispatchers.IO) { Services.offline.localFile(n)?.readText() } ?: run {
+            withContext(Dispatchers.IO) { Services.offline.localFile(n)?.readBytes() } ?: run {
                 // Read before the text (the listing this screen came from may be old): if the file changes between
                 // the two requests, Save asks; the other order would overwrite that change.
                 val current = runCatching { Services.api.node(n.id).node.etag }.getOrNull()
-                Services.api.downloadText(n.id).also { if (current != null && draft == null) etag = current }
+                Services.api.downloadBytes(n.id).also { if (current != null && draft == null) etag = current }
             }
         }
-            .onSuccess { loaded = it; if (draft == null) draft = it }
+            .onSuccess { bytes ->
+                val strict = strictUtf8(bytes)
+                notUtf8 = strict == null
+                val text = strict ?: bytes.decodeToString()
+                loaded = text; if (draft == null) draft = text
+            }
             .onFailure { failed = it.message }
     }
     fun save(overwrite: Boolean) {
@@ -366,13 +385,18 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
         dismissButton = { androidx.compose.material3.TextButton(onClick = { changedElsewhere = false }) { Text(stringResource(R.string.cancel)) } },
     )
     val original = loaded
+    val canEdit = canEdit && !notUtf8
     val changed = canEdit && original != null && text != original
     LaunchedEffect(changed) { onDirty(changed) }
     when {
         failed != null -> EmptyState(Icons.Outlined.CloudOff, failed!!)
         original == null -> Loading()
-        !canEdit -> Text(original, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(20.dp))
+        !canEdit -> Column(Modifier.fillMaxSize()) {
+            if (notUtf8) Text(stringResource(R.string.not_utf8_read_only), Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Text(original, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(20.dp))
+        }
         // imePadding: edge-to-edge, so the editor must shrink above the keyboard itself (adjustResize no longer does it).
         // The page is the text itself, edge to edge; its state and Save sit in a bar at the bottom, in reach of the
         // thumb and right above the keyboard. imePadding: edge-to-edge, so the editor shrinks above the keyboard itself.

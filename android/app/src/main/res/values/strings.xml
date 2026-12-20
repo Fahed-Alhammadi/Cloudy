@@ -505,4 +505,5 @@
     <string name="link_takes_uploads">Takes uploads</string>
     <string name="link_ends_on">Ends %1$s</string>
     <string name="link_ended_on">Ended %1$s</string>
+    <string name="not_utf8_read_only">This file isn\'t UTF-8 text, so it can only be viewed here. Saving it would change its special characters.</string>
 </resources>
