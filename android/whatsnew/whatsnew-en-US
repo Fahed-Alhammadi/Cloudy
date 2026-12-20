@@ -1,4 +1,2 @@
-• Recent shows the same files on all your devices: a file you open elsewhere moves to the top here too (server 2.12).
-• A file deleted on another device can no longer be opened, sent or shared from an old list. Cloudy says it was deleted and the list updates.
-• Photos and Available offline drop items deleted elsewhere, and Shared links update on their own.
-• Signing out also clears pictures and copies kept on the phone.
+• Remove a file from Recent without deleting it: "Remove from Recent" in its menu, also for several selected files. "Clear Recent" in the Recent page's menu. Your files stay where they are (server 2.13).
+• Recent shows the same files on all your devices, and a file deleted elsewhere can no longer be opened or sent from an old list.

@@ -5,7 +5,7 @@ resolver = "2"
 members = ["core", "core-ffi", "app/src-tauri"]
 
 [workspace.package]
-version = "3.0.2"
+version = "3.0.3"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/Fahed-Alhammadi/Cloudy"

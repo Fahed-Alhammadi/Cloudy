@@ -11,6 +11,18 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.13.0 (2026-12-20)
+
+**Remove a file from Recent without deleting it.** Nothing to do before updating with Docker.
+
+- New "Remove from Recent" in a Recent file's menu and for several selected files, and "Clear Recent" on the Recent
+  page. Only your Recent changes: the files stay where they are. A file shows up in Recent again when it is opened,
+  added or changed later. Before, the only way to get a file off Recent was Delete, which moved the file itself to the
+  trash.
+- Your other devices and tabs update their Recent at once.
+- API: `DELETE /api/recent/:id` and `DELETE /api/recent`; `/api/me` says `recentRemove: true`. The new phone apps show
+  the actions only on servers that have them.
+
 ## 2.12.0 (2026-12-20)
 
 **Recent stays the same on all your devices.** Nothing to do before updating with Docker.

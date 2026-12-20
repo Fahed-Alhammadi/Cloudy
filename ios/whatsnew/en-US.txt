@@ -1,4 +1,3 @@
-• Recent shows the same files on all your devices: a file you open elsewhere moves to the top here too (server 2.12).
-• A file deleted on another device can no longer be opened, sent or shared from an old list. Cloudy says it was deleted and the list updates.
-• Shared links and the files you shared update on their own.
-• A copy kept on your iPhone still opens at once when the server can't be reached.
+• Remove a file from Recent without deleting it: swipe it and tap Remove, or use "Remove from Recent" in its menu, also for several selected files. "Clear Recent" is in the Recent page's menu. Your files stay where they are (server 2.13).
+• Swiping a file in Recent no longer offers Delete there, so it can't be deleted by mistake. Delete is still in the file's menu.
+• Recent shows the same files on all your devices, and a file deleted elsewhere can no longer be opened or sent from an old list.
