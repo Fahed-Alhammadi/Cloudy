@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Star
@@ -52,6 +53,8 @@ class SelectionActions(
     val onUnfavorite: (() -> Unit)?,
     val onMove: (() -> Unit)?,
     val onDelete: (() -> Unit)?,
+    /** Recent only: takes the files out of Recent and leaves them where they are. */
+    val onRemoveRecent: (() -> Unit)? = null,
 )
 
 /**
@@ -88,6 +91,10 @@ fun SelectionTopBar(a: SelectionActions) {
                     a.onUnfavorite?.let { un ->
                         DropdownMenuItem({ Text(stringResource(R.string.remove_favorite)) }, leadingIcon = { Icon(Icons.Outlined.Star, null) },
                             onClick = { menu = false; un() })
+                    }
+                    a.onRemoveRecent?.let { rm ->
+                        DropdownMenuItem({ Text(stringResource(R.string.remove_from_recent)) }, leadingIcon = { Icon(Icons.Outlined.HistoryToggleOff, null) },
+                            onClick = { menu = false; rm() })
                     }
                 }
             }

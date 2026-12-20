@@ -21,6 +21,8 @@ data class User(
     val uploadBatch: UploadBatch? = null,
     /** The administrator's rules for public links (server 2.6+, `/api/me` only); null = no rules (older servers). */
     val sharing: SharingRules? = null,
+    /** "Remove from Recent" and "Clear Recent" (`DELETE /api/recent[/{id}]`, server 2.13+, `/api/me` only). */
+    val recentRemove: Boolean = false,
 )
 
 /** Administration → Sharing: whether links work at all, may take uploads, and need a password or an end date. */

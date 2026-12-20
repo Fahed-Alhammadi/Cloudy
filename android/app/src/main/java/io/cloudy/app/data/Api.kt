@@ -188,6 +188,10 @@ class Api(private val session: Session) {
      *  Sync, offline copies and photo backup never call it. */
     suspend fun noteOpened(id: Long) { send("POST", "/api/nodes/$id/opened") }
     suspend fun recent(): List<FileNode> = decode(send("GET", "/api/recent"))
+    /** Takes a file out of the person's Recent only; the file stays where it is (server 2.13+). */
+    suspend fun removeRecent(id: Long) { send("DELETE", "/api/recent/$id") }
+    /** Empties the person's Recent; no file is touched (server 2.13+). */
+    suspend fun clearRecent() { send("DELETE", "/api/recent") }
     /** Home (server 2.6+; 404 before): recent files and favorites with where they are. */
     suspend fun home(): HomeData = decode(send("GET", "/api/home"))
     /** Every picture and video of the account, newest first by the date taken (server 2.6+); [after] = the previous page's `next`. */

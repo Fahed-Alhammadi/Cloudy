@@ -83,6 +83,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -1096,6 +1097,8 @@ fun NodeList(
     grid: Boolean = false,
     onSelecting: (Boolean) -> Unit = {},
     unstarLeaves: Boolean = false,
+    /** The Recent list: "Remove from Recent" in the file's sheet and the selection's ⋮ (server 2.13+). */
+    fromRecent: Boolean = false,
     /** Shown instead of a blank screen when the last row is on its way out (deleted, or its star removed). */
     empty: @Composable () -> Unit = {},
     /** The screen shows the selection in its own top bar (see [SelectionHost] and [SelectionTopBar]). */
@@ -1165,7 +1168,9 @@ fun NodeList(
                 count = selected.size, onClose = { selectedIds = emptyList() }, onSelectAll = { selectedIds = shown.map { it.id } },
                 onSend = onSend, onFavorite = onFavorite,
                 onUnfavorite = if (starred.isEmpty()) null else ({ bulkAct(starred, leave = unstarLeaves) { star(it, false) } }),
-                onMove = onMove, onDelete = onDelete)
+                onMove = onMove, onDelete = onDelete,
+                onRemoveRecent = if (fromRecent && Services.session.user.value?.recentRemove == true)
+                    ({ bulkAct(selected, leave = true, then = { done, _ -> Snacks.removedFromRecent(context, done.size) }) { Services.api.removeRecent(it.id) } }) else null)
         }
         DisposableEffect(host) { onDispose { host.actions = null } }
         // The list as it is now (a refresh may have added files since this started collecting).
@@ -1218,7 +1223,7 @@ fun NodeList(
         }
     }
     sheetFor?.let { node ->
-        NodeActions(node, nav, canModify(node), reload, scope, onSelect = { selectedIds = listOf(node.id) }, unstarLeaves = unstarLeaves,
+        NodeActions(node, nav, canModify(node), reload, scope, onSelect = { selectedIds = listOf(node.id) }, unstarLeaves = unstarLeaves, fromRecent = fromRecent,
             onLeaving = { on -> leaving = if (on) leaving + node.id else leaving - node.id }, onTrashed = { trashed(listOf(node)) }) { sheetFor = null }
     }
     when (bulk) {
@@ -1284,6 +1289,8 @@ private suspend fun star(node: FileNode, on: Boolean) {
 fun NodeActions(
     node: FileNode, nav: NavController, canModify: Boolean, reload: () -> Unit, scope: CoroutineScope, onSelect: (() -> Unit)? = null,
     unstarLeaves: Boolean = false, onLeaving: (Boolean) -> Unit = {},
+    /** Shown from Recent: offers "Remove from Recent" (only Recent changes, the file stays; server 2.13+). */
+    fromRecent: Boolean = false,
     /** After a delete went through: the snackbar (with Undo). By default it reloads with [reload]. */
     onTrashed: (() -> Unit)? = null, onClose: () -> Unit,
 ) {
@@ -1362,6 +1369,10 @@ fun NodeActions(
             else SheetAction(stringResource(R.string.make_offline), Icons.Outlined.DownloadForOffline) { act { Services.offline.pin(node); toast(app, app.getString(R.string.available_offline)) } }
             SheetAction(stringResource(if (node.favorite) R.string.remove_favorite else R.string.add_favorite), if (node.favorite) Icons.Filled.Star else Icons.Outlined.StarOutline) {
                 act(leave = unstarLeaves && node.favorite) { star(node, !node.favorite) }
+            }
+            // Recent only: out of Recent, nothing else happens to the file (Delete, below, is the one that trashes it).
+            if (fromRecent && me?.recentRemove == true) SheetAction(stringResource(R.string.remove_from_recent), Icons.Outlined.HistoryToggleOff) {
+                act(leave = true, done = { Snacks.removedFromRecent(app, 1) }) { Services.api.removeRecent(node.id) }
             }
             SheetDivider()
             if (canModify) {
@@ -1449,12 +1460,36 @@ fun FavoritesScreen(nav: NavController) {
     }
 }
 
-/** Home → Recent → See all: the files changed lately, newest first. */
+/** Home → Recent → See all: the files changed lately, newest first. ⋮ → Clear Recent (server 2.13+) empties the list. */
 @Composable
 fun RecentScreen(nav: NavController) {
+    val context = LocalContext.current
     val selection = remember { SelectionHost() }
-    Scaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.recent), nav) }) { pad ->
+    val me by Services.session.user.collectAsStateWithLifecycle()
+    var asking by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    Scaffold(topBar = {
+        selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.recent), nav) {
+            if (me?.recentRemove == true) Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text(stringResource(R.string.clear_recent)) }, leadingIcon = { Icon(Icons.Outlined.HistoryToggleOff, null) },
+                        onClick = { menu = false; asking = true })
+                }
+            }
+        }
+    }) { pad ->
         NodeListContent(nav, "recent", Modifier.padding(pad), selection)
+    }
+    if (asking) ConfirmDialog(stringResource(R.string.clear_recent_title), stringResource(R.string.clear_recent_text), stringResource(R.string.clear_recent), { asking = false }) {
+        asking = false
+        val app = context.applicationContext
+        // The server's "recent" event reloads this list (and Home, and the person's other devices).
+        Services.appScope.launch {
+            runCatching { Services.api.clearRecent() }
+                .onSuccess { Snacks.show(app, app.getString(R.string.recent_cleared)) }
+                .onFailure { toast(app, actionError(app, it)) }
+        }
     }
 }
 
@@ -1594,7 +1629,7 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
             error != null && list == null -> EmptyState(Icons.Outlined.CloudOff, error!!) { scope.launch { load() } }
             list == null -> Loading()
             list.isEmpty() -> empty()
-            else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, unstarLeaves = kind == "favorites", empty = empty, host = host, subtitle = { n ->
+            else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, unstarLeaves = kind == "favorites", fromRecent = kind == "recent", empty = empty, host = host, subtitle = { n ->
                 when (kind) {
                     "shared-in" -> listOfNotNull(n.ownerName ?: n.owner, if (n.isDir) null else formatSize(n.size),
                         context.getString(if (n.canEdit == true) R.string.can_edit else R.string.view_only)).joinToString(" · ")

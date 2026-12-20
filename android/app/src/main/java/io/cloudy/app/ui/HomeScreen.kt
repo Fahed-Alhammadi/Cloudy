@@ -150,7 +150,8 @@ fun HomeScreen(nav: NavController) {
         }
     }
     sheetFor?.let { node ->
-        NodeActions(node, nav, canModify = node.owner == me?.id, reload = reload, scope = scope) { sheetFor = null }
+        NodeActions(node, nav, canModify = node.owner == me?.id, reload = reload, scope = scope,
+            fromRecent = recent.orEmpty().any { it.id == node.id }) { sheetFor = null }
     }
 }
 

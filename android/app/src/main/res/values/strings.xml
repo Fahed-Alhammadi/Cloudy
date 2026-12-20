@@ -11,6 +11,15 @@
     <string name="saved">Saved</string>
     <string name="delete">Delete</string>
     <string name="failed">Failed</string>
+    <string name="remove_from_recent">Remove from Recent</string>
+    <plurals name="n_removed_from_recent">
+        <item quantity="one">Removed from Recent. The file is still in its folder.</item>
+        <item quantity="other">%d files removed from Recent. They are still in their folders.</item>
+    </plurals>
+    <string name="clear_recent">Clear Recent</string>
+    <string name="clear_recent_title">Clear Recent?</string>
+    <string name="clear_recent_text">Your files stay where they are. Files you open, add or change later show up here again.</string>
+    <string name="recent_cleared">Recent cleared</string>
     <string name="item_gone">This item was deleted or is no longer shared with you.</string>
     <string name="add">Add</string>
     <string name="more">More</string>

@@ -41,6 +41,13 @@ object Snacks {
         }
     }
 
+    /** After "Remove from Recent": says the files are still in their folders (only Recent changed). */
+    fun removedFromRecent(context: Context, n: Int) {
+        if (n <= 0) return
+        val app = context.applicationContext
+        show(app, app.resources.getQuantityString(R.plurals.n_removed_from_recent, n, n))
+    }
+
     /**
      * After files went to the trash: "3 items moved to Deleted files", with Undo when they were all the user's own
      * (others' files go to their owner's trash, which only the owner can restore from). Undo puts them back where they
