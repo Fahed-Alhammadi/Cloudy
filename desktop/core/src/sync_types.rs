@@ -329,6 +329,8 @@ pub enum EngineEvent {
     /// A folder taken out of sync that was left on this computer (it had changes not on the server).
     Kept(String),
     Transfers,
+    /// A folder taken out of sync was renamed or moved on the server: the new list of excluded folders, to be saved.
+    Excluded(Vec<String>),
 }
 
 static IGNORED: LazyLock<Regex> = LazyLock::new(|| {

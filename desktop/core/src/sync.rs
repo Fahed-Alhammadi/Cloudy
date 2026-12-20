@@ -326,6 +326,9 @@ struct Inner {
     ended: Vec<Transfer>,
     held: HashSet<String>,
     cycle_excluded: Option<Arc<Vec<String>>>,
+    /// Server ids of the excluded folders (from the listings as last synced), by id: one renamed or moved on the
+    /// server is found again under its new name and stays out (it used to be downloaded in full).
+    excluded_ids: HashMap<i64, String>,
     rules: Arc<Rules>,
     cycle_rules: Option<Arc<Rules>>,
     ignored_here: HashMap<String, (u64, u64)>,
@@ -490,6 +493,7 @@ impl SyncEngine {
             ended: vec![],
             held: HashSet::new(),
             cycle_excluded: None,
+            excluded_ids: HashMap::new(),
             rules: Arc::new(Rules::new(&o.ignore)),
             cycle_rules: None,
             ignored_here: HashMap::new(),
@@ -1570,13 +1574,15 @@ impl SyncEngine {
         self.emit(EngineEvent::Activity(a));
     }
 
+    /// One line per path: a file that fails in several rounds of one pass (a locked file) showed up several times.
     fn problem(&self, p: &str, message: impl Into<String>) {
         let m = message.into();
-        self.with(|i| {
-            i.problems.push(Problem {
+        self.with(|i| match i.problems.iter_mut().find(|x| x.path == p) {
+            Some(x) => x.message = m,
+            None => i.problems.push(Problem {
                 path: p.to_string(),
                 message: m,
-            })
+            }),
         });
     }
 
@@ -1667,6 +1673,41 @@ impl SyncEngine {
                 .unwrap_or_else(|| i.excluded.clone())
         });
         ex.iter().any(|e| p == e || under(p, e))
+    }
+
+    /// The server folder `id`, now at `p`, is an excluded folder that was renamed or moved on the server: the list
+    /// follows it (saved by the app, event `Excluded`), and it stays out of sync. True when that was the case.
+    fn excluded_moved(&self, id: i64, p: &str) -> bool {
+        let list = self.with(|i| {
+            let old = i.excluded_ids.get(&id)?.clone();
+            if old == p {
+                return None;
+            }
+            let list: Vec<String> = i
+                .excluded
+                .iter()
+                .map(|e| {
+                    if *e == old {
+                        p.to_string()
+                    } else if under(e, &old) {
+                        format!("{p}{}", &e[old.len()..])
+                    } else {
+                        e.clone()
+                    }
+                })
+                .collect();
+            i.excluded = Arc::new(list.clone());
+            i.cycle_excluded = Some(i.excluded.clone());
+            i.excluded_ids.insert(id, p.to_string());
+            Some(list)
+        });
+        match list {
+            Some(list) => {
+                self.emit(EngineEvent::Excluded(list));
+                true
+            }
+            None => false,
+        }
     }
 
     /// Excluded since this cycle started: left alone until the next one.
@@ -1958,6 +1999,19 @@ impl SyncEngine {
             i.base_index = None;
             i.dir_names.clear();
             i.cycle_excluded = Some(i.excluded.clone()); // set_excluded replaces the list, so this one stays as it is
+            let ids: HashMap<i64, String> = i
+                .excluded
+                .iter()
+                .filter_map(|e| {
+                    let listing = i.state.folders.get(parent_of(e))?;
+                    let c = listing
+                        .children
+                        .iter()
+                        .find(|c| c.is_dir && c.name == name_of(e))?;
+                    Some((c.id, e.clone()))
+                })
+                .collect();
+            i.excluded_ids = ids;
             i.cycle_rules = Some(i.rules.clone());
             let now = now_ms();
             i.self_writes.retain(|_, w| w.busy > 0 || w.until >= now);
@@ -2169,6 +2223,9 @@ impl SyncEngine {
                 let mut push = vec![];
                 for c in &children {
                     let p = join(&rel, &c.name);
+                    if c.is_dir && !self.is_excluded(&p) && self.excluded_moved(c.id, &p) {
+                        continue;
+                    }
                     if is_ignored(&c.name) || self.is_excluded(&p) || self.ruled(&c.name, c.is_dir)
                     {
                         continue;
@@ -3878,6 +3935,7 @@ impl SyncEngine {
                 if let Some(dir) = self.full(p).parent() {
                     tokio::fs::create_dir_all(dir).await?;
                 }
+                replaceable(&self.full(p)).await?;
                 let tmp = self.fetch_temp(p, &r).await?;
                 let res: Result<bool> = async {
                     let got = fsx::alstat(&tmp).await?; // a rename keeps size and time
@@ -3903,6 +3961,7 @@ impl SyncEngine {
                 if r.sha256.as_deref() == Some(ours.as_str()) {
                     return Ok(!self.record(p, &r, disk.as_deref(), hashed).await?);
                 }
+                replaceable(&self.full(p)).await?;
                 let tmp = self.fetch_temp(p, &r).await?;
                 let res: Result<bool> = async {
                     if r.sha256.is_none() && fsx::hash_file(&tmp).await? == ours {
@@ -3924,6 +3983,7 @@ impl SyncEngine {
                 // Changed on both sides (or a file on one side and a folder on the other): keep ours under a new name.
                 if let Some(r) = r.as_ref().filter(|r| !r.dir) {
                     // The server's copy is fetched first and ours renamed only once it is here.
+                    replaceable(&self.full(p)).await?;
                     let tmp = self.fetch_temp(p, r).await?;
                     let res: Result<bool> = async {
                         let got = fsx::alstat(&tmp).await?;
@@ -4120,6 +4180,23 @@ fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
+/// Windows: an "in use" error when a program holds the file open so that nobody else may change it (Excel, Word).
+/// Asked before the server's copy is downloaded: placing it would fail anyway, and the whole file used to be
+/// downloaded again on every pass until the program was closed. Elsewhere files are never locked like this.
+async fn replaceable(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        if let Err(e) = tokio::fs::OpenOptions::new().write(true).open(path).await
+            && matches!(e.raw_os_error(), Some(32 | 33))
+        {
+            return Err(e.into());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
 fn start_of_today() -> i64 {
     use chrono::{Local, TimeZone};
     let now = Local::now();
@@ -4180,6 +4257,17 @@ fn is_temp_name(name: &str) -> bool {
         .is_some_and(|h| h.eq_ignore_ascii_case(b".cloudy-tmp-"))
 }
 
+/// A temp name as the engine and the app make them: ".cloudy-tmp-" and 12 hex digits, or the start-up probe
+/// ".cloudy-tmp-<id>-é" (é composed or decomposed).
+fn is_our_temp(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(".cloudy-tmp-") else {
+        return false;
+    };
+    (rest.len() == 12 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+        || rest.ends_with("-\u{e9}")
+        || rest.ends_with("-e\u{301}")
+}
+
 /// Reads one folder: its names (our own crash leftovers removed, system files left out) with an lstat each, and
 /// what the ignore rules left out (per rule: items, folders).
 async fn read_listing(
@@ -4193,7 +4281,8 @@ async fn read_listing(
             let e = e?;
             let name = e.file_name().to_string_lossy().to_string();
             if is_temp_name(&name) {
-                if !is_held_temp(&name) {
+                // Only names exactly as we make them: a user's own ".cloudy-tmp-notes" is left alone (not synced).
+                if is_our_temp(&name) && !is_held_temp(&name) {
                     let p = dir.join(&name);
                     let _ = std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir_all(&p)); // left by a crash
                 }
@@ -4254,6 +4343,10 @@ mod temp_name_tests {
     #[test]
     fn temp_names_and_multibyte_names() {
         assert!(is_temp_name(".cloudy-tmp-abc"));
+        assert!(super::is_our_temp(".cloudy-tmp-a1b2c3d4e5f6"));
+        assert!(super::is_our_temp(".cloudy-tmp-42-\u{e9}"));
+        assert!(!super::is_our_temp(".cloudy-tmp-notes"));
+        assert!(!super::is_our_temp(".cloudy-tmp-abc"));
         assert!(is_temp_name(".CLOUDY-TMP-abc"));
         assert!(!is_temp_name(".cloudy-tmp"));
         for name in [

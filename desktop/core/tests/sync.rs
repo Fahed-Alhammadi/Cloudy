@@ -2712,3 +2712,47 @@ async fn a_folder_deleted_here_keeps_its_excluded_subfolder_on_the_server() {
     b.sync().await;
     assert_eq!(names(&c.api, proj).await, vec!["Archive"]);
 }
+
+#[tokio::test]
+async fn an_excluded_folder_renamed_on_the_server_stays_out() {
+    let (_g, c) = server!();
+    let Setup { a, b, .. } = setup(&c, "excl-ren", SetupOpts::default()).await;
+    mkdirp(a.p("Videos"));
+    mkdirp(a.p("Proj/Archive"));
+    write(a.p("Videos/big.mov"), "movie");
+    write(a.p("Proj/Archive/old.txt"), "old");
+    a.sync().await;
+    b.sync().await;
+    b.engine
+        .set_excluded(vec!["Videos".into(), "Proj/Archive".into()]);
+    b.sync().await;
+    assert!(!exists(b.p("Videos")) && !exists(b.p("Proj/Archive")));
+    let st = a.state();
+    // Renamed on the web, and moved into another folder.
+    c.api
+        .move_node(st.base["Videos"].id.unwrap(), st.root_id, "Videos 2025")
+        .await
+        .unwrap();
+    c.api
+        .move_node(st.base["Proj/Archive"].id.unwrap(), st.root_id, "Archive")
+        .await
+        .unwrap();
+    b.sync().await;
+    b.sync().await;
+    assert!(
+        !exists(b.p("Videos 2025")),
+        "the renamed folder was downloaded"
+    );
+    assert!(!exists(b.p("Archive")), "the moved folder was downloaded");
+    let mut ex = b.engine.excluded();
+    ex.sort();
+    assert_eq!(ex, vec!["Archive".to_string(), "Videos 2025".to_string()]);
+    // Nothing was removed on the server.
+    assert_eq!(
+        names(&c.api, st.base["Proj"].id.unwrap()).await,
+        Vec::<String>::new()
+    );
+    let mut top = names(&c.api, st.root_id).await;
+    top.sort();
+    assert_eq!(top, vec!["Archive", "Proj", "Videos 2025"]);
+}

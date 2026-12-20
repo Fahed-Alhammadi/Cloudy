@@ -1126,6 +1126,16 @@ impl App {
                 None,
             ),
             EngineEvent::Transfers => {}
+            EngineEvent::Excluded(list) => {
+                if let Some(a) = self.st().settings.accounts.iter_mut().find(|x| x.id == id) {
+                    a.excluded = list.clone();
+                }
+                let me = self.clone();
+                self.rt.spawn(async move {
+                    me.save_settings().await;
+                    me.refresh();
+                });
+            }
         }
     }
 
