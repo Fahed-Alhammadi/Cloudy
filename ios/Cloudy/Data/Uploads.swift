@@ -150,7 +150,7 @@ final class Uploads {
         run.task = Task {
             do {
                 // keepBoth: a file that already has this name stays; the upload used to replace it without a question.
-                let node = try await API.shared.upload(item.parentId, name: item.name, file: item.file, keepBoth: true) { sent, total in
+                let node = try await API.shared.uploadNode(item.parentId, name: item.name, file: item.file, keepBoth: true) { sent, total in
                     DispatchQueue.main.async { self.update(item.id) { $0.sent = sent; $0.total = total } }
                 }
                 if !stale(run) { stored([(item, node)]) }
@@ -189,7 +189,7 @@ final class Uploads {
                     }
                 }
                 if stale(run) { items.forEach(done); ended(run); return }
-                var ok: [(Item, Int64?)] = []
+                var ok: [(Item, UploadedNode?)] = []
                 var again: [Item] = []
                 for (item, result) in zip(items, results) {
                     switch result {
@@ -228,11 +228,12 @@ final class Uploads {
     /// Files that reached the server (with their new id when the answer named it): gone from the list, noted in
     /// Transfers, their folders reload.
     @MainActor
-    private func stored(_ items: [(Item, Int64?)]) {
+    private func stored(_ items: [(Item, UploadedNode?)]) {
         guard !items.isEmpty else { return }
         let ids = Set(items.map(\.0.id))
         jobs.removeAll { ids.contains($0.id) }
-        for (item, node) in items { Transfers.shared.uploaded(name: item.name, bytes: item.size, nodeId: node) }
+        // The name it was stored under: "name (2).ext" when the folder had one already.
+        for (item, node) in items { Transfers.shared.uploaded(name: node?.name ?? item.name, bytes: item.size, nodeId: node?.id) }
         batchMayBeDone()
         NotificationCenter.default.post(name: .cloudyChange, object: ChangeEvent(folders: Array(Set(items.map(\.0.parentId)))))
     }

@@ -71,8 +71,10 @@ struct AddMenu: ViewModifier {
                 actions.run { _ = try await API.shared.mkdir(folder, name) }
             }
             .textPrompt("New text file", isPresented: $newText, text: $newName, action: "Create") { name in
-                let ext = (name as NSString).pathExtension
-                let file = !ext.isEmpty && ext.count <= 10 && !ext.contains(" ") ? name : name + ".txt"
+                // Same rule as the web and Android: an extension is 1 to 10 characters after the last dot, no spaces.
+                var base = name
+                while base.hasSuffix(".") { base.removeLast() }
+                let file = base.range(of: #"\.[^.\s]{1,10}$"#, options: .regularExpression) != nil ? base : base + ".txt"
                 actions.run { openText = try await API.shared.createTextFile(folder, file) }
             }
             .navigationDestination(item: $openText) { TextFileView(node: $0) }

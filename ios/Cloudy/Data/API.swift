@@ -319,6 +319,13 @@ final class API: @unchecked Sendable {
     /// `onConflict: "rename"`; older servers ignore it and replace the file, keeping the old content as a version).
     func upload(_ parentId: Int64, name: String, file: URL, keepBoth: Bool = false,
                 progress: @escaping (Int64, Int64) -> Void) async throws -> Int64? {
+        try await uploadNode(parentId, name: name, file: file, keepBoth: keepBoth, progress: progress)?.id
+    }
+
+    /// `upload`, answering the stored file's id and the name it got ("name (2).ext" when `keepBoth` found the name
+    /// taken); nil when the answer to the last chunk was lost but the file is stored.
+    func uploadNode(_ parentId: Int64, name: String, file: URL, keepBoth: Bool = false,
+                    progress: @escaping (Int64, Int64) -> Void) async throws -> UploadedNode? {
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
         var body: [String: Any?] = ["parentId": parentId, "name": name, "size": size]
         if keepBoth { body["onConflict"] = "rename" }
@@ -356,7 +363,7 @@ final class API: @unchecked Sendable {
                 }
                 offset = result.received
                 progress(offset, size)
-                if result.done, let node = result.node { return node.id }
+                if result.done, let node = result.node { return node }
                 if chunk.isEmpty { throw APIError(status: 0, message: String(localized: "File ended before the declared size")) }
             }
         } catch {
@@ -379,7 +386,7 @@ final class API: @unchecked Sendable {
     /// The server's answer for one file of a batch: stored (its id), refused on its own (as its single upload would
     /// be), or unknown (the answer was lost and the file isn't in its folder): send it on its own.
     enum BatchResult {
-        case stored(Int64)
+        case stored(UploadedNode)
         case failed(APIError)
         case resend
     }
@@ -482,7 +489,7 @@ final class API: @unchecked Sendable {
                 // Still no answer after the tries: the server may have stored the files all the same (a proxy gave up
                 // while it was still storing them). Last look in their folders before the caller sends them again.
                 if let found = await batchArrived(files, sizes: sizes, hashes: hashes), found.contains(where: { $0 != nil }) {
-                    return found.map { $0.map { .stored($0) } ?? .resend }
+                    return found.enumerated().map { i, id in id.map { .stored(UploadedNode(id: $0, name: files[i].name)) } ?? .resend }
                 }
                 throw error
             }
@@ -501,7 +508,7 @@ final class API: @unchecked Sendable {
                 return .failed(APIError(status: 0, message: String(localized: "Upload failed")))
             }
             let r = answer.results[i]
-            if let node = r.node { return .stored(node.id) }
+            if let node = r.node { return .stored(node) }
             return .failed(APIError(status: r.status ?? 0, message: r.error ?? String(localized: "Upload failed")))
         }
     }

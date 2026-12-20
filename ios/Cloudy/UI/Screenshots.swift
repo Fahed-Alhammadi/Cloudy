@@ -148,7 +148,7 @@ enum Screenshots {
             let root = tmp.appendingPathComponent("Trip 2026")
             try? FileManager.default.removeItem(at: root)
             for (path, text) in [("notes.txt", "packing list"), ("Day 1/plan.txt", "museum"), ("Day 1/Photos/a.txt", "photo a"),
-                                 ("Day 2/plan.txt", "beach"), (".DS_Store", "hidden")] {
+                                 ("Day 2/plan.txt", "beach"), (".DS_Store", "hidden"), (".env", "KEY=1")] {
                 let url = root.appendingPathComponent(path)
                 try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? text.write(to: url, atomically: true, encoding: .utf8)

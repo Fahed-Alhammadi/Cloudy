@@ -164,7 +164,9 @@ final class ShareViewController: UIViewController {
         let rootKey = UUID().uuidString
         folders.append(SharedFolder(key: rootKey, name: name, parent: nil))
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
-        guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return }
+        // Hidden files are part of the folder (".env", ".htaccess", ".gitignore": they were left out without a word);
+        // only the system's own clutter stays out, as on the desktop app.
+        guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: []) else { return }
         // The walk goes depth first: `open[level - 1]` is the folder an item at `level` is in.
         var open = [rootKey]
         for case let url as URL in walk {
@@ -174,6 +176,10 @@ final class ShareViewController: UIViewController {
             let parent = open[level - 1]
             let values = try? url.resourceValues(forKeys: Set(keys))
             if values?.isSymbolicLink == true { continue }
+            if Self.systemClutter(url.lastPathComponent) {
+                if values?.isDirectory == true { walk.skipDescendants() }
+                continue
+            }
             let itemName = safeFileName(url.lastPathComponent)
             if values?.isDirectory == true {
                 let key = UUID().uuidString
@@ -183,6 +189,12 @@ final class ShareViewController: UIViewController {
                 items.append(SharedItem(name: itemName, url: url, size: size(of: url), folder: parent, root: rootKey))
             }
         }
+    }
+
+    /// Files the system makes in folders by itself, never the user's: not uploaded.
+    nonisolated static func systemClutter(_ name: String) -> Bool {
+        [".DS_Store", ".localized", "Icon\r", ".Trashes", ".Spotlight-V100", ".fseventsd", ".TemporaryItems", "Thumbs.db", "desktop.ini"]
+            .contains(name) || name.hasPrefix("._")
     }
 
     private func isFolder(_ url: URL) -> Bool {

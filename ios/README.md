@@ -99,7 +99,7 @@ as with a server before 2.3 (small files otherwise go in batches, `POST /api/upl
 `SIMCTL_CHILD_CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second later, `SIMCTL_CHILD_CLOUDY_UPLOAD_NAME=<prefix>`
 names the files `<prefix><n>.bin`. `SIMCTL_CHILD_CLOUDY_SHARE_TEST=<n>` opens
 the share sheet with n small text files (1 without a number); `=folder` shares a folder "Trip 2026" (subfolders, an
-empty folder, a hidden `.DS_Store` that is left out) plus one loose file.
+empty folder, a `.env` that goes too and a `.DS_Store` that is left out) plus one loose file.
 `=names` shares `nginx.conf` as a file and `server.log` the way some apps do (plain text with its address): both must
 arrive under their own names (the system's copy was named `….txt` or after the type).
 Login screen without typing: `SIMCTL_CHILD_CLOUDY_LOGIN_TEST=<user>:<password>` fills in the form;
