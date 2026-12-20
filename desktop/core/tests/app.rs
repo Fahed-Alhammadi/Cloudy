@@ -238,6 +238,80 @@ async fn sign_in_set_up_sync_badges_conflicts_stop_and_sign_out() {
     let ov = e.app.call("overview", args(json!([id]))).await.unwrap();
     assert!(ov["summary"]["files"].as_u64().unwrap() >= 1, "{ov}");
 
+    // Activity: an item that is gone says so; one entry, then the whole list, can be removed without touching a file
+    let hello = format!("{name}/hello.txt");
+    let activity = async || -> Vec<Value> {
+        let s = e.app.call("state", vec![]).await.unwrap();
+        s["accounts"][0]["activity"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    wait_for("the upload is in Activity", || async {
+        activity()
+            .await
+            .iter()
+            .any(|x| x["path"] == hello && x["kind"] == "uploaded")
+    })
+    .await;
+    let r = e
+        .app
+        .call("showItem", args(json!([id, format!("{name}/gone.txt")])))
+        .await
+        .unwrap();
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("no longer on this computer"),
+        "{r}"
+    );
+    let r = e
+        .app
+        .call("openItem", args(json!([id, format!("{name}/gone.txt")])))
+        .await
+        .unwrap();
+    assert!(r["error"].as_str().is_some(), "{r}");
+    let entry = activity()
+        .await
+        .into_iter()
+        .find(|x| x["path"] == hello && x["kind"] == "uploaded")
+        .unwrap();
+    let before = activity().await.len();
+    e.app
+        .call(
+            "removeActivity",
+            args(json!([id, entry["time"], entry["path"], entry["kind"]])),
+        )
+        .await
+        .unwrap();
+    let after = activity().await;
+    assert_eq!(after.len(), before - 1);
+    assert!(
+        !after
+            .iter()
+            .any(|x| x["path"] == hello && x["kind"] == "uploaded" && x["time"] == entry["time"])
+    );
+    e.app
+        .call("clearActivity", args(json!([id])))
+        .await
+        .unwrap();
+    assert!(activity().await.is_empty());
+    let saved: Value = serde_json::from_slice(
+        &std::fs::read(e.data.path().join(format!("activity-{id}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved, json!([]), "the empty list is kept");
+    assert!(
+        local.join("hello.txt").is_file(),
+        "the file stays on this computer"
+    );
+    assert_eq!(
+        names(&c.api, folder.id).await,
+        ["hello.txt"],
+        "and on the server"
+    );
+
     // the badge server answers for files in the folder, like the Finder extension asks
     let info: Value =
         serde_json::from_slice(&std::fs::read(e.data.path().join("finder.json")).unwrap()).unwrap();

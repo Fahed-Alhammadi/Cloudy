@@ -771,7 +771,8 @@ function activityPage() {
       onchange: (e) => { ui.activity.kind = e.target.value; delete parts['a-list']; render(); } },
     FILTERS.map(([k, label]) => h('option', { value: k, selected: ui.activity.kind === k ? true : null }, t(label))));
     return h('div', { class: 'head' }, h('h1', {}, t('Activity')),
-      h('div', { class: 'actions' }, h('label', { class: 'search' }, icon('search'), search), filter));
+      h('div', { class: 'actions' }, h('label', { class: 'search' }, icon('search'), search), filter,
+        h('button', { class: 'btn ghost', 'data-key': 'a-clear', onclick: () => clearActivity(a) }, t('Clear activity'))));
   });
   const list = part('a-list', [a.id, a.activity?.[0], a.activity?.length, ui.activity.query, ui.activity.kind], () => {
     const q = ui.activity.query.trim().toLowerCase();
@@ -787,11 +788,12 @@ function activityPage() {
       if (g !== group) { group = g; out.push(h('div', { class: 'grp', role: 'heading', 'aria-level': '2' }, g)); }
       const [label, ic] = KINDS[x.kind] ?? [x.kind, 'info'];
       const gone = x.kind.startsWith('deleted');
-      const more = h('button', { class: 'btn icon-only ghost', 'aria-label': t('More for {name}', { name: nameOf(x.path) }), 'aria-haspopup': 'menu', disabled: gone,
+      const more = h('button', { class: 'btn icon-only ghost', 'aria-label': t('More for {name}', { name: nameOf(x.path) }), 'aria-haspopup': 'menu',
         onclick: (e) => showMenu(e.currentTarget, [
-          [t('Show in {app}', { app: fileManager }), 'folder-open', () => cloudy.call('showItem', a.id, x.kind === 'conflict' && x.copy ? x.copy : x.path)],
-          x.kind !== 'folder' && [t('Open'), 'arrow-up-right', () => cloudy.call('openItem', a.id, x.path)],
-          x.kind === 'conflict' && x.copy && [t('Open your copy'), 'arrow-up-right', () => cloudy.call('openItem', a.id, x.copy)],
+          !gone && [t('Show in {app}', { app: fileManager }), 'folder-open', () => itemCall('showItem', a.id, x.kind === 'conflict' && x.copy ? x.copy : x.path)],
+          !gone && x.kind !== 'folder' && [t('Open'), 'arrow-up-right', () => itemCall('openItem', a.id, x.path)],
+          !gone && x.kind === 'conflict' && x.copy && [t('Open your copy'), 'arrow-up-right', () => itemCall('openItem', a.id, x.copy)],
+          [t('Remove from list'), 'x', () => cloudy.call('removeActivity', a.id, x.time, x.path, x.kind).catch((err) => cloudy.tell(cleanError(err)))],
         ].filter(Boolean), { align: 'end' }) }, icon('ellipsis'));
       out.push(h('div', { class: 'a' }, fileIcon(nameOf(x.path), x.kind === 'folder'),
         h('div', { class: 'txt' }, h('b', { dir: 'auto', title: x.path }, nameOf(x.path)), h('small', { dir: 'auto' }, detail(x))),
@@ -802,6 +804,19 @@ function activityPage() {
     return h('section', { class: 'card al' }, out);
   });
   return pageBox('page tight', head, list);
+}
+
+/** Show or open an Activity item; the core answers {error} when the file was deleted or moved since. */
+async function itemCall(name, id, rel) {
+  const r = await cloudy.call(name, id, rel).catch((e) => ({ error: cleanError(e) }));
+  if (r?.error) cloudy.tell(r.error);
+}
+
+/** Empties this account's Activity (and the Recent items of the tray menu). Files are not touched. */
+async function clearActivity(a) {
+  if (!a.activity?.length) return;
+  if (!await cloudy.ask(t('Clear activity? Only this list is emptied. Your files stay where they are, on this computer and on the server.'), t('Clear activity'))) return;
+  await cloudy.call('clearActivity', a.id).catch((e) => cloudy.tell(cleanError(e)));
 }
 
 // ---------------------------------------------------------------- Accounts

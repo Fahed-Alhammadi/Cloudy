@@ -804,18 +804,67 @@ impl App {
                 self.refresh();
                 Ok(Value::Null)
             }
-            "showItem" => {
-                if let Some(p) = item_path(&self.account(&id()?)?, arg(a, 1))? {
+            "showItem" | "openItem" => {
+                // An entry in Activity may name a file that was deleted or moved since: say so instead of
+                // opening the file manager on nothing (or doing nothing at all).
+                let Some(p) = item_path(&self.account(&id()?)?, arg(a, 1))? else {
+                    return Ok(Value::Null);
+                };
+                if crate::fsx::lstat_opt(&p).is_none() {
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    return Ok(
+                        json!({ "error": format!("“{name}” is no longer on this computer. It was deleted, moved or renamed after this was listed.") }),
+                    );
+                }
+                if name == "showItem" {
                     self.platform
                         .show_in_file_manager(p.to_string_lossy().into());
+                } else {
+                    self.platform.open_path(p.to_string_lossy().into());
                 }
                 Ok(Value::Null)
             }
-            "openItem" => {
-                if let Some(p) = item_path(&self.account(&id()?)?, arg(a, 1))?
-                    && crate::fsx::lstat_opt(&p).is_some()
+            "clearActivity" => {
+                // Only the list: no file is touched, here or on the server.
+                let id = self.account(&id()?)?.id;
                 {
-                    self.platform.open_path(p.to_string_lossy().into());
+                    let mut st = self.st();
+                    let r = st.runs.entry(id.clone()).or_default();
+                    r.activity.clear();
+                    r.activity_changed = true;
+                }
+                self.save_activity_now(&id).await;
+                self.refresh();
+                Ok(Value::Null)
+            }
+            "removeActivity" => {
+                // One entry, found by its time, path and kind (entries have no id). Only the list changes.
+                let id = self.account(&id()?)?.id;
+                let time = arg(a, 1)
+                    .as_i64()
+                    .or_else(|| arg(a, 1).as_f64().map(|f| f as i64))
+                    .ok_or_else(bad)?;
+                let path = str_arg(arg(a, 2), 4096)?;
+                let kind = str_arg(arg(a, 3), 64)?;
+                let gone = {
+                    let mut st = self.st();
+                    let r = st.runs.entry(id.clone()).or_default();
+                    let i = r
+                        .activity
+                        .iter()
+                        .position(|x| x.time == time && x.path == path && x.kind == kind);
+                    if let Some(i) = i {
+                        r.activity.remove(i);
+                        r.activity_changed = true;
+                    }
+                    i.is_some()
+                };
+                if gone {
+                    self.save_activity_now(&id).await;
+                    self.refresh();
                 }
                 Ok(Value::Null)
             }
@@ -1586,7 +1635,7 @@ impl App {
                         json!({
                             "arrow": arrow, "name": name, "kind": x.kind, "when": short_when(x.time), "time": x.time,
                             "keptBoth": x.kind == "conflict", "path": show,
-                            "canShow": a.folder.is_some() && !x.kind.starts_with("deleted"),
+                            "canShow": !x.kind.starts_with("deleted") && on_disk(a, &show),
                         })
                     })
                     .collect();
@@ -1653,6 +1702,8 @@ impl App {
                         r.activity
                             .iter()
                             .filter(|y| ["uploaded", "downloaded", "moved", "conflict"].contains(&y.kind.as_str()))
+                            // a row is a button that shows the file: leave out files deleted or moved since
+                            .filter(|y| on_disk(a, if y.kind == "conflict" { y.copy.as_deref().unwrap_or(&y.path) } else { &y.path }))
                             .take(4)
                             .map(|y| with(json!(y), "account", json!(a.id)))
                             .collect()
@@ -3113,6 +3164,13 @@ fn item_path(a: &Account, rel: &Value) -> R<Option<PathBuf>> {
     }
     let p = join_rel(Path::new(folder), &r);
     Ok(inside(&p, Path::new(folder)).then_some(p))
+}
+
+/// The activity entry's file is still in the account's sync folder (it may have been deleted or moved since).
+fn on_disk(a: &Account, rel: &str) -> bool {
+    a.folder.as_ref().is_some_and(|f| {
+        !rel.is_empty() && crate::fsx::lstat_opt(&join_rel(Path::new(f), rel)).is_some()
+    })
 }
 
 fn join_rel(root: &Path, rel: &str) -> PathBuf {

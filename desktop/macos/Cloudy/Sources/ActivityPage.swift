@@ -1,4 +1,5 @@
 // Activity: what changed on either side, newest first, by day; a search field and a filter by kind.
+import AppKit
 import SwiftUI
 
 struct ActivityPage: View {
@@ -50,6 +51,7 @@ struct ActivityPage: View {
                     Text("Folders created").tag("folder")
                 }
                 .labelsHidden().fixedSize()
+                Button("Clear Activity…") { clear(a) }.disabled(a.activity.isEmpty)
             }
             Card(padding: 0) {
                 if shown.isEmpty {
@@ -83,15 +85,41 @@ struct ActivityPage: View {
             .font(.caption).foregroundStyle(Theme.muted).frame(width: 200, alignment: .leading)
             Text(Fmt.clock(x.time)).font(.caption).foregroundStyle(Theme.muted).monospacedDigit().help(Fmt.when(x.time))
             Menu {
-                Button("Show in Finder") { model.send("showItem", a.id, x.kind == "conflict" ? (x.copy ?? x.path) : x.path) }
-                if x.kind != "folder" { Button("Open") { model.send("openItem", a.id, x.path) } }
-                if x.kind == "conflict", let c = x.copy { Button("Open your copy") { model.send("openItem", a.id, c) } }
+                if !gone {
+                    Button("Show in Finder") { item("showItem", a, x.kind == "conflict" ? (x.copy ?? x.path) : x.path) }
+                    if x.kind != "folder" { Button("Open") { item("openItem", a, x.path) } }
+                    if x.kind == "conflict", let c = x.copy { Button("Open your copy") { item("openItem", a, c) } }
+                    Divider()
+                }
+                Button("Remove from List") { model.send("removeActivity", a.id, Int64(x.time), x.path, x.kind) }
             } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .disabled(gone)
                 .accessibilityLabel("More for \(Rel.name(x.path))")
         }
         .padding(.horizontal, 16).padding(.vertical, 7)
+    }
+
+    /// Show or open an item; the core answers {error} when the file was deleted or moved since it was listed.
+    private func item(_ call: String, _ a: Account, _ rel: String) {
+        Task { @MainActor in
+            let answer = try? await model.call(call, a.id, rel)
+            guard let e = model.errorOf(answer) else { return }
+            let alert = NSAlert()
+            alert.messageText = "Not on this computer"
+            alert.informativeText = e
+            alert.runModal()
+        }
+    }
+
+    /// Empties the account's Activity (and the Recent items of the menu bar menu). No file is touched.
+    private func clear(_ a: Account) {
+        let alert = NSAlert()
+        alert.messageText = "Clear activity?"
+        alert.informativeText = "Only this list is emptied. Your files stay where they are, on this computer and on the server."
+        alert.addButton(withTitle: "Clear Activity")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        model.send("clearActivity", a.id)
     }
 }
 
