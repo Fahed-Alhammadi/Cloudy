@@ -8,6 +8,14 @@ const cloudy = window.cloudy;
 const app = document.getElementById('app');
 const live = document.getElementById('live'); // screen readers: status changes are announced here
 const isMac = cloudy.platform === 'darwin';
+// macOS: the window's title bar is part of the page; this strip moves the window, as a title bar does.
+if (isMac) {
+  document.documentElement.classList.add('mac');
+  const strip = document.createElement('div');
+  strip.className = 'mac-titlebar';
+  strip.setAttribute('data-tauri-drag-region', '');
+  document.body.prepend(strip);
+}
 const isWin = cloudy.platform === 'win32';
 const sep = isWin ? '\\' : '/';
 

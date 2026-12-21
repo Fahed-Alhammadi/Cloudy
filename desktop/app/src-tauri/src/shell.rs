@@ -256,8 +256,13 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 let _ = w.show();
                 let _ = w.set_focus();
             }
-        })
-        .build()?;
+        });
+    // macOS: the title bar is part of the window, as in Mac apps (the page leaves room for the window buttons).
+    #[cfg(target_os = "macos")]
+    let w = w
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    let w = w.build()?;
     let hide = w.clone();
     w.on_window_event(move |e| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = e {

@@ -458,3 +458,8 @@ dialog.sheet .txt small { font: var(--type-metadata); color: var(--c-text-muted)
 .ign .add-rule .error:empty { display: none; }
 .ign .add-rule .error { margin-top: 8px; }
 .ign-foot { padding: 12px 16px; background: var(--c-elevated); color: var(--c-text-muted); font: var(--type-metadata); border-top: 1px solid var(--c-border); }
+
+/* macOS: the Mac's own font, and room for the window buttons in the sidebar (the title bar is part of the window). */
+:root.mac { --font-ui: -apple-system, BlinkMacSystemFont, 'IBM Plex Sans Arabic', system-ui, sans-serif; }
+.mac .side { padding-top: 40px; }
+.mac-titlebar { position: fixed; top: 0; left: 0; right: 0; height: 28px; z-index: 100; }
