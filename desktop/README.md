@@ -5,8 +5,9 @@ files, for one or several accounts (same server or different ones). It is a menu
 (Overview, Sync folders, Transfers, Activity, Conflicts, Accounts, Settings; "My files" opens the web app). Files only.
 
 Since 3.0 it is native: a **Rust core** (`core/`: the sync engine, the server API, accounts and everything the window
-shows) used by a **SwiftUI app on macOS** (`macos/`, through UniFFI bindings in `core-ffi/`) and a **Tauri 2 app on
-Windows and Linux** (`app/`). Versions up to 2.2 were one Electron app; there is no upgrade path from them: quit and
+shows) and a **Tauri 2 app** (`app/`) on macOS, Windows and Linux. The Mac app was a SwiftUI app in 3.0; 3.1 replaced
+it with the Tauri app (it keeps the same data folder, Keychain items, login item and Finder extension; 3.0.x Macs
+update to it once through Sparkle, see Updates). Versions up to 2.2 were one Electron app; there is no upgrade path from them: quit and
 delete the old app, install 3.0, sign in again. The sync folder (`~/Cloudy/<username>`) is adopted as it is: the first
 sync compares files by content and downloads nothing twice. Design notes and decisions: `NATIVE.md`.
 
@@ -181,7 +182,7 @@ after signing out and back in. Checked in containers (Xvfb) with Ubuntu 26.04 (G
 ## Layout
 
 ```
-Cargo.toml            workspace: core, core-ffi, app/src-tauri
+Cargo.toml            workspace: core, app/src-tauri
 core/                 crate cloudy-core: no UI, no platform code
   src/sync.rs         the sync engine        src/api.rs      API client (chunked + batch uploads, downloads, SSE)
   src/app.rs          the app layer: accounts, runs, overview, transfers, conflicts, activity, notifications;
@@ -190,9 +191,8 @@ core/                 crate cloudy-core: no UI, no platform code
   src/finder.rs       file manager badges: the loopback server the extensions ask
   src/ignore.rs, throttle.rs, store.rs, fsx.rs
   tests/              sync tests against a real server, accounts, badges, ignore rules, the app layer
-core-ffi/             UniFFI bindings (CloudyCore for Swift); build-swift.sh → out/ (xcframework + Swift file)
-macos/                the SwiftUI Mac app (XcodeGen project.yml, build.sh, Sparkle 2) + Finder Sync extension; README
-app/                  the Tauri 2 app for Windows and Linux: ui/ (the window and tray panel), src-tauri/; README
+app/                  the Tauri 2 app: ui/ (the window and tray panel), src-tauri/ (src/mac.rs: what only the Mac
+                      needs), macos/ (the Finder Sync extension, build.sh and sign.sh for the Mac app); README
 assets/               app and tray icons (macOS Cloudy.icon → scripts/mac-icon.sh → Assets.car + icon.icns)
 badges/render.swift   draws the Windows overlay icons and Linux emblems
 explorer/             Windows overlay handlers (C++ DLL), build.mjs, installer.nsh, test harness
@@ -207,7 +207,7 @@ cd desktop
 cargo test -p cloudy-core                    # unit tests; the sync tests need a server:
 CLOUDY_TEST_URL=http://localhost:8080 CLOUDY_TEST_USER=admin CLOUDY_TEST_PASSWORD=… cargo test -p cloudy-core
 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check
-macos/build.sh                               # the Mac app, Debug (io.cloudy.desktop.dev); see macos/README.md
+CLOUDY_IDENTIFIER=io.cloudy.desktop.bridgetest app/macos/build.sh   # a Mac test copy with the Finder extension
 cargo run -p cloudy-desktop                  # the Tauri app, debug build; see app/README.md
 ```
 
@@ -221,12 +221,15 @@ A new version is released by pushing the tag `desktop-X.Y.Z` (`scripts/version.p
 `git tag desktop-X.Y.Z && git push origin desktop-X.Y.Z`). The workflow builds, signs and publishes a GitHub release
 titled `vX.Y.Z` (the desktop app is the only product with GitHub releases), marked Latest.
 
-- **macOS:** Sparkle 2 reads `releases/latest/download/appcast.xml`, downloads the `.zip` in the background and offers
-  "Restart to update". The update must carry an EdDSA signature that matches the key in the app and be signed with the
-  same Developer ID; the app is notarized.
-- **Windows and Linux:** Tauri's updater reads `releases/latest/download/latest.json`, downloads in the background and
-  offers "Restart to update". Each package is signed with the same update key (derived from `UPDATE_SIGNING_KEY` by
-  `scripts/tauri-update-key.mjs`) and checked before it is installed. The Windows installer is not code-signed yet.
+- Tauri's updater reads `releases/latest/download/latest.json`, downloads in the background and offers "Restart to
+  update". Each package (the Mac one is `Cloudy-X.Y.Z-mac.app.tar.gz`, one app for Apple chips and Intel) is signed
+  with the update key (derived from `UPDATE_SIGNING_KEY` by `scripts/tauri-update-key.mjs`) and checked before it is
+  installed. The Mac app is Developer ID signed and notarized; the Windows installer is not code-signed yet.
+- **Macs on 3.0.x** (the SwiftUI app) update with Sparkle: every release still carries `Cloudy-X.Y.Z-mac.zip` (the Tauri
+  app) and `appcast.xml`, signed with the same key (Sparkle's form, `SUPublicEDKey` in the new app too), so such a Mac
+  moves to the Tauri app once and uses `latest.json` from then on. Tested 2026-12-21 with test copies (3.0.6 → 3.1.0:
+  same Keychain sign-in without a prompt, same sync state, nothing synced twice). Drop the Sparkle files once no 3.0.x
+  Mac is left.
 
 Neither app calls the GitHub API. Settings → Updates has a switch for the daily check (on by default); "Check for
 updates" always works.

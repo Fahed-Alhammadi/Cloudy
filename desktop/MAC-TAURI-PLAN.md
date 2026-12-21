@@ -1,13 +1,14 @@
 # Plan: the Mac app moves from SwiftUI to Tauri
 
-Status (2026-12-21): steps 1 to 5 built on branch `proto/tauri-mac` (commits e601040, 581cc01, 95b03c6, f7659fd), not
-pushed. Seen working on this Mac with a test copy (`io.cloudy.desktop.bridgetest`, own data folder): the window with
-the Mac title bar, sign-in page, a seeded sign-in syncing a file, the Dock icon while the window is open, the Finder
-extension registered and switched by the app, the start-up Apple event read in setup, a universal build (33 MB) that
-keeps running. Linux: clippy and tests clean. Not yet: step 6 (the bridge test), CI on GitHub (needs a push), the
-menu, ⌘Q/logout stop and the login item switch at run time (code only), docs. Known difference: clicking a
-notification does not open its page (Tauri's notification plugin reports no clicks on macOS). Prototype: commit
-ffb5c58 (title bar inside the window, the Mac's system font, a drag strip). Side-by-side sheet: `Cloudy-redesign/implementation/desktop/mac-swiftui-vs-tauri.png` (git-ignored).
+Status (2026-12-21): **done**. Built on branch `proto/tauri-mac`, released as 3.1.0. Tested on this Mac with test
+copies (`io.cloudy.desktop.bridgetest`, Developer ID signed, own data folder): the bridge (SwiftUI 3.0.6 → Sparkle →
+Tauri 3.1.0: the Keychain sign-in read without a prompt, sync state kept, files kept syncing, the app starting again
+without test settings), a Tauri-to-Tauri update (3.1.0 → 3.1.1 through latest.json, extension and signature intact),
+the window, Dock icon, Finder extension switch, a universal build. GitHub CI green on every system. The SwiftUI app
+(`macos/`) and the Swift bindings (`core-ffi/`) are removed; the Finder extension lives in `app/macos/Finder`. Not
+seen: the login item switch and quitting at logout on a real install (code only). Known difference: clicking a
+notification does not open its page (Tauri's notification plugin reports no clicks on macOS). Still shipped for
+3.0.x Macs: `Cloudy-X.Y.Z-mac.zip` + `appcast.xml` (step 8).
 
 ## Why
 

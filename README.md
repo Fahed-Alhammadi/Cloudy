@@ -63,11 +63,11 @@ with your server's address, your username and your password, or with a passkey (
 
 ### Desktop app
 
-A native app for every computer, built on one sync engine written in Rust, so syncing works the same everywhere:
+One app for every computer, built with Tauri on one sync engine written in Rust, so syncing works the same everywhere:
 
 | | Built with | Download | Needs |
 |---|---|---|---|
-| Mac | SwiftUI | `.dmg`, one for Intel and Apple silicon, signed and notarized by Apple | macOS 14 Sonoma or later |
+| Mac | Tauri | `.dmg`, one for Intel and Apple silicon, signed and notarized by Apple | macOS 14 Sonoma or later |
 | Windows | Tauri | `.exe` installer | 64-bit Windows 10 or 11 |
 | Linux | Tauri | `.AppImage` or `.deb`, for x64 and ARM64 | a desktop with a system tray |
 
@@ -77,6 +77,9 @@ window for the overview, folders, transfers, activity, conflicts and settings. I
 [Updates](#updates)). The Windows installer isn't code-signed yet: Windows may show "Unknown publisher" the first time;
 choose "More info" → "Run anyway". If the computer has no Microsoft Edge WebView2 yet, the installer downloads it
 from Microsoft.
+
+**Coming from 3.0 on a Mac?** Version 3.1 replaced the Mac app (SwiftUI) with the same Tauri app Windows and Linux
+use. A Mac on 3.0.x updates itself to it once, as usual, and keeps its sign-in, settings and sync folder.
 
 **Coming from version 2.x?** Versions up to 2.2 can't update themselves to 3.0: quit Cloudy, delete it, install 3.0
 and sign in again. Your sync folder (`~/Cloudy/<username>`) is kept: the first sync compares the files and downloads
@@ -341,12 +344,11 @@ says when a newer version is out: the server reads this project's public change 
 account or file information is sent; switch it off under *Administration → Settings*). It never updates itself.
 
 **Apps.** Android and iPhone update through Google Play and the App Store ([TestFlight](https://testflight.apple.com/join/X1M6sYZm) for the beta). The desktop app
-checks GitHub once a day for a new version and downloads it in the background. On a Mac it's installed when you
-quit Cloudy or choose *Restart to update*; on Windows and Linux choose *Restart to update* in the menu (*Settings → Check for updates*
-checks right away; the switch below it turns the daily check off). Every update is checked before it is installed: on a Mac
-(Sparkle) it must carry Cloudy's EdDSA signature and be signed with the same Apple Developer ID; on Windows and Linux
-(Tauri's updater) each package must carry Cloudy's Ed25519 signature. A changed or swapped download is refused. The
-app reads a fixed file from the newest GitHub release, never GitHub's API.
+checks GitHub once a day for a new version and downloads it in the background; choose *Restart to update* in the menu
+(*Settings → Check for updates* checks right away; the switch below it turns the daily check off). Every update is
+checked before it is installed: each package must carry Cloudy's Ed25519 signature (Tauri's updater), and the Mac app
+is also signed with Cloudy's Apple Developer ID and notarized. A changed or swapped download is refused. The app reads
+a fixed file from the newest GitHub release, never GitHub's API.
 
 ## Two-factor authentication
 
@@ -462,7 +464,7 @@ secrets:
 | Container smoke test (PUID, capabilities, restart, stop) | `tests/docker_smoke.sh cloudy:local` |
 | Android debug build | `cd android && ./gradlew assembleDebug` (JDK 17+, Android SDK 37) |
 | iOS simulator build | `ios/build.sh` (Xcode 27, `brew install xcodegen`) |
-| Desktop app | Mac: `desktop/macos/build.sh`; Windows and Linux: `cd desktop && cargo run -p cloudy-desktop` (tests and packages: [desktop/README.md](desktop/README.md)) |
+| Desktop app | `cd desktop && cargo run -p cloudy-desktop`; the Mac app with its Finder extension: `desktop/app/macos/build.sh` (tests and packages: [desktop/README.md](desktop/README.md)) |
 
 **Running the server without Docker** (for development; the Docker image is the supported way to run it). You
 need Node.js 26 or later and PostgreSQL 17, then:
@@ -489,7 +491,7 @@ See [Website/ARCHITECTURE.md](Website/ARCHITECTURE.md) for how Cloudy works insi
 server/              server (Node.js/TypeScript) + HTML5 web app (server/public) → Docker image (CHANGELOG.md)
 android/             native Android app (Kotlin, Jetpack Compose) → Google Play
 ios/                 native iPhone app (Swift, SwiftUI) → App Store
-desktop/             desktop sync app (Rust core, SwiftUI on Mac, Tauri on Windows/Linux) → GitHub releases
+desktop/             desktop sync app (Rust core, Tauri on Mac, Windows and Linux) → GitHub releases
 deploy/              docker-compose.yml that builds the image from source
 Website/             website (screenshots), privacy policy, architecture notes
 tests/               end-to-end API tests, container smoke test, web app checks

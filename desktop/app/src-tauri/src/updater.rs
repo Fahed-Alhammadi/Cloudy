@@ -152,6 +152,21 @@ impl Updater {
             }
         }
         self.busy.store(false, Ordering::SeqCst);
+        let ready = self.state.lock().unwrap()["state"] == "ready";
+        if ready
+            && self.installs_at_once()
+            && let Some(s) = self.shell.upgrade()
+        {
+            s.spawn_call("installUpdate", vec![]);
+        }
+    }
+
+    /// Update tests on a Mac (desktop/app/README.md): a test copy (another identifier than the release's, made by
+    /// `app/macos/build.sh` with CLOUDY_IDENTIFIER) started with CLOUDY_TEST_INSTALL_UPDATE=1 installs a downloaded
+    /// update at once, as if "Restart to update" had been clicked. The released app never does.
+    fn installs_at_once(&self) -> bool {
+        self.app.config().identifier != "io.cloudy.desktop"
+            && std::env::var_os("CLOUDY_TEST_INSTALL_UPDATE").is_some_and(|v| v == "1")
     }
 
     async fn latest(&self) -> Result<Option<Update>, String> {

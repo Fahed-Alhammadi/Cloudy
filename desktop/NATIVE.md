@@ -1,5 +1,8 @@
 # Cloudy desktop 3.0: native rewrite (work plan)
 
+> Since 3.1 (2026-12-21) the Mac app is the Tauri app too: the SwiftUI app and `core-ffi/` described below are
+> gone (`MAC-TAURI-PLAN.md`). The notes on them stay as the record of 3.0.
+
 Owner decision 2026-12-17: replace the Electron app with
 - a **Rust core** (sync engine, server API, accounts, app logic) shared by every desktop app,
 - a **native SwiftUI Mac app** that links the core through UniFFI,
