@@ -116,6 +116,40 @@ impl Shell {
         });
     }
 
+    /// A click on one of Cloudy's notifications opens the page it is about (`openPage` in the core), else the
+    /// window. Set up once, before the first notification: earlier ones report no click.
+    fn listen_for_notification_clicks(&self) {
+        let shell = Arc::downgrade(&self.me());
+        let clicked = move |page: Option<String>, account: Option<String>| {
+            let Some(s) = shell.upgrade() else { return };
+            match page {
+                Some(page) => s.spawn_call(
+                    "openPage",
+                    vec![page.into(), account.map_or(Value::Null, Value::from)],
+                ),
+                None => s.show_window(),
+            }
+        };
+        #[cfg(target_os = "macos")]
+        if crate::mac::notifications::notifications_available() {
+            crate::mac::notifications::set_up(Box::new(clicked));
+            return;
+        }
+        let _ = self.app.notification().on_action(move |a| {
+            if a.action_id() != "tap" {
+                return;
+            }
+            let extra = |k: &str| {
+                a.notification()
+                    .and_then(|n| n.extra().get(k))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            };
+            clicked(extra("page"), extra("account"));
+        });
+    }
+
     pub fn start(&self) {
         let me = self.me();
         #[cfg(target_os = "macos")]
@@ -127,6 +161,7 @@ impl Shell {
             Err(e) => eprintln!("Cloudy: tray: {e}"),
         }
         power::watch(Arc::downgrade(&me));
+        self.listen_for_notification_clicks();
         tauri::async_runtime::spawn(async move {
             let cfg = me.config();
             let platform: Arc<dyn Platform> = me.clone();
@@ -397,9 +432,22 @@ impl Platform for Shell {
         ctx.delete(Path::new(&path)).map_err(|e| e.to_string())
     }
 
-    fn notify(&self, title: String, body: String, _page: Option<String>, _account: Option<String>) {
-        // The notification plugin reports no clicks on Windows and Linux: the page is not opened from it.
-        let mut n = self.app.notification().builder().title(title).body(body);
+    fn notify(&self, title: String, body: String, page: Option<String>, account: Option<String>) {
+        #[cfg(target_os = "macos")]
+        if crate::mac::notifications::notifications_available() {
+            crate::mac::notifications::post(&title, &body, page.as_deref(), account.as_deref());
+            return;
+        }
+        // Windows and Linux (and a Mac development run): the plugin; a click comes back through `on_action` with
+        // these extras (`listen_for_notification_clicks`).
+        let mut n = self
+            .app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .extra("page", page)
+            .extra("account", account);
         if cfg!(target_os = "linux") {
             n = n.icon("cloudy");
         }

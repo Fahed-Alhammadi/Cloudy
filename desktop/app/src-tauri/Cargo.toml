@@ -48,6 +48,9 @@ dbus-secret-service-keyring-store = { version = "1.1", features = ["crypto-rust"
 apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 objc2-foundation = { version = "0.3.2", features = ["objc2-core-services"] }
 objc2-service-management = "0.3.2"
+objc2 = "0.6.5"
+objc2-user-notifications = "0.3.2"
+block2 = "0.6.2"
 
 [dev-dependencies]
 tempfile = "3"

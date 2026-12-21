@@ -675,15 +675,10 @@ impl App {
                     .as_str()
                     .filter(|v| !v.is_empty() && v.len() <= 64)
                 {
-                    let body = if cfg!(target_os = "macos") {
-                        "It is installed when you restart or quit Cloudy."
-                    } else {
-                        "Choose \"Restart to update\" in the menu to install it."
-                    };
                     self.notify(
                         Some("update"),
                         format!("Cloudy {v} is ready"),
-                        body.into(),
+                        "Choose \"Restart to update\" in the menu to install it.".into(),
                         None,
                     );
                 }

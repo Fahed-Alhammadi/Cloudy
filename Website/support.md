@@ -32,8 +32,8 @@ to reset it.
 - **Android and iPhone:** updated by Google Play and the App Store (TestFlight during the iPhone beta).
   To test the iPhone app, install Apple's [TestFlight](https://apps.apple.com/app/testflight/id899247664) app,
   then open the [beta link](https://testflight.apple.com/join/X1M6sYZm) on your iPhone.
-- **Mac, Windows and Linux:** the app checks for new versions once a day and downloads them by itself. On a Mac the
-  update is installed when you restart or quit Cloudy; on Windows and Linux choose *Restart to update* in the menu.
+- **Mac, Windows and Linux:** the app checks for new versions once a day and downloads them by itself; choose
+  *Restart to update* in the menu to install one.
   *Settings → Check for updates* checks right away, and the switch below it turns the daily check off.
 - **Server:** run `docker compose pull && docker compose up -d`. Read [what changed](https://github.com/Fahed-Alhammadi/Cloudy/blob/main/CHANGELOG.md)
   first: some versions ask you to change a setting.

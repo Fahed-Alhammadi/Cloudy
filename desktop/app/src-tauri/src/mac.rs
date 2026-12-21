@@ -189,3 +189,149 @@ mod tests {
         );
     }
 }
+
+/// System notifications through Apple's User Notifications framework, as the SwiftUI app had them (the notification
+/// plugin uses the older NSUserNotification API, which Apple no longer develops). Clicking one opens the page it is
+/// about: the page and account travel in the request's identifier (JSON), so nothing else has to be kept.
+/// Only for a real app bundle: the framework stops the process when the binary is not inside one (`cargo run`), and
+/// [`notifications_available`] says so first.
+pub mod notifications {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{AllocAnyThread, define_class, msg_send};
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+        UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    };
+    use serde_json::{Value, json};
+
+    type OnClick = Box<dyn Fn(Option<String>, Option<String>) + Send + Sync>;
+    static ON_CLICK: OnceLock<OnClick> = OnceLock::new();
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "CloudyNotificationDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            // Shown as a banner even while Cloudy is the active app.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                handler.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List,));
+            }
+
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(
+                &self,
+                _center: &UNUserNotificationCenter,
+                response: &UNNotificationResponse,
+                handler: &block2::DynBlock<dyn Fn()>,
+            ) {
+                let id = response.notification().request().identifier().to_string();
+                let (page, account) = target(&id);
+                if let Some(f) = ON_CLICK.get() {
+                    f(page, account);
+                }
+                handler.call(());
+            }
+        }
+    );
+
+    impl Delegate {
+        fn new() -> Retained<Self> {
+            let this = Self::alloc().set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// The request identifier for a notification about `page` of `account` (unique: banners never replace each
+    /// other), and back.
+    pub(crate) fn identifier(page: Option<&str>, account: Option<&str>) -> String {
+        json!({ "page": page, "account": account, "n": NEXT.fetch_add(1, Ordering::Relaxed) })
+            .to_string()
+    }
+
+    pub(crate) fn target(identifier: &str) -> (Option<String>, Option<String>) {
+        let v: Value = serde_json::from_str(identifier).unwrap_or(Value::Null);
+        let s = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        (s("page"), s("account"))
+    }
+
+    /// Inside a signed app bundle with an identifier: the framework works only there.
+    pub fn notifications_available() -> bool {
+        NSBundle::mainBundle().bundleIdentifier().is_some()
+            && NSBundle::mainBundle()
+                .bundlePath()
+                .to_string()
+                .ends_with(".app")
+    }
+
+    /// Becomes the framework's delegate (once, at start-up), so clicks reach `on_click`.
+    pub fn set_up(on_click: OnClick) {
+        if !notifications_available() || ON_CLICK.set(on_click).is_err() {
+            return;
+        }
+        let delegate = Delegate::new();
+        UNUserNotificationCenter::currentNotificationCenter()
+            .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // The center keeps only a weak reference: the delegate lives as long as the app.
+        std::mem::forget(delegate);
+    }
+
+    /// Shows a notification. The first one asks macOS for permission; without it nothing is shown.
+    pub fn post(title: &str, body: &str, page: Option<&str>, account: Option<&str>) {
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &NSString::from_str(&identifier(page, account)),
+            &content,
+            None,
+        );
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        let add = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+            if granted.as_bool() {
+                UNUserNotificationCenter::currentNotificationCenter()
+                    .addNotificationRequest_withCompletionHandler(&request, None);
+            }
+        });
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &add,
+        );
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_identifier_carries_the_page_and_account() {
+            let a = identifier(Some("conflicts"), Some("10fa506e17f1"));
+            let b = identifier(Some("conflicts"), Some("10fa506e17f1"));
+            assert_ne!(a, b);
+            assert_eq!(
+                target(&a),
+                (Some("conflicts".into()), Some("10fa506e17f1".into()))
+            );
+            assert_eq!(target(&identifier(None, None)), (None, None));
+            assert_eq!(target("not json"), (None, None));
+        }
+    }
+}
