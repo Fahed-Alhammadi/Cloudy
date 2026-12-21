@@ -1577,13 +1577,30 @@ impl SyncEngine {
     /// One line per path: a file that fails in several rounds of one pass (a locked file) showed up several times.
     fn problem(&self, p: &str, message: impl Into<String>) {
         let m = message.into();
-        self.with(|i| match i.problems.iter_mut().find(|x| x.path == p) {
-            Some(x) => x.message = m,
-            None => i.problems.push(Problem {
-                path: p.to_string(),
-                message: m,
-            }),
+        // A new problem shows in the file manager at once (the item, its folders and the sync folder), not only when
+        // the pass ends: a pass can take minutes. Problems fixed since still clear at the end (`problem_badges`).
+        let shown = self.with(|i| {
+            match i.problems.iter_mut().find(|x| x.path == p) {
+                Some(x) => x.message = m,
+                None => i.problems.push(Problem {
+                    path: p.to_string(),
+                    message: m,
+                }),
+            }
+            let mut these = HashSet::new();
+            these.insert(p.to_string());
+            add_ancestors(&mut these, p);
+            these.insert(String::new());
+            let new: Vec<String> = these
+                .into_iter()
+                .filter(|x| !i.problem_paths.contains(x))
+                .collect();
+            i.problem_paths.extend(new.iter().cloned());
+            new
         });
+        if !shown.is_empty() {
+            self.emit(EngineEvent::Badges(Some(shown)));
+        }
     }
 
     fn msg(&self, k: &str) -> String {

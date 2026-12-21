@@ -1855,6 +1855,75 @@ async fn badges_new_items_wait_synced_ones_are_synced_problems_show_up_to_the_to
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn badges_a_refused_name_shows_its_problem_while_the_rest_of_the_pass_still_runs() {
+    let (_g, c) = server!();
+    let Setup { a, .. } = setup(&c, "badges-early", SetupOpts::default()).await;
+    mkdirp(a.p("Docs"));
+    write(a.p("Docs/ refused.txt"), "x");
+    write(a.p("other.txt"), "other");
+    // While other.txt uploads (the same pass), what does the file manager get for the refused name and its folders?
+    // (the refused file, its folder, the sync folder)
+    type Seen = Vec<(Option<Badge>, Option<Badge>, Option<Badge>)>;
+    let during: Arc<Mutex<Seen>> = Arc::default();
+    let announced: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let n = announced.clone();
+    a.engine.on(Arc::new(move |ev| {
+        if let EngineEvent::Badges(Some(paths)) = ev {
+            n.lock().unwrap().extend(paths.iter().cloned());
+        }
+    }));
+    let look = {
+        let (d, n, weak) = (during.clone(), announced.clone(), Arc::downgrade(&a.engine));
+        move || {
+            if let Some(e) = weak.upgrade() {
+                d.lock().unwrap().push((
+                    e.badge("Docs/ refused.txt"),
+                    e.badge("Docs"),
+                    e.badge(""),
+                ));
+                assert!(
+                    n.lock().unwrap().contains("Docs/ refused.txt"),
+                    "the problem is announced before the pass ends"
+                );
+            }
+        }
+    };
+    let l = look.clone();
+    a.engine.api.hooks.write().unwrap().upload = Some(Arc::new(
+        move |api, parent, name, file, size, cancel, progress| {
+            l();
+            Box::pin(async move {
+                api.upload_direct(parent, &name, &file, size, cancel, progress)
+                    .await
+            })
+        },
+    ));
+    a.engine.api.hooks.write().unwrap().upload_batch = Some(Arc::new(move |api, files, cancel| {
+        look();
+        Box::pin(async move { api.upload_batch_direct(files, cancel).await })
+    }));
+    a.sync().await;
+    let during = during.lock().unwrap().clone();
+    assert!(!during.is_empty(), "other.txt was uploaded");
+    for (file, folder, top) in during {
+        assert_eq!(file, Some(Badge::Error), "the refused file");
+        assert_eq!(folder, Some(Badge::Error), "its folder");
+        assert_eq!(top, Some(Badge::Error), "the sync folder");
+    }
+    // Renamed to a good name: the problem goes at the end of that pass, as before.
+    std::fs::rename(a.p("Docs/ refused.txt"), a.p("Docs/fine.txt")).unwrap();
+    {
+        let mut hooks = a.engine.api.hooks.write().unwrap();
+        hooks.upload = None;
+        hooks.upload_batch = None;
+    }
+    a.sync().await;
+    assert_eq!(a.engine.badge("Docs"), Some(Badge::Synced));
+    assert_eq!(a.engine.badge(""), Some(Badge::Synced));
+    a.engine.stop(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn badges_a_renamed_file_and_a_folder_already_on_both_sides_are_announced_once_synced() {
     let (_g, c) = server!();
     let Setup { a, b, .. } = setup(&c, "badges-moves", SetupOpts::default()).await;
