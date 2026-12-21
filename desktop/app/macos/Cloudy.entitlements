@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The app needs no entitlements (not sandboxed, hardened runtime; WebKit runs out of process). -->
+<plist version="1.0">
+<dict/>
+</plist>

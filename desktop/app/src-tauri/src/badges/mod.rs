@@ -3,7 +3,7 @@
 //!            registered for this user (windows.rs); off until the user turns them on (it asks for permission)
 //!   Linux    extensions for GNOME Files, Nemo and Caja in ~/.local/share (linux.rs); Dolphin's plugin comes with
 //!            the .deb package; on unless the user turned them off
-//!   macOS    the Finder extension CloudyFinder.appex inside the app (desktop/macos/Finder), turned on or off with
+//!   macOS    the Finder extension CloudyFinder.appex inside the app (desktop/app/macos/Finder), turned on or off with
 //!            pluginkit (mac.rs); on unless the user turned it off
 //! All of them ask the core's badge server through the loopback port and secret in finder.json. The core calls
 //! these through `Platform::start_badges` / `set_badges` (installed builds only) and serves while the answer is "on".

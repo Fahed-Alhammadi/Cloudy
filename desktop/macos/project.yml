@@ -126,12 +126,12 @@ targets:
     type: app-extension
     platform: macOS
     sources:
-      - path: Finder
+      - path: ../app/macos/Finder
         excludes:
           - "*.entitlements"
           - Info.plist
     info:
-      path: Finder/Info.plist
+      path: ../app/macos/Finder/Info.plist
       properties:
         CFBundleDisplayName: Cloudy
         CFBundleName: CloudyFinder
@@ -148,7 +148,7 @@ targets:
         PRODUCT_NAME: CloudyFinder
         PRODUCT_MODULE_NAME: CloudyFinder
         SWIFT_VERSION: "5.0"
-        CODE_SIGN_ENTITLEMENTS: Finder/CloudyFinder.entitlements
+        CODE_SIGN_ENTITLEMENTS: ../app/macos/Finder/CloudyFinder.entitlements
         ENABLE_HARDENED_RUNTIME: YES
         OTHER_LDFLAGS: "$(inherited) -framework FinderSync"
       configs:

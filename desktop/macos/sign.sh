@@ -33,7 +33,7 @@ for f in "$app"/Contents/Frameworks/*; do
 done
 for appex in "$app"/Contents/PlugIns/*.appex; do
   [ -e "$appex" ] || continue
-  sign --entitlements "$here/Finder/CloudyFinder.entitlements" "$appex"
+  sign --entitlements "$here/../app/macos/Finder/CloudyFinder.entitlements" "$appex"
 done
 sign --entitlements "$here/Cloudy/Cloudy.entitlements" "$app"
 

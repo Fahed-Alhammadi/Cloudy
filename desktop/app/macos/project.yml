@@ -1,0 +1,46 @@
+# The Finder extension of the Mac app (XcodeGen). The app itself is the Tauri app (desktop/app/src-tauri); build.sh
+# builds both and puts CloudyFinder.appex into Cloudy.app/Contents/PlugIns. The extension's identifier is always the
+# app's identifier + ".finder" (build.sh passes it), so a test copy never takes the installed Cloudy's extension.
+name: CloudyFinder
+options:
+  bundleIdPrefix: io.cloudy
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+targets:
+  CloudyFinder:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Finder
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+    info:
+      path: Finder/Info.plist
+      properties:
+        CFBundleDisplayName: Cloudy
+        CFBundleName: CloudyFinder
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSHumanReadableCopyright: © 2026 Fahed Alhammadi
+        NSExtension:
+          NSExtensionAttributes: {}
+          NSExtensionPointIdentifier: com.apple.FinderSync
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
+    settings:
+      base:
+        PRODUCT_NAME: CloudyFinder
+        PRODUCT_MODULE_NAME: CloudyFinder
+        PRODUCT_BUNDLE_IDENTIFIER: io.cloudy.desktop.finder
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_ENTITLEMENTS: Finder/CloudyFinder.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        OTHER_LDFLAGS: "$(inherited) -framework FinderSync"
+schemes:
+  CloudyFinder:
+    build:
+      targets:
+        CloudyFinder: all
