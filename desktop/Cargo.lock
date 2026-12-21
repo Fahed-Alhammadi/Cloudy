@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-core"
-version = "3.0.5"
+version = "3.0.6"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-core-ffi"
-version = "3.0.5"
+version = "3.0.6"
 dependencies = [
  "cloudy-core",
  "tokio",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-desktop"
-version = "3.0.5"
+version = "3.0.6"
 dependencies = [
  "apple-native-keyring-store",
  "cloudy-core",
