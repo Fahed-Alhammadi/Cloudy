@@ -7,8 +7,9 @@ without test settings), a Tauri-to-Tauri update (3.1.0 → 3.1.1 through latest.
 the window, Dock icon, Finder extension switch, a universal build. GitHub CI green on every system. The SwiftUI app
 (`macos/`) and the Swift bindings (`core-ffi/`) are removed; the Finder extension lives in `app/macos/Finder`. 3.1.1:
 the login item switch and quitting at logout checked on a test copy; clicking a notification opens its page (Mac
-through UNUserNotificationCenter in `src-tauri/src/mac.rs`, Windows and Linux through the plugin's click event). Still shipped for
-3.0.x Macs: `Cloudy-X.Y.Z-mac.zip` + `appcast.xml` (step 8).
+through UNUserNotificationCenter in `src-tauri/src/mac.rs`, Windows and Linux through the plugin's click event). The Sparkle
+bridge (`Cloudy-X.Y.Z-mac.zip` + `appcast.xml`, step 8) shipped in 3.1.0 and 3.1.1 only, then was removed with
+`scripts/appcast.sh` and `SUPublicEDKey` (owner: the only Mac user, reinstalls by hand).
 
 ## Why
 

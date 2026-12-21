@@ -7,7 +7,7 @@ files, for one or several accounts (same server or different ones). It is a menu
 Since 3.0 it is native: a **Rust core** (`core/`: the sync engine, the server API, accounts and everything the window
 shows) and a **Tauri 2 app** (`app/`) on macOS, Windows and Linux. The Mac app was a SwiftUI app in 3.0; 3.1 replaced
 it with the Tauri app (it keeps the same data folder, Keychain items, login item and Finder extension; 3.0.x Macs
-update to it once through Sparkle, see Updates). Versions up to 2.2 were one Electron app; there is no upgrade path from them: quit and
+are replaced by hand: delete the app, install the newest dmg; sign-in and data carry over). Versions up to 2.2 were one Electron app; there is no upgrade path from them: quit and
 delete the old app, install 3.0, sign in again. The sync folder (`~/Cloudy/<username>`) is adopted as it is: the first
 sync compares files by content and downloads nothing twice. Design notes and decisions: `NATIVE.md`.
 
@@ -225,11 +225,8 @@ titled `vX.Y.Z` (the desktop app is the only product with GitHub releases), mark
   update". Each package (the Mac one is `Cloudy-X.Y.Z-mac.app.tar.gz`, one app for Apple chips and Intel) is signed
   with the update key (derived from `UPDATE_SIGNING_KEY` by `scripts/tauri-update-key.mjs`) and checked before it is
   installed. The Mac app is Developer ID signed and notarized; the Windows installer is not code-signed yet.
-- **Macs on 3.0.x** (the SwiftUI app) update with Sparkle: every release still carries `Cloudy-X.Y.Z-mac.zip` (the Tauri
-  app) and `appcast.xml`, signed with the same key (Sparkle's form, `SUPublicEDKey` in the new app too), so such a Mac
-  moves to the Tauri app once and uses `latest.json` from then on. Tested 2026-12-21 with test copies (3.0.6 → 3.1.0:
-  same Keychain sign-in without a prompt, same sync state, nothing synced twice). Drop the Sparkle files once no 3.0.x
-  Mac is left.
+- Every system uses only Tauri's updater. 3.1.0 and 3.1.1 also carried a Sparkle feed (`appcast.xml` + a zip) so 3.0.x
+  Macs could update once; it was dropped after 3.1.1 (the owner was the only Mac user and reinstalled by hand).
 
 Neither app calls the GitHub API. Settings → Updates has a switch for the daily check (on by default); "Check for
 updates" always works.

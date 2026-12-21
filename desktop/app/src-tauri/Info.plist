@@ -9,10 +9,6 @@
 	<!-- The Icon Composer icon in Resources/Assets.car (desktop/assets/Cloudy.icon, scripts/mac-icon.sh). -->
 	<key>CFBundleIconName</key>
 	<string>Cloudy</string>
-	<!-- Sparkle's public key (the same as the SwiftUI app's): Macs on Cloudy 3.0.x update to this app through Sparkle
-	     once (appcast.xml), and Sparkle checks the new app carries it. Derived from Keys/UPDATE_SIGNING_PUBLIC_KEY.pem. -->
-	<key>SUPublicEDKey</key>
-	<string>WQH2D+1CRUAjQSSHPYahIgF+ptcPUHEGCvWAcvBGjf8=</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 </dict>

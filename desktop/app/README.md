@@ -129,5 +129,4 @@ A minute later the copy downloads 3.9.1 and, because of `CLOUDY_TEST_INSTALL_UPD
 it at once and starts again as 3.9.1. The signature must carry the version (`--app-version`): the app requires it.
 Afterwards: stop it by its process id, `pluginkit -r` its extension, and remove
 `~/Library/{Application Support,Caches,WebKit,Preferences}/io.cloudy.desktop.bridgetest*`. Seen working 2026-12-21
-(3.1.0 → 3.1.1, extension and signature intact). The 3.0.x → 3.1 step (Sparkle installing the Tauri app) was tested
-the same day with a SwiftUI 3.0.6 test copy: same Keychain sign-in without a prompt, sync state kept.
+(3.1.0 → 3.1.1, extension and signature intact).

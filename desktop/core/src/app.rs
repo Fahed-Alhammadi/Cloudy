@@ -84,7 +84,7 @@ pub trait Platform: Send + Sync {
     fn start_badges(&self, wanted: bool) -> String;
     /// The Settings switch (Windows may ask for administrator permission); answers the state as `start_badges`.
     fn set_badges(&self, on: bool) -> String;
-    /// The updater (Sparkle, Tauri): "state" answers its state as JSON ("null": none); "check", "install", "open".
+    /// The updater (Tauri): "state" answers its state as JSON ("null": none); "check", "install", "open".
     fn update(&self, action: String) -> String;
 }
 

@@ -164,8 +164,8 @@ products were split (1.1.0–1.10.0, server and Android together) carry both a `
   `releases/latest/download/latest.json`: a plain download, no GitHub API and so no hourly request limit. It downloads
   in the background, checks the update's signature (one Ed25519 key, `UPDATE_SIGNING_KEY`) and installs on "Restart to
   update". The daily check has a switch in Settings; *Check for updates* always works. macOS builds are signed with a
-  Developer ID and notarized. Macs still on 3.0.x (SwiftUI, Sparkle) read `appcast.xml`, which every release still
-  carries, and move to the Tauri app once. Versions up to 2.2 (Electron) don't update to 3.0: they are replaced by hand once.
+  Developer ID and notarized. Older apps are replaced by hand once: Macs on 3.0.x (SwiftUI) and versions up to 2.2 (Electron) don't update to the
+  current app.
 
 ## 7. Security notes
 

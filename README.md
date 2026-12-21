@@ -79,7 +79,8 @@ choose "More info" → "Run anyway". If the computer has no Microsoft Edge WebVi
 from Microsoft.
 
 **Coming from 3.0 on a Mac?** Version 3.1 replaced the Mac app (SwiftUI) with the same Tauri app Windows and Linux
-use. A Mac on 3.0.x updates itself to it once, as usual, and keeps its sign-in, settings and sync folder.
+use. A Mac on 3.0.x doesn't update itself to it: quit Cloudy, delete it, and install the newest `.dmg`. Your sign-in,
+settings and sync folder stay, and the new app picks them up.
 
 **Coming from version 2.x?** Versions up to 2.2 can't update themselves to 3.0: quit Cloudy, delete it, install 3.0
 and sign in again. Your sync folder (`~/Cloudy/<username>`) is kept: the first sync compares the files and downloads

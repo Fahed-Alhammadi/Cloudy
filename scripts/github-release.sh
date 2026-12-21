@@ -3,8 +3,7 @@
 # (needs GH_TOKEN, GITHUB_REPOSITORY; ASSETS=<dir> with the packages):
 #   scripts/github-release.sh desktop-X.Y.Z
 # The release is on that tag, titled vX.Y.Z and marked Latest. It carries every package and the update feeds installed
-# apps read from releases/latest/download/: latest.json (Windows and Linux, tauri-plugin-updater) and appcast.xml (Mac,
-# Sparkle). The notes list the commits that touched desktop/ since the previous desktop tag. A re-run replaces the
+# apps on every system read from releases/latest/download/: latest.json (tauri-plugin-updater). The notes list the commits that touched desktop/ since the previous desktop tag. A re-run replaces the
 # files of the release it already made.
 # Only the desktop app has GitHub releases: the server's changes are in CHANGELOG.md, the phone apps' in the stores.
 set -e
