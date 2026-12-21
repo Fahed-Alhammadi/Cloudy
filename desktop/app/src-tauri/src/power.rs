@@ -1,6 +1,6 @@
 //! Waking from sleep: Tauri reports no power events, so a thread notices the wall clock jumping (it sleeps 30 s at a
 //! time; more than 90 s passed means the computer was asleep) and asks the core for a full scan (`wake`): nothing the
-//! file watcher missed while asleep stays unseen. Electron's `powerMonitor` "resume" did the same.
+//! file watcher missed while asleep stays unseen.
 
 use std::sync::Weak;
 use std::time::{Duration, SystemTime};

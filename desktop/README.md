@@ -4,12 +4,9 @@ Sync client for macOS, Windows and Linux. It keeps a folder on the computer in t
 files, for one or several accounts (same server or different ones). It is a menu bar / system tray app with a window
 (Overview, Sync folders, Transfers, Activity, Conflicts, Accounts, Settings; "My files" opens the web app). Files only.
 
-Since 3.0 it is native: a **Rust core** (`core/`: the sync engine, the server API, accounts and everything the window
-shows) and a **Tauri 2 app** (`app/`) on macOS, Windows and Linux. The Mac app was a SwiftUI app in 3.0; 3.1 replaced
-it with the Tauri app (it keeps the same data folder, Keychain items, login item and Finder extension; 3.0.x Macs
-are replaced by hand: delete the app, install the newest dmg; sign-in and data carry over). Versions up to 2.2 were one Electron app; there is no upgrade path from them: quit and
-delete the old app, install 3.0, sign in again. The sync folder (`~/Cloudy/<username>`) is adopted as it is: the first
-sync compares files by content and downloads nothing twice. Design notes and decisions: `NATIVE.md`.
+It is a **Rust core** (`core/`: the sync engine, the server API, accounts and everything the window shows) and one
+**Tauri 2 app** (`app/`) for macOS, Windows and Linux. An existing sync folder (`~/Cloudy/<username>`) is adopted as
+it is: the first sync compares files by content and downloads nothing twice. Design notes and decisions: `DESIGN.md`.
 
 ## Accounts (1.5+)
 
@@ -141,10 +138,10 @@ The pictures for Windows and Linux are drawn by `badges/render.swift` (`swift ba
 writes `explorer/icons/*.ico` and `linux/icons/hicolor/*/emblems/emblem-cloudy-*.png`, committed). Finder draws its own
 from SF Symbols, which may be used only on Apple platforms.
 
-**macOS** (`macos/Finder/`): a Finder Sync extension (`io.cloudy.desktop.finder`, Swift), a target of the Mac app's
-Xcode project (`macos/project.yml`), embedded in `Cloudy.app/Contents/PlugIns/`. Its sandbox may read only finder.json (temporary-exception entitlement,
-`macos/Finder/CloudyFinder.entitlements`). An app group's container does not work for this: macOS 27 refuses the
-non-sandboxed Electron app there (TCC "AppDataDetailed"), even with the team-prefixed group entitlement.
+**macOS** (`app/macos/Finder/`): a Finder Sync extension (`io.cloudy.desktop.finder`, Swift), built from
+`app/macos/project.yml` (XcodeGen) by `app/macos/build.sh` and embedded in `Cloudy.app/Contents/PlugIns/`. Its sandbox may read only finder.json (temporary-exception entitlement,
+`app/macos/Finder/CloudyFinder.entitlements`). An app group's container does not work for this: macOS 27 refuses a
+non-sandboxed app there (TCC "AppDataDetailed"), even with the team-prefixed group entitlement.
 The app registers the extension at start and turns it on unless the user turned it off; Settings → Finder
 switches it (`pluginkit -e use|ignore`).
 
@@ -160,10 +157,11 @@ Explorer screenshots: an HKCU list is ignored), so the badges are off by default
 Settings imports the three names with `reg import` as administrator (one Windows permission prompt; declined: they
 stay off). Two leading spaces in the names: Explorer uses only the first 15 handlers by name; this is after Dropbox's,
 before OneDrive's and Windows' own. Turning them off asks again to take the names out. Uninstalling (not updating)
-removes the handlers and asks to take the names out (`explorer/installer.nsh`). Explorer reads the list when it
-starts: the badges appear after signing in to Windows again. Tests: `test/explorer.test.ts` with
-`explorer/build/harness.exe` (`node explorer/build.mjs --test`; the registry test only with `CLOUDY_TEST_REGISTRY=1`,
-as in CI's Windows package job, which runs as administrator). Not testable on CI: an elevated process (the runner's
+removes the handlers and asks to take the names out (`app/src-tauri/packaging/windows/hooks.nsh`). Explorer reads
+the list when it starts: the badges appear after signing in to Windows again. Tests: `core/tests/finder.rs`
+(`the_explorer_dll_proves_itself_and_shows_the_badges`, with `CLOUDY_TEST_EXPLORER` = the folder that
+`node explorer/build.mjs --test` writes, holding the DLL and `harness.exe`) and the registry code's own tests in
+`app/src-tauri/src/badges/windows.rs`. Not testable on CI: an elevated process (the runner's
 Explorer) ignores per-user COM classes, so the screenshots used classes in HKLM; a normal user's Explorer uses HKCU.
 
 **Linux** (`linux/`): `cloudy-badges.py` is one extension for GNOME Files (Nautilus 3.0/4.x API), Nemo and Caja
@@ -173,9 +171,8 @@ emblems into `~/.local/share/icons/hicolor/` (no root, also for the AppImage). I
 (GLib IO watches, no threads) and calls `invalidate_extension_info()` when an answer or change comes. Dolphin:
 `linux/dolphin/cloudyoverlay.cpp`, a KF6 `KOverlayIconPlugin` (Qt plugin), built by `linux/dolphin/build.sh` in
 Debian 13 (KF6 6.13, Qt 6.8: loads in those and newer; CI builds x64 and arm64 on their own runners). Only the .deb can
-install it (Qt's plugin folder is a system folder): `linux/deb/after-install.sh` copies it to
-`/usr/lib/<multiarch>/qt6/plugins/kf6/overlayicon/` when Qt 6 is there, `after-remove.sh` removes it; both scripts
-started from electron-builder's templates plus that part, now installed by the Tauri .deb. The file managers load extensions when they start: the first time, the badges appear
+install it (Qt's plugin folder is a system folder): the .deb's postinst (`app/src-tauri/packaging/linux/postinst.sh`)
+copies it to `/usr/lib/<multiarch>/qt6/plugins/kf6/overlayicon/` when Qt 6 is there, its postrm removes it. The file managers load extensions when they start: the first time, the badges appear
 after signing out and back in. Checked in containers (Xvfb) with Ubuntu 26.04 (GNOME Files 50, Nemo, Caja) and Debian
 13 (Dolphin), the last two with the real .deb against a local server.
 
@@ -195,8 +192,8 @@ app/                  the Tauri 2 app: ui/ (the window and tray panel), src-taur
                       needs), macos/ (the Finder Sync extension, build.sh and sign.sh for the Mac app); README
 assets/               app and tray icons (macOS Cloudy.icon → scripts/mac-icon.sh → Assets.car + icon.icns)
 badges/render.swift   draws the Windows overlay icons and Linux emblems
-explorer/             Windows overlay handlers (C++ DLL), build.mjs, installer.nsh, test harness
-linux/                cloudy-badges.py (GNOME Files, Nemo, Caja), dolphin/ (KF6 plugin), deb/ (postinst/postrm), icons/
+explorer/             Windows overlay handlers (C++ DLL), build.mjs, test harness
+linux/                cloudy-badges.py (GNOME Files, Nemo, Caja), dolphin/ (KF6 plugin), icons/
 legal/                license texts shown in Settings → About
 ```
 
@@ -207,7 +204,7 @@ cd desktop
 cargo test -p cloudy-core                    # unit tests; the sync tests need a server:
 CLOUDY_TEST_URL=http://localhost:8080 CLOUDY_TEST_USER=admin CLOUDY_TEST_PASSWORD=… cargo test -p cloudy-core
 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check
-CLOUDY_IDENTIFIER=io.cloudy.desktop.bridgetest app/macos/build.sh   # a Mac test copy with the Finder extension
+CLOUDY_IDENTIFIER=io.cloudy.desktop.test app/macos/build.sh   # a Mac test copy with the Finder extension
 cargo run -p cloudy-desktop                  # the Tauri app, debug build; see app/README.md
 ```
 
@@ -225,8 +222,6 @@ titled `vX.Y.Z` (the desktop app is the only product with GitHub releases), mark
   update". Each package (the Mac one is `Cloudy-X.Y.Z-mac.app.tar.gz`, one app for Apple chips and Intel) is signed
   with the update key (derived from `UPDATE_SIGNING_KEY` by `scripts/tauri-update-key.mjs`) and checked before it is
   installed. The Mac app is Developer ID signed and notarized; the Windows installer is not code-signed yet.
-- Every system uses only Tauri's updater. 3.1.0 and 3.1.1 also carried a Sparkle feed (`appcast.xml` + a zip) so 3.0.x
-  Macs could update once; it was dropped after 3.1.1 (the owner was the only Mac user and reinstalled by hand).
 
-Neither app calls the GitHub API. Settings → Updates has a switch for the daily check (on by default); "Check for
+The app never calls the GitHub API. Settings → Updates has a switch for the daily check (on by default); "Check for
 updates" always works.

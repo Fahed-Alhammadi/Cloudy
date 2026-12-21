@@ -1,0 +1,103 @@
+# Cloudy desktop: design notes
+
+One sync app for macOS, Windows and Linux: a **Rust core** that does all the work and one **Tauri 2 app** that gives it
+the system and draws the window.
+
+## Layout (all under `desktop/`)
+
+```
+desktop/
+  Cargo.toml            workspace: core, app/src-tauri
+  core/                 crate cloudy-core (no UI, no platform code)
+    src/api.rs          HTTP client (reqwest + rustls), chunked + batch uploads, SSE, progress, cancel
+    src/sync.rs         the sync engine
+    src/app.rs          the app layer: runs per account, overview, transfers, conflicts, activity, settings,
+                        notifications; everything the window shows
+    src/ignore.rs, throttle.rs, accounts.rs, store.rs, finder.rs (badge server), ...
+    tests/              integration tests against a real server
+  app/                  the Tauri app (crate cloudy-desktop, binary `cloudy`): ui/ (window and tray panel),
+                        src-tauri/ (the shell; src/mac.rs = what only the Mac needs), macos/ (Finder extension,
+                        build.sh, sign.sh)
+  explorer/, linux/, badges/, assets/, legal/
+```
+
+## The core
+
+- **What it keeps:** the sync behaviour (3-way base/local/remote, folder-etag listing cache, inode/node-id move
+  detection, conflicted copies, deletes to the trash, the mass-delete question, batch and chunked uploads with resume,
+  `sha256` compare, ignore rules, speed limits, excluded folders incl. subfolder paths, cancelled transfers held,
+  unreadable paths left alone, NFC/case-insensitive names, `.cloudy-tmp-*`), the default folder `~/Cloudy/<username>`
+  (an existing folder is adopted through the first-sync compare), the server API contract and the badge protocol.
+- **Surface:** `App::call(name, args)` takes a call name and its positional arguments as a JSON array (`state`,
+  `login`, `setup`, `setExcluded`, `pause`, `transfers`, `resolveConflict`, ...; the shell's own surfaces add `menu`,
+  `flyout`, `flyoutDo`, `openPage`, `wake`, `watcherFailed`, `shouldShowWindow`, `updateChanged`).
+- **Pushes:** `subscribe(listener(kind, json))`: `update` (window state, at most 4 a second, large parts only when
+  changed), `menu` (tray model, at most once a second, only when changed), `open` (`{page, id}`).
+- **Platform:** what only the shell can do goes through the `Platform` trait: secret store get/set/delete, trash,
+  notify (title, body, page), open a link or path, show in the file manager, dialogs (`confirm`, `choose_folder`), the
+  badge switch, the updater (`update(action)`), the login item, the computer's name.
+- **Tokens:** in the system secret store (`tokenStored: true` in settings.json, no token in the file). Without a store
+  the sign-in lasts the session only, unless "Stay signed in" is ticked (then Base64 in settings.json, 0600).
+- **Data files** in the app's data folder: `settings.json`, `sync-state-<id>.json`, `activity-<id>.json`,
+  `conflicts-<id>.json`. Writes are atomic (temp, fsync, rename, 0600) and ordered per file; serde_json keeps key order.
+- **Engine:** one `Arc<SyncEngine>` per account; its state lock is never held across an await or while listeners run,
+  and the app never calls an engine method that may emit an event while holding its own lock.
+- **Speed limits:** two process-wide limiters (`throttle::UPLOAD_LIMIT`, `DOWNLOAD_LIMIT`) shared by every account.
+- **Badge server** (`finder.rs`): loopback port + key in `finder.json`, challenge and answer with HMAC-SHA256 both
+  ways (comment at the top of finder.rs). Limits: hello within 10 s, 512 bytes before hello, 4 MiB per line, 10,000
+  asks, 8 MiB unread; batches every 250 ms. `badge_port_file = None` (development builds) means no server.
+- **Tests:** the sync tests need a server (`CLOUDY_TEST_URL/USER/PASSWORD`), skip when unset and run one at a time
+  (they share one account). `tests/app.rs` tests the app layer with a fake `Platform`. `tests/finder.rs` also drives
+  the Windows DLL (`CLOUDY_TEST_EXPLORER`) and the Linux plugin through its harness.
+- **cargo audit:** `chrono` carries an "unmaintained" notice (local-time formatting, no known flaw); move to `jiff` if
+  it turns into an advisory.
+
+## The Tauri app
+
+- **Window:** plain HTML, CSS and JS in `app/ui` (no build step). `ui/bridge.js` gives the pages `window.cloudy` over
+  `invoke('cloudy', {name, args})` and the window's `cloudy:update` events. One command, `cloudy`: the main window may
+  make every core call, the tray panel only `flyout`, `flyoutHeight`, `flyoutDo` (checked by window label).
+- **CSP** in tauri.conf.json (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
+  font-src 'self'; connect-src ipc: http://ipc.localhost`, nothing inline). Pages never navigate away.
+- **No dialog plugin:** it makes `confirm` asynchronous, so `if (!confirm(…))` would never stop anything. Dialogs come
+  from `rfd` in `dialogs.rs`; the pages call `cloudy.ask()` / `cloudy.tell()`.
+- **Start-up:** the core starts asynchronously; window calls made earlier wait for it. The window is made on first
+  show and hidden on close; `--hidden` = started at login (the core waits 15 s). Quitting stops the engines first
+  (at most 6 s); closing the window never quits.
+- **Data folder:** macOS `~/Library/Application Support/Cloudy`; Windows `%APPDATA%\io.cloudy.desktop`; Linux
+  `~/.local/share/io.cloudy.desktop`; or `CLOUDY_USER_DATA`. Home = `CLOUDY_HOME` or the real home.
+- **Development builds** (debug): identifier `io.cloudy.desktop.dev`, name "Cloudy Dev": their own single instance,
+  data folder, secret-store entries; no badge server, no login item, no updates. They never touch an installed Cloudy.
+  Mac test copies with the Finder extension: `CLOUDY_IDENTIFIER=io.cloudy.desktop.test app/macos/build.sh`.
+- **Secrets:** keyring-core with the system's own store (macOS Keychain, Windows Credential Manager, Linux Secret
+  Service), service = the identifier, user = the account id. Linux probes the store at start; no store →
+  session-only sign-in. `CLOUDY_TEST_WEAK_STORE=1` (debug) acts like such a desktop.
+- **Tray:** the menu is built from the core's `menu` model (first account inline, others as submenus, Settings…,
+  update item, Quit). Windows: left click = tray panel, right click = menu; the icon follows the taskbar's light/dark.
+  Linux: menu only, with an extra "Open Cloudy". macOS: a menu bar app (`LSUIElement`); the Dock icon shows only while
+  the window is open; the app menu has About, Check for Updates…, Settings…, Edit and Window.
+- **Tray panel** (`flyout.rs`, Windows): 380 px wide, height from the page (200–640), frameless, on top, hidden on
+  blur; placed above the icon inside the work area for any taskbar edge.
+- **Notifications:** on macOS Apple's User Notifications framework (`mac::notifications`; the page and account travel
+  in the request identifier); on Windows and Linux the notification plugin's click event. A click opens the page the
+  notification is about (Conflicts), else the window.
+- **Login item:** macOS registers the app itself with Login Items (SMAppService); a login start is told apart by the
+  login Apple event. Windows and Linux use the autostart entry.
+- **Sleep/wake:** Tauri has no power events; a thread notices the wall clock jumping and calls the core's `wake`.
+- **Updates** (global CLAUDE.md §15): tauri-plugin-updater on every system, endpoint
+  `releases/latest/download/latest.json`, public key in tauri.conf.json from `Keys/UPDATE_SIGNING_PUBLIC_KEY.pem`
+  (`scripts/tauri-update-key.mjs --public`), `requireSignedVersion` (sign with `--app-version`). First check a minute
+  after start, then daily while the switch is on; download in the background, then "Restart to update"; never
+  restarts by itself; a check the user starts always runs. Builds that cannot replace themselves get a link to the
+  release page. A 404 from the endpoint counts as up to date. `app/scripts/latest-json.mjs` (+ test) writes
+  latest.json in the release workflow.
+- **Packages:** macOS universal `.app` (Developer ID, notarized) in a `.dmg`, plus `Cloudy-X.Y.Z-mac.app.tar.gz` for
+  the updater; Windows NSIS (x64, per-user, WebView2 bootstrapper); Linux AppImage and .deb (x64, arm64). Updater
+  artifacts are signed at build time with the key the release workflow derives from `UPDATE_SIGNING_KEY`. Platform
+  resources are package-time overlays (`packaging/windows.json`, `linux-x64.json`, `linux-arm64.json`), so `cargo
+  check` and dev runs need no DLL or .so. Uninstall hooks: `packaging/windows/hooks.nsh` (skipped on updates) and the
+  .deb's `packaging/linux/postinst.sh` / postrm. Legal texts: `app/scripts/notices.mjs` writes `src-tauri/legal/`.
+- **Badges:** `badges/windows.rs` (per-user DLL copy, HKCU handlers, the three names in HKLM through one elevated
+  `reg import`) and `badges/linux.rs` (Python extensions and emblems in `~/.local/share`); macOS turns the Finder
+  extension on or off with pluginkit. finder.json lives in `~/Library/Application Support/Cloudy` (macOS),
+  `%APPDATA%\Cloudy` (Windows) and `~/.config/Cloudy` (Linux), where the extensions look for it.

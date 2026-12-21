@@ -1,4 +1,4 @@
-// `window.cloudy` for the pages, over Tauri: the same three things the Electron preload gave them.
+// `window.cloudy` for the pages, over Tauri: three things.
 //   call(name, ...args)  one core call (the shell's `cloudy` command; commands.rs) → a promise of its answer
 //   onUpdate(fn)         the core's pushes: the window state (main window), "show again" (tray panel)
 //   platform             "darwin", "win32" or "linux" (set by the shell before the page loads)

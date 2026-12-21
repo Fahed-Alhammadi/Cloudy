@@ -78,14 +78,6 @@ window for the overview, folders, transfers, activity, conflicts and settings. I
 choose "More info" → "Run anyway". If the computer has no Microsoft Edge WebView2 yet, the installer downloads it
 from Microsoft.
 
-**Coming from 3.0 on a Mac?** Version 3.1 replaced the Mac app (SwiftUI) with the same Tauri app Windows and Linux
-use. A Mac on 3.0.x doesn't update itself to it: quit Cloudy, delete it, and install the newest `.dmg`. Your sign-in,
-settings and sync folder stay, and the new app picks them up.
-
-**Coming from version 2.x?** Versions up to 2.2 can't update themselves to 3.0: quit Cloudy, delete it, install 3.0
-and sign in again. Your sync folder (`~/Cloudy/<username>`) is kept: the first sync compares the files and downloads
-nothing twice.
-
 <p align="center">
   <img src="Website/screenshots/desktop/desktop.png" alt="The Cloudy desktop app's Overview: sync status, synced files, local size, the server, and the synced folders" height="300">
   <img src="Website/screenshots/desktop/settings.png" alt="Settings in the Cloudy desktop app: upload and download speed limits, and ignore rules" height="300">

@@ -1,4 +1,4 @@
-# Desktop apps (desktop 3: the native rewrite, desktop/NATIVE.md). Runs when desktop/ changes.
+# Desktop apps (the Rust core and the Tauri app, desktop/DESIGN.md). Runs when desktop/ changes.
 #   - core: rustfmt, clippy, the Rust core's tests against a real Cloudy server run from server/ (the sync tests
 #     skip themselves without one, so this job makes sure they ran), the Tauri crate's tests, the node tests of
 #     desktop/app/scripts and the Linux package scripts.

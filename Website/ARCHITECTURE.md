@@ -5,7 +5,7 @@ Cloudy is a self-hosted cloud for files and sharing. It has these parts:
 - a browser app written in plain HTML5, served by the server (its fonts too: no third-party requests);
 - native apps for Android (Kotlin, Jetpack Compose) and iPhone (Swift, SwiftUI);
 - a desktop sync app for macOS, Windows and Linux: a Rust core (sync engine, API, accounts) and one Tauri 2 app on
-  all three (since 3.1; 3.0 had a SwiftUI app on macOS).
+  all three.
 
 This document explains how the pieces fit together and why they are built the way they are.
 
@@ -164,8 +164,7 @@ products were split (1.1.0–1.10.0, server and Android together) carry both a `
   `releases/latest/download/latest.json`: a plain download, no GitHub API and so no hourly request limit. It downloads
   in the background, checks the update's signature (one Ed25519 key, `UPDATE_SIGNING_KEY`) and installs on "Restart to
   update". The daily check has a switch in Settings; *Check for updates* always works. macOS builds are signed with a
-  Developer ID and notarized. Older apps are replaced by hand once: Macs on 3.0.x (SwiftUI) and versions up to 2.2 (Electron) don't update to the
-  current app.
+  Developer ID and notarized.
 
 ## 7. Security notes
 

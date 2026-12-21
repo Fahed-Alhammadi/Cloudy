@@ -1,6 +1,5 @@
-//! The app layer: everything src/main/main.ts did apart from windows, the tray and the updater. One sync engine per
-//! account, sign-in, setup, the window's calls (`call(name, args)` with the same names and positional arguments as the
-//! Electron `cloudy` IPC channel), coalesced state pushes (`subscribe`), notifications, conflicts, activity, the file
+//! The app layer: everything apart from windows, the tray and the updater. One sync engine per account, sign-in,
+//! setup, the window's calls (`call(name, args)`: a call name and its positional arguments), coalesced state pushes (`subscribe`), notifications, conflicts, activity, the file
 //! manager badge server. What only the shell can do goes through [`Platform`].
 
 use std::collections::{HashMap, HashSet};

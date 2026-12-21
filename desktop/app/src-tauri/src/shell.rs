@@ -197,7 +197,7 @@ impl Shell {
             .map(PathBuf::from)
             .or_else(|| self.app.path().home_dir().ok())
             .unwrap_or_else(|| PathBuf::from("."));
-        // macOS: the folder the SwiftUI app used (an updated install keeps its settings and sync state).
+        // macOS: ~/Library/Application Support/Cloudy (src/mac.rs).
         #[cfg(target_os = "macos")]
         let default_data = self
             .app
@@ -221,8 +221,8 @@ impl Shell {
             badge_port_file: if dev {
                 None
             } else if cfg!(target_os = "macos") {
-                // As the SwiftUI app: in the data folder (a test copy with its own CLOUDY_USER_DATA never writes the
-                // installed Cloudy's file; the Finder extension reads ~/Library/Application Support/Cloudy/finder.json).
+                // In the data folder (a test copy with its own CLOUDY_USER_DATA never writes the installed Cloudy's
+                // file; the Finder extension reads ~/Library/Application Support/Cloudy/finder.json).
                 Some(data_dir.join("finder.json"))
             } else {
                 badge_port_file(&self.app)
@@ -358,7 +358,7 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(w)
 }
 
-/// `window.cloudy.platform` in the pages ("darwin", "win32", "linux", as Electron's `process.platform` was).
+/// `window.cloudy.platform` in the pages ("darwin", "win32", "linux").
 pub fn platform_script() -> String {
     let p = if cfg!(target_os = "macos") {
         "darwin"
@@ -382,8 +382,8 @@ pub fn app_page(url: &url::Url) -> bool {
     }
 }
 
-/// Where the file manager extensions find the badge server: a fixed place in the real home folder, the same as
-/// the Electron app's (finder.ts), so the existing DLL and Linux plugins keep working.
+/// Where the file manager extensions find the badge server: a fixed place in the real home folder that the Windows
+/// DLL and the Linux plugins look in (`%APPDATA%\Cloudy`, `~/.config/Cloudy`).
 fn badge_port_file(app: &AppHandle) -> Option<PathBuf> {
     let home = app.path().home_dir().ok()?;
     let dir = if cfg!(windows) {
@@ -418,7 +418,7 @@ impl Platform for Shell {
     }
 
     fn trash(&self, path: String) -> Result<(), String> {
-        // macOS: the system's own move to the Trash (NSFileManager), as the SwiftUI app did; the crate's default asks
+        // macOS: the system's own move to the Trash (NSFileManager); the crate's default asks
         // Finder through AppleScript, which makes macOS ask the user to let Cloudy control Finder.
         #[cfg(target_os = "macos")]
         let ctx = {
@@ -530,8 +530,8 @@ impl Platform for Shell {
     }
 
     fn computer_name(&self) -> String {
-        // Windows: the name in Settings → System → About; macOS: the one in Settings → General → About (as the
-        // SwiftUI app); elsewhere the core asks the host name.
+        // Windows: the name in Settings → System → About; macOS: the one in Settings → General → About; elsewhere
+        // the core asks the host name.
         if cfg!(windows) {
             std::env::var("COMPUTERNAME").unwrap_or_default()
         } else if cfg!(target_os = "macos") {

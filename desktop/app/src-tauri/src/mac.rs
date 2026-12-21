@@ -1,5 +1,4 @@
-//! What only the Mac needs, kept the same as the SwiftUI app (Cloudy ≤ 3.0) had it, so an installed Cloudy that
-//! updates to this app keeps its data, its sign-in, its login item and its Finder badges:
+//! What only the Mac needs:
 //!   data folder    ~/Library/Application Support/Cloudy ("Cloudy Dev" for development builds)
 //!   sign-in        the login Keychain, service = the app's identifier, account = the account id (secrets.rs)
 //!   login item     the app itself, registered with Login Items (SMAppService), not a LaunchAgent file: a second
@@ -15,7 +14,7 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Wry};
 
-/// The app menu (as the SwiftUI app's): Cloudy (About, Check for Updates…, Settings… ⌘,, Hide, Quit ⌘Q), Edit (so
+/// The app menu: Cloudy (About, Check for Updates…, Settings… ⌘,, Hide, Quit ⌘Q), Edit (so
 /// ⌘C/⌘V work in the window's fields), Window. Quit stops the engines first (`Shell::quit`).
 pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let sep = || PredefinedMenuItem::separator(app);
@@ -173,15 +172,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_data_folder_is_the_swiftui_apps() {
+    fn the_data_folder_is_application_support_cloudy() {
         let home = Path::new("/Users/someone");
         assert_eq!(
             data_dir(home, false, "io.cloudy.desktop"),
             Path::new("/Users/someone/Library/Application Support/Cloudy")
         );
         assert_eq!(
-            data_dir(home, false, "io.cloudy.desktop.bridgetest"),
-            Path::new("/Users/someone/Library/Application Support/io.cloudy.desktop.bridgetest")
+            data_dir(home, false, "io.cloudy.desktop.test"),
+            Path::new("/Users/someone/Library/Application Support/io.cloudy.desktop.test")
         );
         assert_eq!(
             data_dir(home, true, "io.cloudy.desktop.dev"),
@@ -190,7 +189,7 @@ mod tests {
     }
 }
 
-/// System notifications through Apple's User Notifications framework, as the SwiftUI app had them (the notification
+/// System notifications through Apple's User Notifications framework (the notification
 /// plugin uses the older NSUserNotification API, which Apple no longer develops). Clicking one opens the page it is
 /// about: the page and account travel in the request's identifier (JSON), so nothing else has to be kept.
 /// Only for a real app bundle: the framework stops the process when the binary is not inside one (`cargo run`), and

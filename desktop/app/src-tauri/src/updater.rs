@@ -4,7 +4,7 @@
 //! into Tauri's form by scripts/tauri-update-key.mjs); the plugin checks the signature, and the version it was made
 //! for (`requireSignedVersion`), before anything is installed.
 //!
-//! As the Electron updater did: a check a minute after the start, then once a day while "Look for a new version once
+//! A check a minute after the start, then once a day while "Look for a new version once
 //! a day" is on; the update downloads in the background; then "Restart to update" (menu, panel, Settings) installs
 //! it. The app never restarts by itself. "Check for updates" always works. Builds that cannot replace themselves
 //! (development runs, an AppImage the user may not write) only link to the release page. The state is the window's

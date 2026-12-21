@@ -3,7 +3,7 @@
 #   app/macos/build.sh                 this Mac's architecture, signed ad hoc
 #   app/macos/build.sh universal       Apple chips and Intel in one app (releases)
 # SIGN_IDENTITY="Developer ID Application: …" signs for notarization (else ad hoc).
-# CLOUDY_IDENTIFIER=io.cloudy.desktop.bridgetest builds a test copy ("Cloudy Test") with its own identifier, so it
+# CLOUDY_IDENTIFIER=io.cloudy.desktop.test builds a test copy ("Cloudy Test") with its own identifier, so it
 # never shares the installed Cloudy's Keychain items, login item, Finder extension or data folder (src/mac.rs). Only
 # with it, for update tests: CLOUDY_VERSION=X.Y.Z gives the test copy another version, and CLOUDY_UPDATE_FEED (a
 # latest.json address, http allowed) with CLOUDY_UPDATE_PUBKEY (a Tauri updater public key) points its updater at a

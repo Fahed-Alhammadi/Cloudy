@@ -1,6 +1,6 @@
-//! The pages' one command: `cloudy(name, args)`, the call names and positional arguments of the Electron `cloudy`
-//! IPC channel (ui/bridge.js keeps `window.cloudy.call(name, ...args)`). The window may make every core call; the
-//! Windows tray panel only its own three (`flyout`, `flyoutHeight`, `flyoutDo`), as in Electron.
+//! The pages' one command: `cloudy(name, args)`, a core call name and its positional arguments (ui/bridge.js gives
+//! the pages `window.cloudy.call(name, ...args)`). The window may make every core call; the Windows tray panel only
+//! its own three (`flyout`, `flyoutHeight`, `flyoutDo`).
 
 use std::sync::Arc;
 

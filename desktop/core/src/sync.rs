@@ -1,4 +1,4 @@
-//! Two-way sync between a local folder and a Cloudy folder (port of the Electron app's sync.ts).
+//! Two-way sync between a local folder and a Cloudy folder.
 //!
 //! Each cycle compares three trees by relative path: the local folder, the server, and `base` (both sides as of the
 //! last successful sync). A side "changed" if it differs from base; one-sided changes are copied to the other side,

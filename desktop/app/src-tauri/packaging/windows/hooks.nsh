@@ -2,7 +2,7 @@
 ; registered for this user and the app's copies of the DLL (a copy Explorer still has loaded stays: removing it at the
 ; next restart needs administrator rights; it is small and unused once Explorer restarts). When the three names are in
 ; Explorer's list (HKLM: the user allowed it as administrator), Windows asks again to take them out.
-; The same steps as desktop/explorer/installer.nsh did for the Electron app. The installer is a 32-bit program:
+; The installer is a 32-bit program:
 ; SetRegView 64 and reg.exe /reg:64 reach the registry Explorer reads. $UpdateMode is Tauri's (/UPDATE).
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1

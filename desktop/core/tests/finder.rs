@@ -140,7 +140,7 @@ async fn the_extension_gets_the_folders_its_answers_and_the_changed_items() {
     assert_eq!(
         ext.next().await.unwrap().to_string(),
         want,
-        "same bytes and order as the Electron app"
+        "the bytes and order the file manager extensions expect"
     );
 
     fb.changed(Some(vec!["/u/Cloudy/a/x.txt".into()]));

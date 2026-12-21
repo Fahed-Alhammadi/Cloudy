@@ -1,5 +1,5 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
-//! Linux file manager badges (port of the Electron app's badges-linux.ts): puts linux/cloudy-badges.py (shipped in
+//! Linux file manager badges: puts linux/cloudy-badges.py (shipped in
 //! the resources) where GNOME Files, Nemo and Caja load Python extensions, and the emblem pictures into the user's
 //! icon folder, all in ~/.local/share (no root needed, also for the AppImage). Dolphin's plugin comes with the .deb
 //! package (packaging/linux/postinst.sh) and uses the same pictures.

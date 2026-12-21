@@ -4,7 +4,7 @@
 [advisories]
 ignore = [
     # chrono: local-time formatting in the core (activity times, "Last synced"). No known flaw; replace it with jiff
-    # if the notice turns into a vulnerability advisory (desktop/NATIVE.md).
+    # if the notice turns into a vulnerability advisory (desktop/DESIGN.md).
     "RUSTSEC-2026-0543",
     # zvariant, zbus_names, zvariant_derive: D-Bus (zbus 4 and 5) on Linux only, under tauri-plugin-notification,
     # -opener and -single-instance (zbus 5) and keyring's Secret Service client (secret-service → zbus 4). They

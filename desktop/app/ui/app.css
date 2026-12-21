@@ -1,5 +1,5 @@
 /* Cloudy desktop window. Colours, spacing and type come from tokens.css (the redesign's tokens, generated; light and
-   dark follow the system, or the app's Appearance setting through Electron's nativeTheme). Inter is bundled (OFL);
+   dark follow the system, or the app's Appearance setting). Inter is bundled (OFL);
    file names in Arabic script fall back to IBM Plex Sans Arabic. Nothing is loaded from outside the app. */
 @import url('tokens.css');
 

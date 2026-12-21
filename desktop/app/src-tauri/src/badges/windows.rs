@@ -1,5 +1,5 @@
 #![cfg_attr(not(windows), allow(dead_code))]
-//! File Explorer badges (port of the Electron app's badges-win.ts): registers the overlay handlers in
+//! File Explorer badges: registers the overlay handlers in
 //! CloudyBadges.dll (desktop/explorer, shipped as explorer/CloudyBadges.dll) for the current user (HKCU), and their
 //! three names in Explorer's list (HKLM, once, with the user's permission as administrator).
 //!

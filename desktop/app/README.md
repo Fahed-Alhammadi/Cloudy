@@ -1,11 +1,10 @@
 # Cloudy for macOS, Windows and Linux (Tauri)
 
 The desktop sync app: a Tauri 2 shell around the Rust core (`../core`, crate `cloudy-core`). The core syncs, keeps the
-accounts and decides what the window shows; this app gives it the system and draws the window. Since 3.1 it is the Mac
-app too (it replaced the SwiftUI app): `src-tauri/src/mac.rs` keeps the SwiftUI app's data folder, Keychain items,
-Login Items registration and Finder extension; `macos/` holds the Finder Sync extension (Swift) and `build.sh` /
-`sign.sh`, which build the Mac app with the extension inside and sign it inside out. Design notes: `../NATIVE.md`, section
-"Decisions (stage 3, Tauri app)".
+accounts and decides what the window shows; this app gives it the system and draws the window, on macOS, Windows
+and Linux. `src-tauri/src/mac.rs` holds what only the Mac needs (data folder, Keychain, Login Items, Finder extension,
+notifications, app menu); `macos/` holds the Finder Sync extension (Swift) and `build.sh` / `sign.sh`, which build the
+Mac app with the extension inside and sign it inside out. Design notes: `../DESIGN.md`.
 
 ```
 app/
@@ -114,7 +113,7 @@ login item and Finder extension. With a throwaway key (`npx tauri signer generat
 ```sh
 pub=$(cat key.pub); feed=http://127.0.0.1:18099/latest.json
 for v in 3.9.1 3.9.0; do   # the newer one first: build.sh replaces macos/build each time
-  CLOUDY_IDENTIFIER=io.cloudy.desktop.bridgetest CLOUDY_VERSION=$v CLOUDY_UPDATE_FEED=$feed CLOUDY_UPDATE_PUBKEY="$pub" \
+  CLOUDY_IDENTIFIER=io.cloudy.desktop.test CLOUDY_VERSION=$v CLOUDY_UPDATE_FEED=$feed CLOUDY_UPDATE_PUBKEY="$pub" \
     SIGN_IDENTITY="Developer ID Application: …" app/macos/build.sh
   ditto "app/macos/build/Cloudy Test.app" "v$v/Cloudy.app"
 done
@@ -128,5 +127,5 @@ open -n v3.9.0/Cloudy.app --env CLOUDY_TEST_INSTALL_UPDATE=1 --env CLOUDY_HOME=/
 A minute later the copy downloads 3.9.1 and, because of `CLOUDY_TEST_INSTALL_UPDATE=1` (test copies only), installs
 it at once and starts again as 3.9.1. The signature must carry the version (`--app-version`): the app requires it.
 Afterwards: stop it by its process id, `pluginkit -r` its extension, and remove
-`~/Library/{Application Support,Caches,WebKit,Preferences}/io.cloudy.desktop.bridgetest*`. Seen working 2026-12-21
+`~/Library/{Application Support,Caches,WebKit,Preferences}/io.cloudy.desktop.test*`. Seen working 2026-12-21
 (3.1.0 → 3.1.1, extension and signature intact).

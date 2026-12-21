@@ -2,7 +2,7 @@
 //! down, the last few things done, buttons); a right click opens the menu. Linux and macOS keep the menu (a
 //! development build opens the panel there too with CLOUDY_DEV_FLYOUT=1, or at start with CLOUDY_DEV_FLYOUT=open).
 //! The page (`ui/flyout.html`) asks the core for its data once a second while shown and may only use its three
-//! calls (commands.rs). Placement and timing as Electron's main.ts "tray panel".
+//! calls (commands.rs).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
