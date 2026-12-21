@@ -333,5 +333,24 @@ pub mod notifications {
             assert_eq!(target(&identifier(None, None)), (None, None));
             assert_eq!(target("not json"), (None, None));
         }
+
+        // The delegate class registers with the Objective-C runtime (objc2 checks each method's types against the
+        // protocol in debug builds) and answers the two messages the framework sends.
+        #[test]
+        fn the_delegate_answers_the_frameworks_messages() {
+            use objc2::sel;
+            let delegate = Delegate::new();
+            let proto: &ProtocolObject<dyn UNUserNotificationCenterDelegate> =
+                ProtocolObject::from_ref(&*delegate);
+            assert!(proto.respondsToSelector(sel!(
+                userNotificationCenter:willPresentNotification:withCompletionHandler:
+            )));
+            assert!(proto.respondsToSelector(sel!(
+                userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:
+            )));
+            assert!(delegate.conformsToProtocol(
+                objc2::runtime::AnyProtocol::get(c"UNUserNotificationCenterDelegate").unwrap()
+            ));
+        }
     }
 }
