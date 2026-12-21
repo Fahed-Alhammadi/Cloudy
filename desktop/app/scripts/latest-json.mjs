@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Writes latest.json, the update manifest the Windows and Linux app reads from
+// Writes latest.json, the update manifest the Cloudy app reads from
 // https://github.com/Fahed-Alhammadi/Cloudy/releases/latest/download/latest.json (tauri-plugin-updater).
 //   node desktop/app/scripts/latest-json.mjs --dir DIR --version X.Y.Z [--changelog CHANGELOG.md] --out FILE
 // DIR holds the release's installers with their updater signatures (FILE.sig, written by `tauri build`
 // with createUpdaterArtifacts). Every platform must be there, each exactly once, with its signature,
 // or nothing is written and the script exits 1, so a release never announces a missing package.
 //
-// Windows is x64 only (NSIS), Linux x64 and arm64 (AppImage and .deb).
+// Windows is x64 only (NSIS), Linux x64 and arm64 (AppImage and .deb), macOS one universal app (Apple chips and
+// Intel) packed as Cloudy-X.Y.Z-mac.app.tar.gz by the mac job of desktop.yml.
 //
 // The plugin looks up `{os}-{arch}-{installer}` first, then `{os}-{arch}`. The installer-specific keys
 // matter on Linux: a .deb install must download the .deb (an AppImage would fail to install). The
@@ -28,6 +29,10 @@ function packages(v) {
     { pattern: new RegExp(`^${p}(aarch64|arm64)\\.AppImage$`), keys: ['linux-aarch64', 'linux-aarch64-appimage'] },
     { pattern: new RegExp(`^${p}(amd64|x86_64)\\.deb$`), keys: ['linux-x86_64-deb'] },
     { pattern: new RegExp(`^${p}(arm64|aarch64)\\.deb$`), keys: ['linux-aarch64-deb'] },
+    {
+      pattern: new RegExp(`^Cloudy-${esc(v)}-mac\\.app\\.tar\\.gz$`),
+      keys: ['darwin-aarch64', 'darwin-x86_64', 'darwin-aarch64-app', 'darwin-x86_64-app'],
+    },
   ]
 }
 

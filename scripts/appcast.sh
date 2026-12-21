@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Writes appcast.xml, the Sparkle update feed of the Mac app for one release: the Mac zip, signed with the update key.
+# Writes appcast.xml, the Sparkle update feed for Macs still on Cloudy 3.0.x (the SwiftUI app): the Mac zip of this
+# release (since 3.1 the Tauri app, which then updates through latest.json), signed with the update key.
 #   UPDATE_SIGNING_KEY=<Ed25519 private key, PEM> scripts/appcast.sh <zip> <desktop-X.Y.Z tag> <Cloudy.app> <out.xml>
 # Run by .github/workflows/desktop.yml (job `mac`). The feed is uploaded to the GitHub release; the installed apps
-# read releases/latest/download/appcast.xml (SUFeedURL, desktop/macos/project.yml) and download the zip from
+# read releases/latest/download/appcast.xml (SUFeedURL of the 3.0.x app) and download the zip from
 # releases/download/<tag>/<zip>, the enclosure URL written here.
 # The key is the project's one update key (UPDATE_SIGNING_KEY, a secret of the desktop-release environment; local copy
 # Keys/UPDATE_SIGNING_KEY.pem), the same one that signs latest.json's packages for Windows and Linux. Sparkle wants it
@@ -21,7 +22,8 @@ OUT=${4:?usage: appcast.sh <zip> <tag> <Cloudy.app> <out.xml>}
 case "$TAG" in desktop-[0-9]*.[0-9]*.[0-9]*) ;; *) echo "appcast.sh: $TAG is not a desktop-X.Y.Z tag" >&2; exit 2 ;; esac
 REPO=${GITHUB_REPOSITORY:-Fahed-Alhammadi/Cloudy}
 here="$(cd "$(dirname "$0")" && pwd)"
-# Sparkle's command line tools come with its Swift package (desktop/macos/build.sh resolves it into build/).
+# Sparkle's command line tools: SPARKLE_BIN (desktop.yml downloads the pinned release), else the Swift package that
+# the old SwiftUI build (desktop/macos/build.sh) resolved into build/.
 TOOLS=${SPARKLE_BIN:-$(dirname "$(find "$here/../desktop/macos/build" -path '*/artifacts/*' -name generate_appcast -type f -print -quit 2>/dev/null || echo /missing/x)")}
 [ -x "$TOOLS/generate_appcast" ] && [ -x "$TOOLS/sign_update" ] ||
   { echo "::error::Sparkle's tools are missing ($TOOLS): run desktop/macos/build.sh first" >&2; exit 1; }
