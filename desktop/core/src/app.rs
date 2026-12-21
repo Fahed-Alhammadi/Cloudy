@@ -653,13 +653,10 @@ impl App {
             }
             "openRelease" => Ok(Value::from(self.platform.update("open".into()))),
             "checkUpdates" => Ok(Value::from(self.platform.update("check".into()))),
-            // Windows and Linux: the installer replaces the running app, so the engines stop and save first.
-            // macOS: Sparkle quits Cloudy through the normal quit (which flushes), so nothing stops here: if it
-            // installs nothing, syncing simply goes on.
+            // The Tauri updater (every system since 3.1) replaces the running app and starts the new version: the
+            // engines stop and save first; an install that fails starts them again (`installFailed`).
             "installUpdate" => {
-                if !cfg!(target_os = "macos") {
-                    self.flush().await;
-                }
+                self.flush().await;
                 Ok(Value::from(self.platform.update("install".into())))
             }
             // The shell's install failed or was cancelled after `installUpdate` stopped everything: start again.
