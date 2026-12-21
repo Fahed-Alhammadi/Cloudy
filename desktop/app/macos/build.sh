@@ -5,7 +5,8 @@
 # SIGN_IDENTITY="Developer ID Application: …" signs for notarization (else ad hoc).
 # CLOUDY_IDENTIFIER=io.cloudy.desktop.bridgetest builds a test copy ("Cloudy Test") with its own identifier, so it
 # never shares the installed Cloudy's Keychain items, login item or Finder extension (its data folder still has to be
-# given with CLOUDY_USER_DATA when it runs, see src/mac.rs).
+# set apart by default, see src/mac.rs). With it, CLOUDY_VERSION=X.Y.Z gives the test copy another version (update
+# tests).
 # The app lands in desktop/app/macos/build/Cloudy.app (or "Cloudy Test.app"). Needs Xcode, xcodegen, Node, Rust
 # (both Apple targets for universal).
 set -euo pipefail
@@ -25,9 +26,12 @@ rm -rf "$out" && mkdir -p "$out"
 #    the release workflow packs and signs the finished app itself.
 conf="$out/build-config.json"
 if [ "$identifier" = io.cloudy.desktop ]; then
+  [ -z "${CLOUDY_VERSION:-}" ] || { echo "build.sh: CLOUDY_VERSION is only for test copies (CLOUDY_IDENTIFIER)" >&2; exit 2; }
   printf '{"bundle":{"createUpdaterArtifacts":false}}' > "$conf"
 else
-  printf '{"identifier":"%s","productName":"%s","bundle":{"createUpdaterArtifacts":false}}' "$identifier" "$name" > "$conf"
+  version="${CLOUDY_VERSION:-$version}"
+  printf '{"identifier":"%s","productName":"%s","version":"%s","bundle":{"createUpdaterArtifacts":false}}' \
+    "$identifier" "$name" "$version" > "$conf"
 fi
 node "$desktop/app/scripts/notices.mjs"
 target=()

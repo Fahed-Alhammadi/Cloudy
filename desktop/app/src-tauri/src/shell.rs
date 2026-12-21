@@ -169,7 +169,7 @@ impl Shell {
             .path()
             .home_dir()
             .ok()
-            .map(|h| crate::mac::data_dir(&h, dev));
+            .map(|h| crate::mac::data_dir(&h, dev, &self.app.config().identifier));
         #[cfg(not(target_os = "macos"))]
         let default_data = self.app.path().app_data_dir().ok();
         let data_dir = std::env::var_os("CLOUDY_USER_DATA")

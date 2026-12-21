@@ -61,11 +61,18 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(app, &[&cloudy, &edit, &window])
 }
 
-/// The app's own data folder.
-pub fn data_dir(home: &Path, dev: bool) -> PathBuf {
-    home.join("Library")
-        .join("Application Support")
-        .join(if dev { "Cloudy Dev" } else { "Cloudy" })
+/// The app's own data folder: "Cloudy" for the installed app (io.cloudy.desktop), "Cloudy Dev" for development
+/// builds, and a test copy with another identifier (app/macos/build.sh CLOUDY_IDENTIFIER) its identifier, so a test
+/// copy never opens the installed Cloudy's data, also when macOS starts it without CLOUDY_USER_DATA (after an update).
+pub fn data_dir(home: &Path, dev: bool, identifier: &str) -> PathBuf {
+    let support = home.join("Library").join("Application Support");
+    if dev {
+        support.join("Cloudy Dev")
+    } else if identifier == "io.cloudy.desktop" {
+        support.join("Cloudy")
+    } else {
+        support.join(identifier)
+    }
 }
 
 /// Started by the login item? Only known while the launch is handled (the "open application" Apple event says so),
@@ -169,11 +176,15 @@ mod tests {
     fn the_data_folder_is_the_swiftui_apps() {
         let home = Path::new("/Users/someone");
         assert_eq!(
-            data_dir(home, false),
+            data_dir(home, false, "io.cloudy.desktop"),
             Path::new("/Users/someone/Library/Application Support/Cloudy")
         );
         assert_eq!(
-            data_dir(home, true),
+            data_dir(home, false, "io.cloudy.desktop.bridgetest"),
+            Path::new("/Users/someone/Library/Application Support/io.cloudy.desktop.bridgetest")
+        );
+        assert_eq!(
+            data_dir(home, true, "io.cloudy.desktop.dev"),
             Path::new("/Users/someone/Library/Application Support/Cloudy Dev")
         );
     }
