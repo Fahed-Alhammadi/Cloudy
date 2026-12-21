@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS only: merged into the app's Info.plist by the Tauri bundler. The same values the SwiftUI app had. -->
+<plist version="1.0">
+<dict>
+	<!-- A menu bar app: no Dock icon until the window opens (src/mac.rs). -->
+	<key>LSUIElement</key>
+	<true/>
+	<!-- The Icon Composer icon in Resources/Assets.car (desktop/assets/Cloudy.icon, scripts/mac-icon.sh). -->
+	<key>CFBundleIconName</key>
+	<string>Cloudy</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+</dict>
+</plist>

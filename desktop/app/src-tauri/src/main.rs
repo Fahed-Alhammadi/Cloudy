@@ -1,4 +1,4 @@
-//! Cloudy for Windows and Linux: a tray app around the Rust core (`cloudy-core`). The core does the syncing, the
+//! Cloudy for macOS, Windows and Linux: a tray (menu bar) app around the Rust core (`cloudy-core`). The core does the syncing, the
 //! accounts and everything the window shows; this shell gives it the system (`Platform` in shell.rs) and owns the
 //! window, the tray and its menu, the Windows tray panel, the updater and the file manager badges. The window (`ui/`)
 //! talks to the core through one command, `cloudy` (commands.rs), with the call names the Electron app used.
@@ -11,6 +11,8 @@ mod badges;
 mod commands;
 mod dialogs;
 mod flyout;
+#[cfg(target_os = "macos")]
+mod mac;
 mod power;
 mod secrets;
 mod shell;
@@ -33,9 +35,10 @@ fn main() {
         config.identifier = DEV_IDENTIFIER.into();
         config.product_name = Some("Cloudy Dev".into());
     }
+    // Windows and Linux: the login item starts Cloudy with --hidden. macOS: the launch says so (asked in setup).
     let at_login = std::env::args().any(|a| a == "--hidden");
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // First: a second copy only brings the first one's window to the front.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(shell) = app.try_state::<Arc<Shell>>() {
@@ -45,19 +48,23 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .args(["--hidden"])
-                .app_name(if cfg!(debug_assertions) {
-                    "Cloudy Dev"
-                } else {
-                    "Cloudy"
-                })
-                .build(),
-        )
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .args(["--hidden"])
+            .app_name(if cfg!(debug_assertions) {
+                "Cloudy Dev"
+            } else {
+                "Cloudy"
+            })
+            .build(),
+    );
+    let app = builder
         .invoke_handler(tauri::generate_handler![commands::cloudy])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            let at_login = at_login || mac::launched_at_login();
             let shell = Shell::new(app.handle().clone(), at_login)?;
             app.manage(shell.clone());
             shell.start();
@@ -79,6 +86,13 @@ fn main() {
             {
                 api.prevent_exit();
                 shell.quit();
+            }
+        }
+        // macOS: opened again (Finder, Spotlight, the Dock) while it runs: the window.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            if let Some(shell) = app.try_state::<Arc<Shell>>() {
+                shell.show_window();
             }
         }
         _ => {}

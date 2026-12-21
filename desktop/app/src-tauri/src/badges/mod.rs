@@ -3,6 +3,8 @@
 //!            registered for this user (windows.rs); off until the user turns them on (it asks for permission)
 //!   Linux    extensions for GNOME Files, Nemo and Caja in ~/.local/share (linux.rs); Dolphin's plugin comes with
 //!            the .deb package; on unless the user turned them off
+//!   macOS    the Finder extension CloudyFinder.appex inside the app (desktop/macos/Finder), turned on or off with
+//!            pluginkit (mac.rs); on unless the user turned it off
 //! All of them ask the core's badge server through the loopback port and secret in finder.json. The core calls
 //! these through `Platform::start_badges` / `set_badges` (installed builds only) and serves while the answer is "on".
 //! Answers: "on", "off", or "missing" (this copy has no extension files).
@@ -88,8 +90,19 @@ fn apply(shell: &Shell, on: bool, _ask: bool) -> Result<String, String> {
     Ok(state(on))
 }
 
-/// macOS (development runs only): the Finder extension is the Mac app's.
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS: the Finder extension inside the app (CloudyFinder.appex), on or off through pluginkit. At start the user's
+/// choice in Finder's own settings counts (`wanted` is not used): turned on the first time, then left as it is.
+#[cfg(target_os = "macos")]
+fn apply(shell: &Shell, on: bool, ask: bool) -> Result<String, String> {
+    let id = &shell.app.config().identifier;
+    Ok(if ask {
+        crate::mac::set_finder(id, on)
+    } else {
+        crate::mac::start_finder(id)
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn apply(_shell: &Shell, _on: bool, _ask: bool) -> Result<String, String> {
     Ok("missing".into())
 }

@@ -12,6 +12,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIcon;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_clipboard_manager::ClipboardExt as _;
 use tauri_plugin_notification::NotificationExt as _;
@@ -144,7 +145,8 @@ impl Shell {
                 .ok()
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            if show {
+            // macOS: also when the user opened Cloudy (not the login item), as Mac apps do.
+            if show || (cfg!(target_os = "macos") && !me.at_login) {
                 me.show_window();
             }
             me.updater.start_schedule();
@@ -155,17 +157,27 @@ impl Shell {
     }
 
     fn config(&self) -> Config {
-        let data_dir = std::env::var_os("CLOUDY_USER_DATA")
-            .map(PathBuf::from)
-            .or_else(|| self.app.path().app_data_dir().ok())
-            .unwrap_or_else(|| PathBuf::from("."));
+        let dev = cfg!(debug_assertions);
         let home_dir = std::env::var_os("CLOUDY_HOME")
             .map(PathBuf::from)
             .or_else(|| self.app.path().home_dir().ok())
             .unwrap_or_else(|| PathBuf::from("."));
-        let dev = cfg!(debug_assertions);
+        // macOS: the folder the SwiftUI app used (an updated install keeps its settings and sync state).
+        #[cfg(target_os = "macos")]
+        let default_data = self
+            .app
+            .path()
+            .home_dir()
+            .ok()
+            .map(|h| crate::mac::data_dir(&h, dev));
+        #[cfg(not(target_os = "macos"))]
+        let default_data = self.app.path().app_data_dir().ok();
+        let data_dir = std::env::var_os("CLOUDY_USER_DATA")
+            .map(PathBuf::from)
+            .or(default_data)
+            .unwrap_or_else(|| PathBuf::from("."));
         Config {
-            data_dir,
+            data_dir: data_dir.clone(),
             home_dir,
             app_version: self.version.clone(),
             dev,
@@ -173,6 +185,10 @@ impl Shell {
             // Development builds leave the badges to the installed Cloudy (its finder.json stays its own).
             badge_port_file: if dev {
                 None
+            } else if cfg!(target_os = "macos") {
+                // As the SwiftUI app: in the data folder (a test copy with its own CLOUDY_USER_DATA never writes the
+                // installed Cloudy's file; the Finder extension reads ~/Library/Application Support/Cloudy/finder.json).
+                Some(data_dir.join("finder.json"))
             } else {
                 badge_port_file(&self.app)
             },
@@ -197,6 +213,9 @@ impl Shell {
     pub fn show_window(&self) {
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
+            // macOS: the Dock icon shows while the window is open (a menu bar app otherwise).
+            #[cfg(target_os = "macos")]
+            let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
             if let Some(w) = app.get_webview_window(MAIN) {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -268,6 +287,11 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             api.prevent_close();
             let _ = hide.hide();
+            // macOS: back to a menu bar app without a Dock icon.
+            #[cfg(target_os = "macos")]
+            let _ = hide
+                .app_handle()
+                .set_activation_policy(tauri::ActivationPolicy::Accessory);
         }
     });
     Ok(w)
@@ -399,10 +423,15 @@ impl Platform for Shell {
 
     fn set_open_at_login(&self, on: bool) {
         // The core never asks in development builds (their login item would start the wrong app).
-        let a = self.app.autolaunch();
-        let r = if on { a.enable() } else { a.disable() };
-        if let Err(e) = r {
-            eprintln!("Cloudy: open at login: {e}");
+        #[cfg(target_os = "macos")]
+        crate::mac::set_login_item(on);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let a = self.app.autolaunch();
+            let r = if on { a.enable() } else { a.disable() };
+            if let Err(e) = r {
+                eprintln!("Cloudy: open at login: {e}");
+            }
         }
     }
 

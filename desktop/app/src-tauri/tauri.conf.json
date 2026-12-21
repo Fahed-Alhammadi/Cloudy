@@ -26,7 +26,8 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/512x512.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "../../assets/icon.icns"
     ],
     "copyright": "© 2026 Fahed Alhammadi",
     "license": "MIT",
@@ -55,6 +56,12 @@
         ],
         "postInstallScript": "packaging/linux/postinst.sh",
         "postRemoveScript": "packaging/linux/postrm.sh"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "files": {
+        "Resources/Assets.car": "../../assets/Assets.car"
       }
     }
   },
