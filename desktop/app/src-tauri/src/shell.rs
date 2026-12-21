@@ -243,6 +243,32 @@ impl Shell {
         });
     }
 
+    /// The process ends now (macOS: the system quit Cloudy): the engines stop first, unless Quit Cloudy did that.
+    pub fn stop_before_exit(&self) {
+        if self.exiting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(core) = self.core_now() {
+            tauri::async_runtime::block_on(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(6), core.shutdown()).await;
+            });
+        }
+    }
+
+    /// The app menu (macOS, mac.rs `app_menu`).
+    pub fn app_menu(&self, id: &str) {
+        match id {
+            "app:about" => self.spawn_call("flyoutDo", vec!["about".into()]),
+            "app:check" => {
+                self.spawn_call("flyoutDo", vec!["about".into()]);
+                self.spawn_call("checkUpdates", vec![]);
+            }
+            "app:settings" => self.spawn_call("flyoutDo", vec!["settings".into()]),
+            "app:quit" => self.quit(),
+            _ => {}
+        }
+    }
+
     /// An exit asked for by someone else (the system logging out, `app.exit` elsewhere): false while the engines
     /// still have to stop first (`quit` then exits).
     pub fn may_exit(&self) -> bool {
@@ -357,7 +383,18 @@ impl Platform for Shell {
     }
 
     fn trash(&self, path: String) -> Result<(), String> {
-        trash::delete(Path::new(&path)).map_err(|e| e.to_string())
+        // macOS: the system's own move to the Trash (NSFileManager), as the SwiftUI app did; the crate's default asks
+        // Finder through AppleScript, which makes macOS ask the user to let Cloudy control Finder.
+        #[cfg(target_os = "macos")]
+        let ctx = {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
+            let mut c = trash::TrashContext::default();
+            c.set_delete_method(DeleteMethod::NsFileManager);
+            c
+        };
+        #[cfg(not(target_os = "macos"))]
+        let ctx = trash::TrashContext::default();
+        ctx.delete(Path::new(&path)).map_err(|e| e.to_string())
     }
 
     fn notify(&self, title: String, body: String, _page: Option<String>, _account: Option<String>) {
@@ -399,7 +436,8 @@ impl Platform for Shell {
     fn open_url(&self, url: String) {
         let ok = url.starts_with("https://")
             || url.starts_with("http://")
-            || url.starts_with("ms-settings:");
+            || url.starts_with("ms-settings:")
+            || url.starts_with("x-apple.systempreferences:");
         if ok && let Err(e) = self.app.opener().open_url(url, None::<&str>) {
             eprintln!("Cloudy: open: {e}");
         }
@@ -444,9 +482,18 @@ impl Platform for Shell {
     }
 
     fn computer_name(&self) -> String {
-        // Windows: the name in Settings → System → About; elsewhere the core asks the host name.
+        // Windows: the name in Settings → System → About; macOS: the one in Settings → General → About (as the
+        // SwiftUI app); elsewhere the core asks the host name.
         if cfg!(windows) {
             std::env::var("COMPUTERNAME").unwrap_or_default()
+        } else if cfg!(target_os = "macos") {
+            std::process::Command::new("/usr/sbin/scutil")
+                .args(["--get", "ComputerName"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default()
         } else {
             String::new()
         }

@@ -1763,9 +1763,17 @@ impl App {
                     self.set_paused(&y.id, !resume).await?;
                 }
             }
-            "settings" => {
+            // Settings (the first account's); "about": its About tab (the Mac app menu's About Cloudy)
+            p @ ("settings" | "about") => {
                 let first = self.st().settings.accounts.first().map(|a| a.id.clone());
-                self.open_page("settings", first.as_deref());
+                self.open_page(
+                    if p == "about" {
+                        "settings/about"
+                    } else {
+                        "settings"
+                    },
+                    first.as_deref(),
+                );
             }
             p @ ("account" | "activity") => {
                 if let Some(a) = acc {

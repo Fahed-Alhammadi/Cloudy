@@ -45,13 +45,20 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Can this build replace itself? Installed packages (NSIS, .deb, an AppImage the user may write), not development runs.
+/// Can this build replace itself? Installed packages (NSIS, .deb, an AppImage the user may write, the Mac app), not
+/// development runs.
 fn can_install() -> bool {
     if cfg!(debug_assertions) {
         return false;
     }
     match tauri::utils::platform::bundle_type() {
         Some(BundleType::Nsis | BundleType::Deb) => true,
+        // macOS: an app the user may replace; not one macOS runs from a read-only copy (App Translocation, an app
+        // opened straight from the disk image).
+        Some(BundleType::App) => std::env::current_exe().is_ok_and(|p| {
+            let p = p.to_string_lossy();
+            !p.contains("/AppTranslocation/") && !p.starts_with("/Volumes/")
+        }),
         Some(BundleType::AppImage) => std::env::var_os("APPIMAGE")
             .is_some_and(|p| std::fs::OpenOptions::new().append(true).open(p).is_ok()),
         _ => false,

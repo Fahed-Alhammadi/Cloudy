@@ -60,8 +60,16 @@ fn main() {
             })
             .build(),
     );
+    // macOS: Cloudy's own app menu (on Windows and Linux an app menu would be a menu bar in the window).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac::app_menu);
     let app = builder
         .invoke_handler(tauri::generate_handler![commands::cloudy])
+        .on_menu_event(|app, e| {
+            if let Some(shell) = app.try_state::<Arc<Shell>>() {
+                shell.app_menu(e.id().as_ref());
+            }
+        })
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             let at_login = at_login || mac::launched_at_login();
@@ -86,6 +94,13 @@ fn main() {
             {
                 api.prevent_exit();
                 shell.quit();
+            }
+        }
+        // macOS quits without asking first (⌘Q from the Dock, logging out): the engines stop and save what they
+        // finished, at most a few seconds, before the process ends. Quit Cloudy has done this already.
+        RunEvent::Exit => {
+            if let Some(shell) = app.try_state::<Arc<Shell>>() {
+                shell.stop_before_exit();
             }
         }
         // macOS: opened again (Finder, Spotlight, the Dock) while it runs: the window.

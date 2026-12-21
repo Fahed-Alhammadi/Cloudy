@@ -1368,7 +1368,8 @@ cloudy.onUpdate((data) => {
   merge(data);
   if (data.goTo && data.goTo.seq !== seenGoTo) { // a notification was clicked: show what it was about
     seenGoTo = data.goTo.seq;
-    if (state.accounts.some((a) => a.id === data.goTo.id)) { go(data.goTo.page, { account: data.goTo.id }); return; }
+    const [page, tab] = data.goTo.page.split('/'); // "settings/about": a page and its tab
+    if (state.accounts.some((a) => a.id === data.goTo.id)) { go(page, { account: data.goTo.id, tab }); return; }
   }
   render();
 });
@@ -1377,7 +1378,10 @@ cloudy.call('state').then((s) => {
   state = s;
   if (missed) { missed = false; void cloudy.call('state').then((again) => { state = again; render(); }).catch(() => {}); }
   seenGoTo = s.goTo?.seq ?? 0;
-  if (s.goTo && s.accounts.some((a) => a.id === s.goTo.id)) { ui.page = s.goTo.page; ui.current = s.goTo.id; render(); return; }
+  if (s.goTo && s.accounts.some((a) => a.id === s.goTo.id)) {
+    const [page, tab] = s.goTo.page.split('/');
+    ui.page = page; if (tab) ui.tab = tab; ui.current = s.goTo.id; render(); return;
+  }
   // Start with the first account that needs attention (not signed in, or no folder yet).
   ui.current = (s.accounts.find((a) => !a.configured) ?? s.accounts[0])?.id ?? null;
   render();

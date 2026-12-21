@@ -12,6 +12,54 @@ use std::process::Command;
 
 use objc2_foundation::NSAppleEventManager;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Wry};
+
+/// The app menu (as the SwiftUI app's): Cloudy (About, Check for Updates…, Settings… ⌘,, Hide, Quit ⌘Q), Edit (so
+/// ⌘C/⌘V work in the window's fields), Window. Quit stops the engines first (`Shell::quit`).
+pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let sep = || PredefinedMenuItem::separator(app);
+    let cloudy = Submenu::with_items(
+        app,
+        "Cloudy",
+        true,
+        &[
+            &MenuItem::with_id(app, "app:about", "About Cloudy", true, None::<&str>)?,
+            &MenuItem::with_id(app, "app:check", "Check for Updates…", true, None::<&str>)?,
+            &sep()?,
+            &MenuItem::with_id(app, "app:settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+            &sep()?,
+            &PredefinedMenuItem::hide(app, Some("Hide Cloudy"))?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &sep()?,
+            &MenuItem::with_id(app, "app:quit", "Quit Cloudy", true, Some("CmdOrCtrl+Q"))?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &sep()?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    Menu::with_items(app, &[&cloudy, &edit, &window])
+}
 
 /// The app's own data folder.
 pub fn data_dir(home: &Path, dev: bool) -> PathBuf {
