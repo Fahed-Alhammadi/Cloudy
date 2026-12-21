@@ -1,8 +1,13 @@
 # Plan: the Mac app moves from SwiftUI to Tauri
 
-Status: plan, not started. Prototype on branch `proto/tauri-mac` (commit ffb5c58): the Tauri app runs on the Mac with
-the same pages and data, and three Mac-only touches (title bar inside the window, the Mac's system font, a drag
-strip). Side-by-side sheet: `Cloudy-redesign/implementation/desktop/mac-swiftui-vs-tauri.png` (git-ignored).
+Status (2026-12-21): steps 1 to 5 built on branch `proto/tauri-mac` (commits e601040, 581cc01, 95b03c6, f7659fd), not
+pushed. Seen working on this Mac with a test copy (`io.cloudy.desktop.bridgetest`, own data folder): the window with
+the Mac title bar, sign-in page, a seeded sign-in syncing a file, the Dock icon while the window is open, the Finder
+extension registered and switched by the app, the start-up Apple event read in setup, a universal build (33 MB) that
+keeps running. Linux: clippy and tests clean. Not yet: step 6 (the bridge test), CI on GitHub (needs a push), the
+menu, ⌘Q/logout stop and the login item switch at run time (code only), docs. Known difference: clicking a
+notification does not open its page (Tauri's notification plugin reports no clicks on macOS). Prototype: commit
+ffb5c58 (title bar inside the window, the Mac's system font, a drag strip). Side-by-side sheet: `Cloudy-redesign/implementation/desktop/mac-swiftui-vs-tauri.png` (git-ignored).
 
 ## Why
 
@@ -47,7 +52,7 @@ Go through every SwiftUI screen and the menu bar menu against the Tauri ones, an
 licenses today; the Tauri app lists its own.
 
 ### 3. Finder extension
-- Keep `macos/Finder/` (Swift) as its own small Xcode target (project.yml with only the extension).
+- Done: moved to `app/macos/Finder/`, its own small Xcode target (`app/macos/project.yml`).
 - Build it, put `CloudyFinder.appex` into `Cloudy.app/Contents/PlugIns/`, then sign inside out (the extension with its
   entitlements first, then the app): reuse `macos/sign.sh`.
 - The protocol is already the shared one (finder.json `{port, key}` in the data folder, challenge and answer).
