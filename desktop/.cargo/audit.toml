@@ -3,9 +3,6 @@
 # the crate that pulls them in is updated, and drop an entry once it is gone from Cargo.lock.
 [advisories]
 ignore = [
-    # basic-toml: only in UniFFI's bindings generator (uniffi_bindgen → askama), behind core-ffi's `cli` feature,
-    # which builds the Swift bindings on the Mac. Never linked into an app.
-    "RUSTSEC-2026-0374",
     # chrono: local-time formatting in the core (activity times, "Last synced"). No known flaw; replace it with jiff
     # if the notice turns into a vulnerability advisory (desktop/NATIVE.md).
     "RUSTSEC-2026-0543",

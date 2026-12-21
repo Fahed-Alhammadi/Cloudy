@@ -21,12 +21,10 @@ OUT=${4:?usage: appcast.sh <zip> <tag> <Cloudy.app> <out.xml>}
 : "${UPDATE_SIGNING_KEY:?Set UPDATE_SIGNING_KEY to the Ed25519 private key (PEM)}"
 case "$TAG" in desktop-[0-9]*.[0-9]*.[0-9]*) ;; *) echo "appcast.sh: $TAG is not a desktop-X.Y.Z tag" >&2; exit 2 ;; esac
 REPO=${GITHUB_REPOSITORY:-Fahed-Alhammadi/Cloudy}
-here="$(cd "$(dirname "$0")" && pwd)"
-# Sparkle's command line tools: SPARKLE_BIN (desktop.yml downloads the pinned release), else the Swift package that
-# the old SwiftUI build (desktop/macos/build.sh) resolved into build/.
-TOOLS=${SPARKLE_BIN:-$(dirname "$(find "$here/../desktop/macos/build" -path '*/artifacts/*' -name generate_appcast -type f -print -quit 2>/dev/null || echo /missing/x)")}
+# Sparkle's command line tools (bin/ of the Sparkle release; desktop.yml downloads the pinned one).
+TOOLS=${SPARKLE_BIN:?Set SPARKLE_BIN to the bin folder of a Sparkle release}
 [ -x "$TOOLS/generate_appcast" ] && [ -x "$TOOLS/sign_update" ] ||
-  { echo "::error::Sparkle's tools are missing ($TOOLS): run desktop/macos/build.sh first" >&2; exit 1; }
+  { echo "::error::Sparkle's tools are missing in $TOOLS" >&2; exit 1; }
 
 sparkle_key() {  # private (seed) or public half of the key, in Sparkle's form
   node -e '

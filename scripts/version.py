@@ -15,11 +15,10 @@ Every product has its own version and is released by pushing its tag:
   scripts/version.py check <tag>                for the workflows: the tag matches the files (and CHANGELOG.md has the server version)
 
 Products: server (server/package.json), android (versionName in android/app/build.gradle.kts),
-ios (MARKETING_VERSION in ios/project.yml), desktop (the native apps, desktop 3+: version in
-desktop/app/src-tauri/Cargo.toml, the Tauri app for Windows and Linux; a bump also sets the Rust workspace version in
-desktop/Cargo.toml (cloudy-core, cloudy-core-ffi), their entries in desktop/Cargo.lock, a "version" in
-desktop/app/src-tauri/tauri.conf.json if it has one, and MARKETING_VERSION / CURRENT_PROJECT_VERSION in
-desktop/macos/project.yml, the SwiftUI Mac app (both the version); `check` wants them all equal).
+ios (MARKETING_VERSION in ios/project.yml), desktop (the Tauri app for macOS, Windows and Linux, desktop 3+: version in
+desktop/app/src-tauri/Cargo.toml; a bump also sets the Rust workspace version in desktop/Cargo.toml (cloudy-core),
+their entries in desktop/Cargo.lock and a "version" in desktop/app/src-tauri/tauri.conf.json if it has one; `check`
+wants them all equal).
 """
 import os, re, subprocess, sys
 
@@ -34,21 +33,15 @@ FILES = {
 }
 # More files that carry a product's version: (file, regex of the version, regex of the build number or None,
 # every match or only the first). A file or a pattern that is not there is skipped (core/Cargo.toml inherits the
-# workspace version; the Mac app's project.yml and a "version" in tauri.conf.json may be absent). In a Cargo.toml only
-# the first `version = ` at the start of a line is the crate's own (a [dependencies.x] table could have another);
-# project.yml may set the version once per target (app, Finder extension): all of them.
+# workspace version; a "version" in tauri.conf.json may be absent). In a Cargo.toml only the first `version = ` at the
+# start of a line is the crate's own (a [dependencies.x] table could have another).
 ALSO = {
     'desktop': [
         ('desktop/Cargo.toml', r'^\[workspace\.package\]\n(?:[^\[\n].*\n)*?version = "([^"]+)"', None, False),
         ('desktop/core/Cargo.toml', r'^version = "([^"]+)"', None, False),
         ('desktop/Cargo.lock', r'^name = "cloudy-desktop"\nversion = "([^"]+)"', None, False),
         ('desktop/Cargo.lock', r'^name = "cloudy-core"\nversion = "([^"]+)"', None, False),
-        ('desktop/Cargo.lock', r'^name = "cloudy-core-ffi"\nversion = "([^"]+)"', None, False),
         ('desktop/app/src-tauri/tauri.conf.json', r'^  "version": "([^"]+)"', None, False),
-        # The Mac app: macos/build.sh passes the workspace version for both at build time; the project's own
-        # defaults are kept in step (its build number is the version too, CFBundleVersion "X.Y.Z" for Sparkle).
-        ('desktop/macos/project.yml', r'MARKETING_VERSION: "?(\d+\.\d+\.\d+)"?', None, True),
-        ('desktop/macos/project.yml', r'CURRENT_PROJECT_VERSION: "?(\d+\.\d+\.\d+)"?', None, True),
     ],
 }
 # Release tag of each product: <product>-X.Y.Z. <product>-vX.Y.Z (renamed 2026-11-06) is still read.

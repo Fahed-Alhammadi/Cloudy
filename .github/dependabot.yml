@@ -26,7 +26,7 @@ updates:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
 
-  # Desktop 3 (native): the Rust workspace (core, core-ffi, the Tauri app) and the Tauri CLI used to package it
+  # Desktop 3 (native): the Rust workspace (core, the Tauri app) and the Tauri CLI used to package it
   - package-ecosystem: cargo
     directory: /desktop
     schedule: { interval: weekly, day: monday }

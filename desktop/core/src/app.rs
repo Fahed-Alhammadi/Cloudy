@@ -46,7 +46,7 @@ pub struct Config {
     pub at_login: bool,
 }
 
-/// What only the shell (SwiftUI on the Mac, Tauri on Windows and Linux) can do. Calls may block (a dialog): the core
+/// What only the shell (the Tauri app, desktop/app/src-tauri) can do. Calls may block (a dialog): the core
 /// makes them off its async threads.
 pub trait Platform: Send + Sync {
     /// The device token of an account, from the system's secret store (Keychain, Credential Manager, Secret Service).

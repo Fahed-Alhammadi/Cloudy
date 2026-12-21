@@ -52,15 +52,11 @@ Cloudy-redesign/
 
 # Desktop Rust core build output
 desktop/target/
-desktop/core-ffi/out/
 
 # Tauri app (desktop/app): generated schemas and license texts (app/scripts/notices.mjs)
 desktop/app/src-tauri/gen/
 desktop/app/src-tauri/legal/
 
-# The Mac app: generated Xcode project, build output (macos/build.sh)
-desktop/macos/Cloudy.xcodeproj/
-desktop/macos/build/
-# The Mac app on Tauri: the Finder extension's generated project, build output (app/macos/build.sh)
+# The Mac app: the Finder extension's generated project, build output (app/macos/build.sh)
 desktop/app/macos/CloudyFinder.xcodeproj/
 desktop/app/macos/build/
