@@ -5,9 +5,9 @@ copies (`io.cloudy.desktop.bridgetest`, Developer ID signed, own data folder): t
 Tauri 3.1.0: the Keychain sign-in read without a prompt, sync state kept, files kept syncing, the app starting again
 without test settings), a Tauri-to-Tauri update (3.1.0 → 3.1.1 through latest.json, extension and signature intact),
 the window, Dock icon, Finder extension switch, a universal build. GitHub CI green on every system. The SwiftUI app
-(`macos/`) and the Swift bindings (`core-ffi/`) are removed; the Finder extension lives in `app/macos/Finder`. Not
-seen: the login item switch and quitting at logout on a real install (code only). Known difference: clicking a
-notification does not open its page (Tauri's notification plugin reports no clicks on macOS). Still shipped for
+(`macos/`) and the Swift bindings (`core-ffi/`) are removed; the Finder extension lives in `app/macos/Finder`. 3.1.1:
+the login item switch and quitting at logout checked on a test copy; clicking a notification opens its page (Mac
+through UNUserNotificationCenter in `src-tauri/src/mac.rs`, Windows and Linux through the plugin's click event). Still shipped for
 3.0.x Macs: `Cloudy-X.Y.Z-mac.zip` + `appcast.xml` (step 8).
 
 ## Why
