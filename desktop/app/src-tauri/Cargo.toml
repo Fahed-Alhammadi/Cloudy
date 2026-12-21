@@ -1,7 +1,7 @@
 [package]
 name = "cloudy-desktop"
 # The app's version (tauri.conf.json has none: Tauri takes this one). 3.0.0 at the native release.
-version = "3.0.6"
+version = "3.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
