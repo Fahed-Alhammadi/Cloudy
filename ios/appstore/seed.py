@@ -55,7 +55,19 @@ SCENES = {
     'Desert road': ('#f5b46b', '#fde2b8', '#b5653a', '#8a4b2f'),
     'Forest trail': ('#a8d5a2', '#e8f5e1', '#2f6b3a', '#5a8f4e'),
     'Snowy peaks': ('#8cb9e8', '#f0f6fc', '#e9eef3', '#7d93ab'),
+    'Lavender field': ('#c9b6f2', '#f7e9fb', '#6b4fa0', '#a98bd6'),
+    'Harbour at dusk': ('#f38b7a', '#f9d3b0', '#27466b', '#4f6f94'),
+    'Autumn park': ('#f2c879', '#fdf0d2', '#a8481f', '#d98b3a'),
+    'Rice terraces': ('#9fd9c3', '#e9f8ef', '#2c7a55', '#76b56a'),
+    'Red cliffs': ('#f6a07a', '#fbe0cb', '#8e3b2a', '#c96a4a'),
+    'Northern lights': ('#0f2a4a', '#1f6f6a', '#14324a', '#5fd3a6'),
+    'Spring meadow': ('#8fd0f5', '#eefaf0', '#5fae4b', '#f1c64f'),
+    'Old lighthouse': ('#a7c9e8', '#f4f8fb', '#5a6b7a', '#d95f4a'),
+    'Quiet bay': ('#7ec8d9', '#e2f6f6', '#1f6d82', '#e9d9a8'),
+    'Golden hour': ('#ffb35c', '#ffe7b0', '#7a5230', '#d18a3f'),
 }
+# Days ago per picture: a few fuller days, so the Photos timeline shows rows and not single squares.
+TAKEN = [1, 1, 1, 1, 1, 1, 4, 4, 4, 4, 4, 4, 9, 9, 9, 16, 16, 16]
 
 
 def photos():
@@ -118,7 +130,7 @@ docs, inv, pics, proj, travel = (folder(root, n) for n in ['Documents', 'Invoice
 days.update({docs: 26, inv: 22, pics: 30, proj: 19, travel: 27})
 brand, web = folder(proj, 'Brand assets'), folder(proj, 'Website redesign')
 days.update({brand: 22, web: 9})
-for name, size, ago in [('Brand guidelines.pdf', 4_800_000, 13), ('Kickoff deck.pptx', 8_300_000, 11), ('Launch video.mp4', 24_500_000, 11),
+for name, size, ago in [('Brand guidelines.pdf', 4_800_000, 13), ('Kickoff deck.pptx', 8_300_000, 11), ('Launch video.mp4', 24_500_000, 41),
                         ('Product specs.docx', 410_000, 34), ('Roadmap Q4.xlsx', 220_000, 37)]:
     days[upload(proj, name, blob(size))] = ago
 days[text(proj, 'Meeting notes.txt', 'Kickoff with Elena and Daniel\n- Scope agreed\n- Next review on Friday\n')] = 31
@@ -131,7 +143,7 @@ for name, size, ago in [('Lease agreement.pdf', 2_100_000, 80), ('Passport scan.
 for i, ago in enumerate([3, 18, 33, 48]):
     days[upload(inv, f'Invoice 2026-{10 - i:02d}.pdf', blob(180_000 + i * 9_000))] = ago
 for i, (name, data) in enumerate(photos()):
-    days[upload(pics, name, data)] = 2 + i * 4
+    days[upload(pics, name, data)] = TAKEN[i]
 days[upload(travel, 'Boarding pass.pdf', blob(320_000))] = 5
 days[upload(travel, 'Hotel booking.pdf', blob(540_000))] = 12
 for n in ['Photos', 'Budget 2026.xlsx', 'Lisbon itinerary.pdf', 'Weekly planning.md']:  # the Favorites tab
@@ -145,16 +157,21 @@ req('POST', f'/api/nodes/{travel}/shares', {'type': 'link', 'password': 'lisbon2
 dan_root = req('GET', '/api/me', cookie=dan)['rootId']
 team = req('POST', f'/api/nodes/{dan_root}/folders', {'name': 'Team photos'}, cookie=dan)['id']
 req('POST', f'/api/nodes/{team}/shares', {'type': 'user', 'shareWith': USER}, cookie=dan)
+days[team] = 21
 # More shared with Sarah, so the Shared tab is not a single row.
 ele = session('elena', PW)
 ele_root = req('GET', '/api/me', cookie=ele)['rootId']
-for cookie, parent, name, edit in [(ele, ele_root, 'Recipes', True), (dan, dan_root, 'Office move 2027', False)]:
+for cookie, parent, name, edit, ago in [(ele, ele_root, 'Recipes', True, 14), (dan, dan_root, 'Office move 2027', False, 3),
+                                        (ele, ele_root, 'Garden plans', True, 25)]:
     nid = req('POST', f'/api/nodes/{parent}/folders', {'name': name}, cookie=cookie)['id']
     req('POST', f'/api/nodes/{nid}/shares', {'type': 'user', 'shareWith': USER, 'canEdit': edit}, cookie=cookie)
-for cookie, parent, name, size in [(ele, ele_root, 'Q4 report.pdf', 1_350_000), (dan, dan_root, 'Budget review.xlsx', 142_000)]:
+    days[nid] = ago
+for cookie, parent, name, size, ago in [(ele, ele_root, 'Q4 report.pdf', 1_350_000, 1), (dan, dan_root, 'Budget review.xlsx', 142_000, 2),
+                                        (dan, dan_root, 'Team offsite.pptx', 6_200_000, 7), (ele, ele_root, 'Reading list.docx', 58_000, 11)]:
     up = req('POST', '/api/uploads', {'parentId': parent, 'name': name, 'size': size}, cookie=cookie)
     nid = req('PUT', f"/api/uploads/{up['id']}", blob(size), cookie=cookie, headers={'Upload-Offset': '0', 'Content-Type': 'application/octet-stream'})['node']['id']
     req('POST', f'/api/nodes/{nid}/shares', {'type': 'user', 'shareWith': USER}, cookie=cookie)
+    days[nid] = ago
 
 # --- backdate file dates, so lists show a realistic history ------------------------------------------------------------
 if DB:

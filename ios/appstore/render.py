@@ -22,7 +22,7 @@ SHOTS = [  # (output, source, title, subtitle)
     ('1-home', 'home', 'Your own cloud,<br>in your pocket', 'Recent files, favorites and backup at a glance'),
     ('2-files', 'files', 'All your files,<br>in one place', 'Browse, search, sort and upload anything'),
     ('3-photos', 'photos', 'Every photo,<br>by date', 'See all the pictures and videos in your account'),
-    ('4-sharing', 'share', 'Share in seconds', 'Invite people, or send a link with a password and expiry date'),
+    ('4-sharing', 'share', 'Share in seconds', 'Invite people, or send a link with a password'),
     ('5-shared', 'shared', 'Everything<br>shared with you', 'Folders and files from family and colleagues'),
     ('6-photo-backup', 'photo-backup', 'Your photos,<br>backed up', 'New photos and videos go to your own server'),
     ('7-offline', 'offline', 'There without<br>a connection', 'Keep the files you need on your iPhone'),
@@ -72,11 +72,11 @@ body {{ --u: min(1vh, .4vw); font-family: -apple-system, "SF Pro Display", "Helv
 h1 {{ font-size: calc(var(--u) * 10.5); font-weight: 800; letter-spacing: calc(var(--u) * -.25); line-height: 1.05;
       margin-top: calc(var(--u) * 5); }}
 p {{ font-size: calc(var(--u) * 4.4); opacity: .88; margin-top: calc(var(--u) * 3); line-height: 1.3; }}
-.phone {{ position: absolute; left: 71vw; top: calc(50vh - var(--u) * 38); height: calc(var(--u) * 100);
-          aspect-ratio: 1320 / 2868; border: calc(var(--u) * 1.4) solid #0f1d38; border-radius: calc(var(--u) * 7.5);
+.phone {{ position: absolute; left: 71vw; top: calc(50vh - var(--u) * 38); width: calc(var(--u) * 46);
+          border: calc(var(--u) * 1.4) solid #0f1d38; border-radius: calc(var(--u) * 7.5);
           overflow: hidden; background: #0f1d38; box-shadow: 0 calc(var(--u) * 3) calc(var(--u) * 8) rgba(0,0,0,.4); }}
 .phone img {{ display: block; width: 100%; border-radius: calc(var(--u) * 6.1); }}
-.back {{ top: calc(50vh - var(--u) * 31); height: calc(var(--u) * 92); }}
+.back {{ top: calc(50vh - var(--u) * 31); width: calc(var(--u) * 42.3); }}
 .l {{ transform: translateX(-138%) rotate(-5deg); }}
 .c {{ transform: translateX(-50%); z-index: 2; }}
 .r {{ transform: translateX(38%) rotate(5deg); }}

@@ -88,8 +88,7 @@ to 8080. Plain http to `.local` names is allowed by the app.
 ## Recording the preview video
 
 Debug builds play a scripted tour when launched with
-`CLOUDY_TOUR=<folder id>:<folder name>:<text file id>:<text file name>` (`Screenshots.runTour()`; a fifth part is
-ignored): Files → a folder → its share sheet → Favorites tab → Shared tab → typing in the note. Record it and convert
+`CLOUDY_TOUR=<folder id>:<folder name>:<text file id>:<text file name>` (`Screenshots.runTour()`): Files → a folder → its share sheet → Favorites tab → Shared tab → typing in the note. Record it and convert
 (needs `brew install ffmpeg`):
 
 ```sh
