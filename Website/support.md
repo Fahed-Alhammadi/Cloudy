@@ -15,14 +15,14 @@ server's admin creates your account, or sends you an invitation link where you c
 password (the link works once, for 7 days). Enter the server's address (for example `https://cloud.example.com`), your
 username and your password. If you added a passkey on the web (*Settings → Security*), you can tap *Sign in with a
 passkey* instead: the app opens your server's sign-in page, you confirm with the passkey there and the app is signed in.
-This needs HTTPS and server 2.7 or newer. If you don't have a server yet, the [install guide](https://github.com/Fahed-Alhammadi/Cloudy#install)
+This needs HTTPS and server 2.7 or newer. If you don't have a server yet, the [install guide](https://github.com/Fahed-Alhammadi/Cloudy/blob/main/docs/guides/install.md)
 sets one up in a few minutes.
 
 If the app can't reach your server:
 
 - Check that the address opens in your phone's or computer's browser.
 - From outside your home network, the server needs HTTPS through a reverse proxy
-  ([how to set it up](https://github.com/Fahed-Alhammadi/Cloudy#production)).
+  ([how to set it up](https://github.com/Fahed-Alhammadi/Cloudy/blob/main/docs/guides/install.md#behind-a-reverse-proxy-https)).
 
 Forgot your password? Use *Forgot password* on the web sign-in page if your server sends email, or ask the server's admin
 to reset it.
@@ -59,11 +59,12 @@ phone apps and the web need server 2.13 or newer for this.
 
 In the web app open *Settings → Delete account*, or in the phone apps open *More*, tap your account at the top and tap *Delete account* (versions before iPhone 1.25 and Android 1.26: tap your profile picture and open your account at the top of Settings), then confirm with your password. This
 deletes your files and shares from the server. Details are in the
-[privacy policy](privacy-policy.html#deleting-your-account).
+[privacy policy](https://fahed-alhammadi.github.io/Cloudy/privacy-policy.html#deleting-your-account).
 
 ## Reporting a problem
 
-Report bugs and ask questions in [GitHub Issues](https://github.com/Fahed-Alhammadi/Cloudy/issues). Say which app and
+Many problems have a quick answer in the [list of usual problems](https://github.com/Fahed-Alhammadi/Cloudy/blob/main/SUPPORT.md) and the
+[documentation](https://github.com/Fahed-Alhammadi/Cloudy/blob/main/docs/README.md). Report bugs and ask questions in [GitHub Issues](https://github.com/Fahed-Alhammadi/Cloudy/issues). Say which app and
 version you use (shown in the app's settings) and what you expected to happen. Please don't include passwords, server
 addresses or personal files.
 

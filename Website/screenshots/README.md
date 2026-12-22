@@ -1,4 +1,6 @@
-Screenshots shown on the GitHub Pages site (`Website/index.html`) and in the main README. Only what the site or README
+Screenshots shown on the GitHub Pages site (`Website/index.html`). The main README's pictures are in `docs/assets/`,
+made by `tests/screenshots/readme.mjs` from these and from the web app captures in `screenshots/web/app/`
+(`tests/screenshots/web.mjs`, against a throwaway server filled by `ios/appstore/seed.py`). Only what the site or README
 shows is kept here (committed). Everything for the stores, including the raw captures, lives in the git-ignored
 `Store/` folder at the repository root:
 
@@ -14,7 +16,6 @@ refresh the copies here at the same time, so after new captures one run updates 
 
 ```
 Website/screenshots/
-├── overview.png          README picture: desktop + Android phone + iPhone together
 ├── feature-graphic.png   the site's og:image (copy of the Google Play feature graphic)
 ├── android/
 │   ├── phone/            1080×2400 PNG raw captures, Pixel 7 emulator, API 35 (site gallery + hero; all ten)
@@ -75,6 +76,5 @@ sheet dragged up to reach "Share".
 - **iOS** (`ios/*.jpg`): made by `ios/appstore/render.py` from `Store/Apple Store/raw/` (`sips -Z 1000 -s format jpeg`).
   How to take the captures: `ios/appstore/README.md`.
 - **Desktop** (`desktop/desktop.png`): the settings window.
-- **`overview.png`**: the site's hero (`desktop/desktop.png` + `android/phone/files.png` + `ios/files.jpg`) rendered
-  1720×1200 with headless Chrome from `Website/assets/site.css` (`.stage`, 640 px wide at 110,44 on an 860×600
-  night-sky page, 2×). Re-render it when those change.
+- **README pictures** (`docs/assets/`): run `node tests/screenshots/readme.mjs` after any of the captures above or the
+  web app captures change. It draws the header and cuts the pictures to what they show.

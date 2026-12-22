@@ -11,6 +11,14 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## Unreleased
+
+**Documentation moved into `docs/`.** Nothing to do for your server.
+
+- The install guide, HTTPS behind a reverse proxy, settings and Docker secrets are in
+  [docs/guides/install.md](docs/guides/install.md), backups in [docs/guides/backup.md](docs/guides/backup.md), and
+  invitations, two-factor sign-in, passkeys and email in [docs/guides/accounts.md](docs/guides/accounts.md).
+
 ## 2.14.0 (2026-12-20)
 
 **File names and types: nothing renames your files any more.** Nothing to do before updating with Docker.
@@ -701,7 +709,7 @@ over (see the README link below): a new `docker-compose.yml` doesn't read `DATA_
 - **Two short files.** `docker-compose.yml` now has only the lines you might change (port, where your files and the
   database live). `.env` has who Cloudy runs as and the first administrator:
   `PUID`, `PGID`, `CLOUDY_ADMIN_USERNAME`, `CLOUDY_ADMIN_PASSWORD`. To switch, follow
-  [Moving to the short compose and .env files](README.md#moving-to-the-short-compose-and-env-files-server-117).
+  [Moving to the short compose and .env files](docs/guides/install.md#moving-to-the-short-compose-and-env-files-server-117).
   The old names (`APP_USER`, `ADMIN_USER`, `ADMIN_PASSWORD`) still work.
 - **Hardened container.** The new `docker-compose.yml` drops every capability except `CHOWN`, `SETUID` and
   `SETGID` and sets `no-new-privileges`. The container uses them only at startup to give its folders to
