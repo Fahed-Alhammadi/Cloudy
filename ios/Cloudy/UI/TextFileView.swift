@@ -96,7 +96,6 @@ struct TextFileView: View {
         } message: {
             Text("Someone else saved “\(isolated(node.name))” after you opened it. Overwriting replaces their changes; the server keeps their version as an older version.")
         }
-        .interactiveDismissDisabled(dirty)
         .task {
             // No rename, move or delete in a read-only share, nor while the saved copy is showing (set again when
             // this screen comes back from one of its sheets).
@@ -143,7 +142,6 @@ struct TextFileView: View {
             }
             changeable = modify
             actions.canModify = { _ in modify }
-            loadError = nil
         } catch {
             // No connection: a file kept offline opens from its saved copy, to read.
             if offlineCopy { return } // still no connection: the saved copy stays

@@ -124,7 +124,7 @@ struct PreviewView: View {
 struct FileActionsSheet: View {
     /// The row icons grow with the text size (HIG: Dynamic Type).
     @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 26
-    enum Choice: Equatable { case share, send, offline(Bool), favorite(Bool), rename, move(copy: Bool), leaveShare, delete }
+    enum Choice { case share, send, offline(Bool), favorite(Bool), rename, move(copy: Bool), leaveShare, delete }
 
     let node: FileNode
     let actions: FileActions

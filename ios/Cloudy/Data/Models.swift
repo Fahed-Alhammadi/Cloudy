@@ -7,7 +7,6 @@ struct User: Codable, Hashable {
     var id: String
     var displayName: String?
     var email: String?
-    var isAdmin: Bool?
     var quotaBytes: Int64?
     var used: Int64?
     var rootId: Int64?
@@ -45,7 +44,7 @@ struct UploadBatch: Codable, Hashable {
     var bytes: Int64
 }
 
-/// A device token (Settings → Devices on the web, Settings → Account → Devices here).
+/// A device token (Settings → Security on the web, More → Account → Signed-in Devices here).
 struct AppPassword: Codable, Identifiable, Hashable {
     var id: Int64
     var name: String
@@ -100,9 +99,8 @@ struct FileNode: Codable, Identifiable, Hashable {
     var ext: String { (name as NSString).pathExtension.lowercased() }
 }
 
-/// `GET /api/home` (server 2.6+): the top folders, the files changed lately (8) and the favorites (6).
+/// `GET /api/home` (server 2.6+): the files changed lately (8) and the favorites (6).
 struct HomeData: Codable {
-    var folders: [FileNode]
     var recent: [FileNode]
     var favorites: [FileNode]
 }
@@ -140,7 +138,7 @@ struct PhotosPage: Decodable {
     var months: [Month]?
 }
 
-struct Crumb: Codable, Hashable {
+struct Crumb: Hashable {
     var id: Int64
     var name: String
 }
@@ -148,7 +146,6 @@ struct Crumb: Codable, Hashable {
 struct NodeListing: Codable {
     var node: FileNode
     var perm: String
-    var breadcrumb: [Crumb]
     var children: [FileNode]?
 
     var canEdit: Bool { perm == "edit" || perm == "owner" }
@@ -166,7 +163,6 @@ struct TrashItem: Codable, Identifiable, Hashable {
 
 struct Share: Codable, Identifiable, Hashable {
     var id: Int64
-    var nodeId: Int64
     var type: String
     var shareWith: String?
     /// The person's display name and profile picture version (user shares, server 1.20+).
@@ -177,7 +173,6 @@ struct Share: Codable, Identifiable, Hashable {
     var url: String?
     var hasPassword: Bool?
     var expiresAt: String?
-    var label: String?
     var createdAt: String?
     var node: FileNode?
 
@@ -190,13 +185,11 @@ struct Share: Codable, Identifiable, Hashable {
 struct UploadSession: Codable {
     var id: String
     var chunkSize: Int
-    var received: Int64?
 }
 
 /// `GET /api/uploads/{id}`: how much of an unfinished upload the server has.
 struct UploadStatus: Codable {
     var received: Int64
-    var size: Int64?
 }
 
 struct UploadedNode: Codable {

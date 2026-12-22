@@ -1,8 +1,6 @@
 import Foundation
 import CryptoKit
-#if canImport(UIKit)
 import UIKit
-#endif
 
 /// [twoFactor] is true when the server asks for (or rejected) a two-factor code.
 struct APIError: LocalizedError {
@@ -49,7 +47,6 @@ final class API: @unchecked Sendable {
     }()
 
     private let decoder = JSONDecoder()
-    private let encoder = JSONEncoder()
 
     func url(_ path: String, server: String? = nil) throws -> URL {
         let base = (server ?? self.server).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -121,14 +118,10 @@ final class API: @unchecked Sendable {
     // MARK: auth
 
     static var deviceName: String {
-        #if os(iOS)
         var info = utsname()
         uname(&info)
         let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         return "\(UIDevice.current.model) (\(machine))"
-        #else
-        return "Mac (\(Host.current().localizedName ?? "Mac"))"
-        #endif
     }
 
     func login(server: String, user: String, password: String, code: String?) async throws -> TokenResponse {
@@ -214,7 +207,7 @@ final class API: @unchecked Sendable {
     func createTextFile(_ parentId: Int64, _ name: String) async throws -> FileNode {
         try decode(await sendJSON("POST", "/api/nodes/\(parentId)/files", ["name": name, "content": ""]))
     }
-    /// The file's text, or nil when it isn't valid UTF-8 (saving a lossy decoding would corrupt it).
+    /// The file's text. `utf8` false: not valid UTF-8, a lossy decoding to read only (saving it would corrupt the file).
     func downloadText(_ id: Int64) async throws -> (text: String, utf8: Bool) {
         let data = try await send("GET", "/api/nodes/\(id)/download?inline")
         if let s = String(data: data, encoding: .utf8) { return (s, true) }
@@ -428,17 +421,15 @@ final class API: @unchecked Sendable {
     /// written to a temporary file first and streamed from it (no copy of the files in memory; the extensions have
     /// little). Returns one result per file, in order. Throws when the request as a whole failed (none of it was stored):
     /// the caller then sends the files on their own. A 404 also sets `batchUnavailable`.
-    /// `keepBoth`: as in `upload` (a file of that name stays, the new one becomes "name (2)").
-    func uploadBatch(_ files: [BatchFile], keepBoth: Bool = false, control: BatchControl? = nil,
+    /// A file of the same name stays: the new one becomes "name (2)" (`keepBoth`, as in `upload`).
+    func uploadBatch(_ files: [BatchFile], control: BatchControl? = nil,
                      progress: @escaping (Int64, Int64) -> Void) async throws -> [BatchResult] {
         let fm = FileManager.default
         let body = fm.temporaryDirectory.appendingPathComponent("batch-" + UUID().uuidString)
         defer { try? fm.removeItem(at: body) }
         let sizes = try files.map { f in (try fm.attributesOfItem(atPath: f.file.path)[.size] as? NSNumber)?.int64Value ?? 0 }
         let manifest: [[String: Any]] = zip(files, sizes).map { f, size in
-            var m: [String: Any] = ["parentId": f.parentId, "name": f.name, "size": size]
-            if keepBoth { m["keepBoth"] = true }
-            return m
+            ["parentId": f.parentId, "name": f.name, "size": size, "keepBoth": true]
         }
         // The batch's id: the same body sent again with it (its answer got lost) gets the first answer back from the
         // server instead of storing the files twice (server 2.3+; 32 characters of [A-Za-z0-9]).

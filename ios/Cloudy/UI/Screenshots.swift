@@ -345,7 +345,6 @@ enum Screenshots {
     static func runTour() async {
         guard let tour = env["CLOUDY_TOUR"] else { return }
         let p = tour.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        // A fifth part (a contact name, from older seed output) is ignored.
         guard p.count >= 4, let folderId = Int64(p[0]), let textId = Int64(p[2]) else { return }
         let folder = FileNode(id: folderId, name: p[1], isDir: true)
         let text = FileNode(id: textId, name: p[3], isDir: false)

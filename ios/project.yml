@@ -1,15 +1,14 @@
 # XcodeGen spec: `xcodegen generate` (or ./build.sh) writes Cloudy.xcodeproj, which is git-ignored.
 name: Cloudy
 options:
-  bundleIdPrefix: io.cloudy
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
   developmentLanguage: en
 settings:
   base:
-    MARKETING_VERSION: "1.31.0"
-    CURRENT_PROJECT_VERSION: "41"
+    MARKETING_VERSION: "1.31.1"
+    CURRENT_PROJECT_VERSION: "42"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: "JEXQBK3SQ5"          # your Apple Team ID (or pick the team in Xcode → Signing & Capabilities)
     CODE_SIGN_STYLE: Automatic
@@ -30,6 +29,8 @@ targets:
       - target: CloudyShare
         embed: true
       - target: CloudyFiles
+        embed: true
+      - target: CloudyFilesUI
         embed: true
     entitlements:
       path: Cloudy/Cloudy.entitlements
@@ -95,6 +96,27 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.cloudy.app.files
         PRODUCT_NAME: CloudyFiles
         INFOPLIST_FILE: CloudyFiles/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+  # The page iOS shows inside the Files app when CloudyFiles answers "not authenticated": App Lock is on, or signed out.
+  CloudyFilesUI:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: CloudyFilesUI
+      - path: Cloudy/Resources/Localizable.xcstrings
+    entitlements:
+      path: CloudyFilesUI/CloudyFilesUI.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.cloudy.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cloudy.app.filesui
+        PRODUCT_NAME: CloudyFilesUI
+        INFOPLIST_FILE: CloudyFilesUI/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES

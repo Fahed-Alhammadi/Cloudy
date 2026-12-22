@@ -8,7 +8,7 @@ import Photos
 //   ledger.txt      one line per photo or video file: uploaded, waiting, failed, …
 //   lock            held (flock) while the ledger is read, changed and written back
 
-/// Settings → Photo backup. Same switches and defaults as the Android app.
+/// More → Camera Backup. Same switches and defaults as the Android app.
 struct BackupSettings: Codable, Equatable {
     /// Whose backup this is: node ids mean nothing on another server or for another user.
     struct Account: Codable, Equatable {
@@ -221,14 +221,13 @@ enum BackupStore {
     /// Reads the ledger, lets `change` note things in it and writes down what changed, all under the lock. The whole
     /// file is read each time: collect what there is to note and call this once for many files, not once per photo.
     /// Changes are added at the end of the file; when it has grown to twice its entries it is written afresh.
-    @discardableResult
-    static func ledger<T>(_ change: (inout BackupLedger) throws -> T) throws -> T {
+    static func ledger(_ change: (inout BackupLedger) throws -> Void) throws {
         try locked {
             let url = try file("ledger.txt")
             let old = try read("ledger.txt")
             var ledger = BackupLedger(old ?? Data())
-            let value = try change(&ledger)
-            guard ledger.changed else { return value }
+            try change(&ledger)
+            guard ledger.changed else { return }
             let after = ledger.lines + ledger.touched.count
             if let old, after <= 2 * ledger.items.count + 200, let handle = try? FileHandle(forWritingTo: url) {
                 defer { try? handle.close() }
@@ -239,7 +238,6 @@ enum BackupStore {
             } else {
                 try ledger.data.write(to: url, options: .atomic)
             }
-            return value
         }
     }
 

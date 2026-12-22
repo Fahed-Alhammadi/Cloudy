@@ -7,9 +7,9 @@ let filesLog = Logger(subsystem: "io.cloudy.app", category: Bundle.main.bundleUR
 
 /// "Cloudy" under Locations in the Files app: one File Provider domain while signed in and the app lock is off
 /// (`CloudyFiles` extension). Without that domain iOS still lists "Cloudy" (its own default domain) and shows
-/// "Authentication Required" with "Open Cloudy": never say that the location is gone. The app adds it after sign-in or when the lock is turned off (and at every launch, a
-/// no-op when it exists), removes it on sign-out or when the lock is turned on (with the copies iOS downloaded), and
-/// tells the extension about server changes it hears over live updates.
+/// the page of `CloudyFilesUI`: never say that the location is gone. The app adds it after sign-in or when the lock is
+/// turned off (and at every launch, a no-op when it exists), removes it on sign-out or when the lock is turned on (with
+/// the copies iOS downloaded), and tells the extension about server changes it hears over live updates.
 enum FilesDomain {
     static let domain = NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("cloudy"), displayName: "Cloudy")
 

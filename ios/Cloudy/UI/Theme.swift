@@ -32,7 +32,6 @@ enum Theme {
         static let slate = Color(uiColor: hex(0x475569))
         static let purple = Color(uiColor: hex(0x9333EA))
         static let sky = Color(uiColor: hex(0x0284C7))
-        static let orange = Color(uiColor: hex(0xEA580C))
     }
 
     static func hex(_ rgb: UInt32, alpha: CGFloat = 1) -> UIColor {

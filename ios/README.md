@@ -34,7 +34,7 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
   from an older backup; deleting the app and installing it again starts its list afresh, and files the server
   still has are then not stored twice.
 - Cloudy in Apple's Files app: a location under *Locations* (and in every app's open/save dialog). While signed out or
-  with App Lock on it is still listed, but shows "Authentication Required" and no files.
+  with App Lock on it is still listed, but shows no files: Cloudy's own page there says why (`CloudyFilesUI`).
 - What a person can't do with a file or on this device or server stays listed, dimmed, with the reason (App Review 2.5.19:
   nothing hidden). Keep it that way for new features: never `if supported { row }`.
 - Tabs: Home (the app opens there: Camera Backup and server state, the latest files and the favorites, each with
@@ -46,7 +46,7 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
 - App lock (Face ID / Touch ID / passcode; "Share to Cloudy" asks for it too), Devices (revoke sign-ins). The app is in English.
 
 Sign-in works like on Android: the password (plus a two-factor code if needed) is exchanged for a device token stored in
-the Keychain. Each iPhone appears on the web under *Settings → Devices*.
+the Keychain. Each iPhone appears on the web under *Settings → Security → Signed-in devices*.
 
 **Sign In with a Passkey** (server 2.7+, `appPasskeys` in `/api/auth/options`): iOS lets an app use passkeys itself only
 for addresses in its Associated Domains, which a self-hosted server can't be. So the app opens the server's own
@@ -59,7 +59,7 @@ work there); Debug builds also allow `http://` for a test server.
 
 ## Build and run
 
-You need Xcode 16 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+You need Xcode 27 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 The Xcode project is generated from `project.yml` and is not committed.
 
 ```sh
@@ -95,7 +95,7 @@ Profile picture without the photo picker (it can't be scripted): `SIMCTL_CHILD_C
 `CLOUDY_SCRIPT='1:route:account'`) opens *New profile picture* with that file from the Mac, `go:<file>` also saves it,
 `remove` removes the current picture.
 Many uploads without the photo picker: `SIMCTL_CHILD_CLOUDY_UPLOAD_TEST=[single:]<count>x<bytes>[,<count>x<bytes>…]` uploads
-generated files into the top folder, where the Files tab (the first screen) lists them while they upload (each starts with its own name), and logs
+generated files into the top folder, where the Files tab (`CLOUDY_TAB=1`) lists them while they upload (each starts with its own name), and logs
 `CLOUDY_UPLOAD_TEST done: … s` (read it with `xcrun simctl launch --console-pty …`); `single:` sends each file on its own,
 as with a server before 2.3 (small files otherwise go in batches, `POST /api/uploads/batch`);
 `SIMCTL_CHILD_CLOUDY_UPLOAD_DISMISS=<n>` cancels the n-th file a second later, `SIMCTL_CHILD_CLOUDY_UPLOAD_NAME=<prefix>`
@@ -174,8 +174,9 @@ throwaway server with the demo account, `appstore/render.py` frames the captures
 | `Cloudy/Info.plist` | Permissions texts (photo library: read for Photo backup, add for "Save to Photos"), ATS (local networking only), export compliance, the background task's name |
 | `Cloudy/Data/API.swift` | JSON API client (URLSession, bearer token, chunked uploads, SSE) |
 | `Cloudy/Data/Session.swift` | Server address (App Group), user; `Keychain.swift` = device token (shared keychain group; a read that fails is not a sign-out); `AppLock.swift` = the App lock switch (App Group, read by the share extension) and its Face ID prompt |
-| `CloudyShare/` | Share extension "Share to Cloudy" (`io.cloudy.app.share`): files and folders from other apps' share sheets → folder picker → chunked upload with the app's token. A shared folder (Files hands it over as a `public.file-url` only, read with `loadItem` + a coordinated copy) is made on the server under its own name, or "Name (2)" when taken, then its subfolders, then the files (hidden items left out) |
+| `CloudyShare/` | Share extension "Share to Cloudy" (`io.cloudy.app.share`): files and folders from other apps' share sheets → folder picker → chunked upload with the app's token. A shared folder (Files hands it over as a `public.file-url` only, read with `loadItem` + a coordinated copy) is made on the server under its own name, or "Name (2)" when taken, then its subfolders, then the files (system files such as `.DS_Store` left out) |
 | `CloudyFiles/` | File Provider extension (`io.cloudy.app.files`): "Cloudy" in the Files app. Lists folders on demand, downloads when a file is opened, uploads saves; changes from elsewhere arrive through a working-set walk (`Remote.changes`, folder etags in `Index`) that the app triggers on live events and the extension triggers when a folder is opened (≤ every 15 s). Port of the old macOS Cloudy Drive extension |
+| `CloudyFilesUI/` | File Provider UI extension (`io.cloudy.app.filesui`): the page iOS shows inside the Files app when `CloudyFiles` answers "not authenticated": App Lock is on, or nobody is signed in. Files stays closed while App Lock is on, also after Face ID: iOS shows its own copies of listed folders and opened files again after a relock, and it refused to give them back (`evictItem`) when tried. |
 | `Cloudy/Data/FilesDomain.swift` | The Files location: added while signed in, removed (with its copies) on sign-out; `changed()` asks the extension to check for changes |
 | `Cloudy/Data/Live.swift` | Live updates (SSE → `.cloudyChange` notifications; the Files extension is signalled at most every 5 s), download cache (pruned at launch: 14 days unused, 500 MB) |
 | `Cloudy/Data/Uploads.swift` | Uploads in progress (with background time) |

@@ -240,7 +240,7 @@ struct OutgoingView: View {
     @State private var stopping: Item?
 
     /// An item and its shares with people and groups (newest first, as the server lists them).
-    struct Item: Identifiable, Equatable {
+    struct Item: Identifiable {
         var node: FileNode
         var shares: [Share]
         var id: Int64 { node.id }
@@ -520,7 +520,6 @@ struct TrashView: View {
         .refreshProblem(items == nil ? nil : loadError)
         .sensoryFeedback(.success, trigger: removed)
         .navigationTitle("Deleted Files")
-        // Shown inside the Settings sheet, whose pages all have the small title.
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("Empty", role: .destructive) { confirmEmpty = true }.disabled(items?.isEmpty ?? true)
@@ -574,7 +573,7 @@ struct OfflineView: View {
     @State private var used: Int64?
     private let offline = Offline.shared
 
-    /// "2.4 MB", or a folder's "24 items" when the server says.
+    /// "2.4 MB"; nil for a folder, whose row then shows its usual line.
     private func detail(_ node: FileNode) -> String? {
         if node.isDir { return nil }
         return formatSize(node.bytes)

@@ -1,7 +1,7 @@
+• While App Lock is on, the Files app says why Cloudy shows no files there and how to turn them on, instead of sending you back and forth to Cloudy.
 • Actions you can't use on a file, such as sharing someone else's file, stay in its menu and say why.
 • Every item in Deleted Files has a visible menu with Restore and Delete forever, and Signed-in Devices has a Revoke button.
 • "Sign In with a Passkey" is always on the sign-in screen, and "Forgot Password?" tells you when your server can't send emails.
 • Camera Backup uploads while Cloudy is open; uploading while it is closed (iOS 27) was removed.
 • After reinstalling, Cloudy opens straight on the sign-in screen.
 • When a list can't be refreshed, a scan fails or a file can't be moved, Cloudy says why.
-• App Lock explains what the Files app shows while it is on.

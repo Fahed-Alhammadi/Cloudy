@@ -94,8 +94,10 @@ enum Remote {
 func providerError(_ error: Error) -> Error {
     if let e = error as? APIError {
         switch e.status {
-        case 401: return NSFileProviderError(.notAuthenticated)
-        case 404: return NSFileProviderError(.noSuchItem)
+        // Only in the server's own words: something else at this address (a Wi-Fi sign-in page, another device) is not
+        // "signed out", and not "this file is gone", which would take it off the iPhone.
+        case 401 where e.said: return NSFileProviderError(.notAuthenticated)
+        case 404 where e.said: return NSFileProviderError(.noSuchItem)
         case 403: return CocoaError(.fileWriteNoPermission)
         case 409: return NSFileProviderError(.filenameCollision)
         case 413, 507: return NSFileProviderError(.insufficientQuota)

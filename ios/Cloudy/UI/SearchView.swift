@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Search filters, the same as Android's TypeFilter.
-enum TypeFilter: String, CaseIterable, Hashable {
+enum TypeFilter: CaseIterable, Hashable {
     case all, folders, images, videos, audio, documents
 
     var label: LocalizedStringKey {

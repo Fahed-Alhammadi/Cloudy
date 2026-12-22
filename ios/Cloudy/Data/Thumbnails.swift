@@ -29,7 +29,7 @@ actor Thumbnails {
 
     /// `fullPicture`: without a server thumbnail, download the picture itself (≤ 20 MB). Only the grid does; list rows
     /// and small icons use the server's thumbnail or nothing.
-    func image(for node: FileNode, server: Bool, pixels: CGFloat = 360, fullPicture: Bool = true) async -> UIImage? {
+    func image(for node: FileNode, server: Bool, fullPicture: Bool = true) async -> UIImage? {
         let key = "\(node.id)-\(safeToken(node.etag ?? ""))"
         if let img = memory.object(forKey: key as NSString) { return img }
         let loadKey = key + (fullPicture ? "+full" : "")
@@ -42,11 +42,11 @@ actor Thumbnails {
                 // The etag in the address gives a changed file a new one: the server lets it be cached for good.
                 let v = (node.etag ?? "").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
                 if let data = try? await API.shared.send("GET", "/api/nodes/\(node.id)/thumb?v=\(v)") {
-                    img = Self.downsample(data, pixels: pixels)
+                    img = Self.downsample(data, pixels: 360)
                 }
             }
             if img == nil, fullPicture, Self.picture(node), let data = try? await API.shared.send("GET", "/api/nodes/\(node.id)/download?inline") {
-                img = Self.downsample(data, pixels: pixels)
+                img = Self.downsample(data, pixels: 360)
             }
             guard let img else { return nil }
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

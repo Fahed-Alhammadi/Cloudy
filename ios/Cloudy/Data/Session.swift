@@ -122,7 +122,7 @@ final class Session {
         waitingForKeychain = false
         // Another account (or server: node ids are per server) signed in here before: its offline copies go.
         Offline.shared.signedIn(server: server, user: user.id)
-        // And its photo backup, before the new sign-in is stored where the backup extension reads it.
+        // And its photo backup, before the new sign-in is stored.
         MainActor.assumeIsolated { Backup.shared.signedIn(server: server, user: user) }
         self.server = server
         Session.sharedDefaults.set(server, forKey: "server")

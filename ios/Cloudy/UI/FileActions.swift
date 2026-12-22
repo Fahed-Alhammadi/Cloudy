@@ -1,5 +1,4 @@
 import SwiftUI
-import QuickLook
 
 /// Per-screen state for acting on files: open (Quick Look), send to other apps, rename, move/copy,
 /// favorite, share and delete, one file or several (multi-select, the same as on Android and the web).
@@ -463,7 +462,7 @@ extension View {
     func fileActions(_ actions: FileActions) -> some View { modifier(FileActionsModifier(actions: actions)) }
 
     /// Multi-select chrome: "N selected" title, Select All / Done, and the action bar at the bottom.
-    func selectionMode(_ actions: FileActions, items: [FileNode], canModify: @escaping (FileNode) -> Bool = { _ in true }) -> some View {
+    func selectionMode(_ actions: FileActions, items: [FileNode], canModify: @escaping (FileNode) -> Bool) -> some View {
         modifier(SelectionModifier(actions: actions, items: items, canModify: canModify))
     }
 }

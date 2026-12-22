@@ -171,7 +171,7 @@ final class ShareViewController: UIViewController {
     }
 
     /// A shared folder (already our own copy): the folder itself, then every folder and file inside it, parents before
-    /// their contents. Hidden items (".DS_Store" and the like, which the Files app doesn't show) and links are left out.
+    /// their contents. Links and system clutter (`systemClutter`: ".DS_Store" and the like) are left out.
     private func addFolder(_ root: URL, name: String, items: inout [SharedItem], folders: inout [SharedFolder]) {
         let rootKey = UUID().uuidString
         folders.append(SharedFolder(key: rootKey, name: name, parent: nil))
@@ -248,9 +248,8 @@ final class ShareViewController: UIViewController {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var copied: URL?
-        var error: NSError?
         // Coordinated read: the files may still be downloading from iCloud Drive or another provider.
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { copied = self.copyIn($0) }
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { copied = self.copyIn($0) }
         return copied
     }
 

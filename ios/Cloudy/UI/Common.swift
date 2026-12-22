@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Formatting
 
@@ -31,8 +30,9 @@ private let dayMonthYear: DateFormatter = {
 
 /// Short date for lists, as on the boards: "Today, 11:20", "Yesterday, 18:42", "Jan 20" this year, "Jan 20, 2025"
 /// for other years.
-func formatDate(_ d: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+func formatDate(_ d: Date?) -> String {
     guard let d else { return "" }
+    let now = Date(), calendar = Calendar.current
     let time = d.formatted(date: .omitted, time: .shortened)
     if calendar.isDate(d, inSameDayAs: now) { return String(localized: "Today, \(time)") }
     if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) {
@@ -43,7 +43,8 @@ func formatDate(_ d: Date?, now: Date = Date(), calendar: Calendar = .current) -
 }
 
 /// A day as a heading (Photos): "Today", "Yesterday", "Jan 12", "Jan 12, 2025".
-func formatDay(_ d: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+func formatDay(_ d: Date) -> String {
+    let now = Date(), calendar = Calendar.current
     if calendar.isDate(d, inSameDayAs: now) { return String(localized: "Today") }
     if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return String(localized: "Yesterday") }
     if calendar.component(.year, from: d) == calendar.component(.year, from: now) { return dayMonth.string(from: d) }
@@ -70,18 +71,16 @@ func isTextType(_ n: FileNode) -> Bool {
     return exts.contains(n.ext)
 }
 
-/// File type colors, the same as the Android app (`TypeColor` in Common.kt).
+/// Colours of the initials without a picture and of favorite stars, the same as the Android app's (`TypeColor` in
+/// Common.kt).
 enum TypeColor {
-    static let folder = Color.accentColor
     static let image = adaptive(0x0E9AA7)
     static let video = adaptive(0xE0457B)
     static let audio = adaptive(0x8B5CF6)
     static let pdf = adaptive(0xD93A3A)
-    static let archive = adaptive(0xA0782C)
     static let sheet = adaptive(0x1F9D55)
     static let slides = adaptive(0xE8772E)
     static let doc = adaptive(0x3B66D9)
-    static let other = adaptive(0x64748B)
 
     /// Favorite stars: the tokens' warning fill (system yellow is too pale on a white row).
     static let favorite = CloudyColor.warningFill
@@ -170,7 +169,7 @@ struct TypeTile: View {
 }
 
 /// Who a row's subtitle is about ("From Sarah" on Shared with you): shown as a small picture before it.
-struct RowPerson: Hashable {
+struct RowPerson {
     var name: String
     var id: String
     var avatar: String?

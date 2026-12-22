@@ -232,8 +232,8 @@ private struct RoundButton: View {
     }
 }
 
-private func fileIcon(_ name: String, mime: String? = nil) -> some View {
-    TypeTile(node: FileNode(id: 0, name: name, isDir: false, mime: mime ?? Transfers.mime(for: name)), thumbnail: false)
+private func fileIcon(_ name: String) -> some View {
+    TypeTile(node: FileNode(id: 0, name: name, isDir: false, mime: Transfers.mime(for: name)), thumbnail: false)
 }
 
 private struct UploadTransferRow: View {

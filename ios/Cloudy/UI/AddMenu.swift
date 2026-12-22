@@ -15,7 +15,7 @@ struct AddMenu: ViewModifier {
     /// False while the screen can't add (files are being selected, a read-only share): the button shrinks away.
     let shows: Bool
     /// False in a read-only share or offline: the button stays, dimmed (the line above the files says why).
-    var enabled = true
+    let enabled: Bool
 
     @Environment(Uploads.self) private var uploads
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -212,7 +212,7 @@ struct AddMenu: ViewModifier {
 
 extension View {
     /// The round "+" and its add flows for `folder`; see `AddMenu`.
-    func addMenu(to folder: Int64, place: String, actions: FileActions, shows: Bool, enabled: Bool = true) -> some View {
+    func addMenu(to folder: Int64, place: String, actions: FileActions, shows: Bool, enabled: Bool) -> some View {
         modifier(AddMenu(folder: folder, place: place, actions: actions, shows: shows, enabled: enabled))
     }
 }

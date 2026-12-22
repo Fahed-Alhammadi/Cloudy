@@ -163,7 +163,7 @@ private struct HomeView: View {
             } catch let e as APIError where e.status == 404 {
                 async let recent = API.shared.recent()
                 async let favorites = API.shared.favorites()
-                fresh = HomeData(folders: [], recent: Array(try await recent.prefix(8)), favorites: try await favorites)
+                fresh = HomeData(recent: Array(try await recent.prefix(8)), favorites: try await favorites)
             }
             if let me, me != session.user?.id { return } // signed out meanwhile (no account yet at the first start: keep it)
             actions.forget(confirmed)
@@ -236,7 +236,7 @@ struct StatusLine {
     }
 }
 
-/// Camera Backup's state in a few words, from the backup engine (Home's tile, More's row, Photos' line).
+/// Camera Backup's state in a few words, from the backup engine (Home's tile and More's row).
 enum BackupSummary {
     @MainActor static func current(short: Bool = false) -> StatusLine {
         let backup = Backup.shared

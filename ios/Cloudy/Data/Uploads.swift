@@ -44,7 +44,6 @@ final class Uploads {
         let name: String
         let parentId: Int64
         let size: Int64
-        let deleteAfter: Bool
         var bg: BackgroundTask
         var single = false
     }
@@ -88,14 +87,13 @@ final class Uploads {
 
     func jobs(in folder: Int64) -> [Job] { jobs.filter { $0.parentId == folder } }
 
-    /// Uploads `file` (a local copy this class may delete afterwards) into `parentId`.
+    /// Uploads `file` (a local copy, which this class deletes afterwards) into `parentId`.
     @MainActor
-    func start(_ file: URL, name: String, parentId: Int64, deleteAfter: Bool = true) {
+    func start(_ file: URL, name: String, parentId: Int64) {
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
         let job = Job(name: name, parentId: parentId, size: size)
         jobs.append(job)
-        queue.append(Item(id: job.id, file: file, name: name, parentId: parentId, size: size, deleteAfter: deleteAfter,
-                          bg: Self.backgroundTime()))
+        queue.append(Item(id: job.id, file: file, name: name, parentId: parentId, size: size, bg: Self.backgroundTime()))
         pumpShortly()
     }
 
@@ -176,7 +174,7 @@ final class Uploads {
             let files = items.map { API.BatchFile(parentId: $0.parentId, name: $0.name, file: $0.file) }
             do {
                 let ids = Set(items.map(\.id))
-                let results = try await API.shared.uploadBatch(files, keepBoth: true, control: run.control) { sent, total in
+                let results = try await API.shared.uploadBatch(files, control: run.control) { sent, total in
                     DispatchQueue.main.async {
                         // The batch's progress is each of its files' progress: in steps of 2 % (up to 500 rows redraw).
                         let fraction = total > 0 ? Double(sent) / Double(total) : 1
@@ -299,11 +297,9 @@ final class Uploads {
     /// A file is over (stored, failed, or dismissed): its copy goes, its background time ends.
     @MainActor
     private func done(_ item: Item) {
-        if item.deleteAfter {
-            let dir = item.file.deletingLastPathComponent()
-            // Its own "upload-…" folder goes with it.
-            try? FileManager.default.removeItem(at: dir.lastPathComponent.hasPrefix("upload-") ? dir : item.file)
-        }
+        let dir = item.file.deletingLastPathComponent()
+        // Its own "upload-…" folder goes with it.
+        try? FileManager.default.removeItem(at: dir.lastPathComponent.hasPrefix("upload-") ? dir : item.file)
         item.bg.end()
     }
 

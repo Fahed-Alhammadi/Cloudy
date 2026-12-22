@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings → Account: everything about the account in one place. The picture (change or remove), the name, the
+/// More → Account: everything about the account in one place. The picture (change or remove), the name, the
 /// username, the server and the storage used; Change password and Devices; then Sign out; and Delete account at the
 /// very bottom with what it does (App Store 5.1.1(v): the account can be deleted in the app).
 struct AccountView: View {
@@ -285,7 +285,6 @@ struct DevicesView: View {
         .refreshProblem(items == nil ? nil : loadError)
         .groupedBackground()
         .navigationTitle("Signed-in Devices")
-        // Shown inside the Settings sheet, whose pages all have the small title.
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }

@@ -2,11 +2,8 @@ import Foundation
 import Observation
 import Photos
 import CryptoKit
-import os
 
-private let log = Logger(subsystem: "io.cloudy.app", category: "backup")
-
-/// Settings → Photo backup: uploads the photos and videos of this iPhone to a folder on the server ("Camera Uploads"),
+/// More → Camera Backup: uploads the photos and videos of this iPhone to a folder on the server ("Camera Uploads"),
 /// the same feature with the same switches as the Android app's (`work/Workers.kt`).
 ///
 /// It uploads while Cloudy is open: when backup is switched on, on "Back up now", and when the app comes to the front
@@ -267,7 +264,7 @@ final class Backup: @unchecked Sendable {
     }
 
     /// Starts a run unless one is under way. `asked`: the user wants it now ("Back up now", backup switched on):
-    /// files that failed before are tried again at once, and files the system has but has not sent yet are sent here.
+    /// files that failed before are tried again at once.
     @MainActor
     func run(asked: Bool) {
         guard settings.enabled, loaded, let account = current, account == settings.account else { return }
@@ -280,7 +277,7 @@ final class Backup: @unchecked Sendable {
         waitingForWifi = false
         running = true
         progress = nil
-        let run = BackupRun(self, settings, user: Session.shared.user, asked: asked, epoch: currentEpoch)
+        let run = BackupRun(self, settings, asked: asked, epoch: currentEpoch)
         task = Task.detached(priority: .utility) { [self] in
             let outcome = await BackgroundTime.hold("backup") { await run.go() }
             await finished(outcome, run)
@@ -336,10 +333,10 @@ final class Backup: @unchecked Sendable {
     }
 
     /// A change to the ledger by a run; refused once everything was removed.
-    fileprivate func note<T>(_ run: BackupRun, _ change: (inout BackupLedger) -> T) throws -> T {
+    fileprivate func note(_ run: BackupRun, _ change: (inout BackupLedger) -> Void) throws {
         try BackupStore.ledger { ledger in
             guard currentEpoch == run.epoch else { throw CancellationError() }
-            return change(&ledger)
+            change(&ledger)
         }
     }
 
@@ -453,7 +450,7 @@ private final class BackupRun: @unchecked Sendable {
     /// Files claimed and written down together.
     private static let batch = 20
 
-    init(_ backup: Backup, _ settings: BackupSettings, user: User?, asked: Bool, epoch: Int) {
+    init(_ backup: Backup, _ settings: BackupSettings, asked: Bool, epoch: Int) {
         self.backup = backup
         self.settings = settings
         self.asked = asked
@@ -563,7 +560,7 @@ private final class BackupRun: @unchecked Sendable {
             if let there = top.children?.first(where: { $0.isDir && $0.name == settings.folderName }) {
                 found = try await api.node(there.id)
             } else {
-                found = NodeListing(node: try await api.mkdir(root, settings.folderName), perm: "owner", breadcrumb: [], children: [])
+                found = NodeListing(node: try await api.mkdir(root, settings.folderName), perm: "owner", children: [])
             }
         }
         guard let found else { return }
@@ -607,7 +604,7 @@ private final class BackupRun: @unchecked Sendable {
         let renewal = Task.detached(priority: .utility) { [backup, self] in
             while true {
                 try await Task.sleep(for: .seconds(BackupPlan.claimLasts / 6))
-                _ = try backup.note(self) { ledger in
+                try backup.note(self) { ledger in
                     let again = BackupPlan.now
                     for key in mine { if case .claimed? = ledger[key] { ledger.set(key, .claimed(at: again)) } }
                 }

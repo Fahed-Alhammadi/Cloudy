@@ -30,7 +30,7 @@ struct LoginView: View {
         NavigationStack {
             Form {
                 Section {
-                    BrandHeader(title: "Cloudy", text: "Sign in to your own Cloudy server.", compact: heightClass == .compact)
+                    BrandHeader(compact: heightClass == .compact)
                 }
                 .cloudyRows()
                 // Board 01: a label in front of each field, the hint under them.
@@ -308,9 +308,7 @@ struct LoginView: View {
 /// Logo, name and one line of text at the top of the sign-in screen. `compact` (landscape): the logo moves
 /// beside the text, so the form below starts on the first screen.
 struct BrandHeader: View {
-    let title: LocalizedStringKey
-    let text: LocalizedStringKey
-    var compact = false
+    let compact: Bool
 
     var body: some View {
         let logo = Image("Logo")
@@ -318,8 +316,8 @@ struct BrandHeader: View {
             .clipShape(RoundedRectangle(cornerRadius: compact ? 13 : 20, style: .continuous))
             .shadow(color: .black.opacity(0.1), radius: 10, y: 5)
             .accessibilityHidden(true)
-        let name = Text(title).font(compact ? .title2.bold() : .largeTitle.bold())
-        let line = Text(text).font(.subheadline).foregroundStyle(.secondary)
+        let name = Text("Cloudy").font(compact ? .title2.bold() : .largeTitle.bold())
+        let line = Text("Sign in to your own Cloudy server.").font(.subheadline).foregroundStyle(.secondary)
         Group {
             if compact {
                 HStack(spacing: 16) {
@@ -343,7 +341,8 @@ struct BrandHeader: View {
 
 /// Runs `work`, trying again a few times when the connection itself failed: on the very first use the request can
 /// fail while iOS is still showing the Local Network permission dialog, and the user's "Allow" arrives seconds later.
-func retryingConnection<T>(attempts: Int = 4, _ work: () async throws -> T) async throws -> T {
+func retryingConnection<T>(_ work: () async throws -> T) async throws -> T {
+    let attempts = 4
     var attempt = 0
     while true {
         do { return try await work() } catch let e as URLError {

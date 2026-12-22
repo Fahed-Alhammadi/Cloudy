@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// Ported from the macOS Cloudy Drive extension (removed 2026-11-02).
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFileProviderThumbnailing {
     /// iOS also runs the extension for a hidden "default" domain of its own. It shows as "Cloudy" while signed out
-    /// (with "Authentication Required — Open Cloudy"), so it must never list or store anything: all work happens in
+    /// (with the page of `CloudyFilesUI`), so it must never list or store anything: all work happens in
     /// the domain the app adds (`FilesDomain`), which has its own state.
     private let isOurs: Bool
 
@@ -318,7 +318,7 @@ private func fileSize(_ url: URL) -> Int64 {
     ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? -1
 }
 
-/// System and editor files that stay on the device (same list as the desktop app's sync.ts).
+/// System and editor files that stay on the device.
 func isIgnored(_ name: String) -> Bool {
     name.range(of: #"^(\.DS_Store|\._.*|Thumbs\.db|desktop\.ini|\.directory|Icon\r|~\$.*|\.~lock\..*#|.*\.swp|\.cloudy-tmp-.*)$"#,
                options: [.regularExpression, .caseInsensitive]) != nil

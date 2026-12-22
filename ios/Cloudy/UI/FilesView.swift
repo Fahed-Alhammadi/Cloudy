@@ -1,15 +1,15 @@
 import SwiftUI
 
-enum ListKind: String, Hashable { case favorites, recent, shared }
+enum ListKind: Hashable { case favorites, recent, shared }
 
 enum Route: Hashable {
     case folder(Int64, String)
     /// `canEdit`: the user may save changes (false in read-only shares, where saving would get a 403).
     case text(FileNode, canEdit: Bool = true)
     case trash
-    /// Settings → Available offline: the files and folders kept on this iPhone.
+    /// More → Available Offline: the files and folders kept on this iPhone.
     case offline
-    /// Settings → Photo backup.
+    /// More → Camera Backup.
     case backup
     case account
     case devices
@@ -71,7 +71,7 @@ struct FilesTab: View {
             // The account's details are still on their way (`/api/me`): there is no folder to ask for yet.
             ProgressView().navigationTitle("Files")
         } else {
-            FolderView(id: session.rootId, title: String(localized: "Files"), root: true, searching: searching)
+            FolderView(id: session.rootId, title: String(localized: "Files"), searching: searching)
                 .id(session.rootId)
         }
     }
@@ -103,7 +103,7 @@ extension View {
     }
 }
 
-enum SortOrder: String, CaseIterable { case name, date, size }
+enum SortOrder: String { case name, date, size }
 
 /// A folder's order: folders first, then by name, date or size.
 struct FolderOrder: Equatable {
@@ -129,8 +129,6 @@ struct FolderOrder: Equatable {
 struct FolderView: View {
     let id: Int64
     let title: String
-    /// The top folder as the Files tab's first screen.
-    var root = false
     /// Search results cover the top folder, so its bar buttons and "+" step aside.
     var searching = false
 
@@ -210,7 +208,7 @@ struct FolderView: View {
                     let picked = shown.filter { names.contains($0.name) }
                     if let first = picked.first { actions.select(first, more: picked.dropFirst().map(\.id)) }
                 case .done: actions.endSelection()
-                case .openNode(let n): if root { actions.open(n) }
+                case .openNode(let n): if id == Session.shared.rootId { actions.open(n) }
                 case .reload: Task { await load() }
                 default: break
                 }

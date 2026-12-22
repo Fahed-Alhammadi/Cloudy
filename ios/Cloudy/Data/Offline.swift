@@ -60,7 +60,6 @@ final class Offline: @unchecked Sendable {
 
     /// What one `sync()` did. `failed`: the first refusal per pinned item (its id), other than "gone".
     struct SyncResult {
-        var fetched = 0
         var complete = true
         var failed: [Int64: Error] = [:]
     }
@@ -464,7 +463,6 @@ final class Offline: @unchecked Sendable {
     /// What has been downloaded is written down every few seconds (and when the run is cut short). Saved only at the
     /// very end, every file was downloaded again after a stop (the background task's time limit, the app closed).
     private func fetchedOne(_ run: Run) {
-        run.result.fetched += 1
         if Date().timeIntervalSince(run.savedAt) > 5 {
             save()
             run.savedAt = Date()

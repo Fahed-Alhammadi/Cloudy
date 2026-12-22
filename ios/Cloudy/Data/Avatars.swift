@@ -52,7 +52,8 @@ actor Avatars {
 
     /// The picture in `data` as a square JPEG for upload: the middle of it, at most 512 px, upright (EXIF), white behind
     /// see-through parts. Drawing it anew leaves the photo's metadata (place, camera) behind. Nil when unreadable.
-    nonisolated static func squareJPEG(_ data: Data, side maxSide: CGFloat = 512) -> Data? {
+    nonisolated static func squareJPEG(_ data: Data) -> Data? {
+        let maxSide: CGFloat = 512
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? CGFloat, let h = props[kCGImagePropertyPixelHeight] as? CGFloat,

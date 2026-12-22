@@ -110,7 +110,7 @@ private struct MoreView: View {
                 }
             }
             .cloudyRows()
-            // Help, feedback, rating, the website, the privacy policy and the version all live in About.
+            // Help, feedback, the website, the privacy policy and the version all live in About.
             Section {
                 NavigationLink(value: Route.about) {
                     SettingsLabel("About Cloudy", image: "CloudSymbol", color: Theme.TileColor.blue)
@@ -254,12 +254,6 @@ struct AppearanceView: View {
 }
 
 // MARK: - Shared looks
-
-/// Fixed tile tones for rows outside More (Account): deep and solid in light and dark mode.
-extension Color {
-    static let settingsOrange = Theme.TileColor.orange
-    static let settingsIndigo = Theme.TileColor.indigo
-}
 
 /// A row label with a white symbol on a coloured rounded square, like the Settings app (and growing with the text like
 /// there). `image` instead of `icon`: an asset (template) such as the Cloudy cloud.

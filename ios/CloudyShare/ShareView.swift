@@ -298,15 +298,14 @@ struct ShareView: View {
 
     /// Sends several small files in one request. False: the request as a whole failed (network, server error, a server
     /// without batches): nothing of it was stored, and the caller sends the files one by one. A file the server refused
-    /// on its own throws its error, as its single upload would.
+    /// on its own is noted in `refused`; any other failure of a file is thrown.
     private func sendBatch(_ group: [(offset: Int, element: SharedItem)], to target: Int64, count: Double) async throws -> Bool {
         let first = group[0].offset
         progress = first
         fraction = Double(first) / count
         let results: [API.BatchResult]
         do {
-            results = try await API.shared.uploadBatch(group.map { API.BatchFile(parentId: parent(of: $0.element, target), name: $0.element.name, file: $0.element.url) },
-                                                       keepBoth: true) { sent, total in
+            results = try await API.shared.uploadBatch(group.map { API.BatchFile(parentId: parent(of: $0.element, target), name: $0.element.name, file: $0.element.url) }) { sent, total in
                 let part = total > 0 ? Double(sent) / Double(total) : 1
                 DispatchQueue.main.async {
                     progress = first + min(Int(part * Double(group.count)), group.count - 1)

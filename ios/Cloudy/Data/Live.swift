@@ -159,7 +159,8 @@ enum FileCache {
         Task.detached(priority: .utility) { prune() }
     }
 
-    static func prune(maxAge: TimeInterval = 14 * 86_400, maxBytes: Int64 = 500_000_000, now: Date = Date()) {
+    private static func prune() {
+        let maxAge: TimeInterval = 14 * 86_400, maxBytes: Int64 = 500_000_000, now = Date()
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
         var kept: [(dir: URL, used: Date, bytes: Int64)] = []
@@ -181,14 +182,6 @@ enum FileCache {
             try? fm.removeItem(at: entry.dir)
             total -= entry.bytes
         }
-    }
-
-    /// A scratch file for uploads/exports in tmp (cleaned by the system). `name` may come from the server
-    /// (an address book's name for the export), so it is made a single safe path component.
-    static func tempURL(_ name: String) -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent(safeFileName(name), isDirectory: false)
     }
 
     /// A copy of a file to upload: its own "upload-…" folder in tmp, removed when the upload is over and swept at the
