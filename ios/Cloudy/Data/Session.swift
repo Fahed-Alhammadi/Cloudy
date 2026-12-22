@@ -14,6 +14,9 @@ final class Session {
     /// signed in nor signed out until it can be. Nothing is removed meanwhile, and no request goes out without the
     /// token (a 401 would sign the account out).
     private(set) var waitingForKeychain = false
+    /// This launch began before the first unlock: the settings may still read as empty for a moment after it, so nothing
+    /// is taken for a reinstall (that would throw away a good sign-in).
+    private var startedLocked = false
 
     private let defaults = UserDefaults.standard
     /// Shared with the share extension (App Group): where the server is; the device token is in the shared Keychain.
@@ -52,7 +55,7 @@ final class Session {
     /// Reads the server address, the user and the device token. Only "there is no token" means signed out; a
     /// Keychain that can't be read leaves the question open until `retryKeychain()` gets through. The settings are
     /// read again with it: before the first unlock they can't be read either.
-    private func loadAccount() {
+    private func loadAccount(unlocked: Bool = false) {
         server = Session.sharedDefaults.string(forKey: "server") ?? ""
         API.shared.server = server
         let stored = defaults.data(forKey: "user").flatMap { try? JSONDecoder().decode(User.self, from: $0) }
@@ -61,6 +64,15 @@ final class Session {
             API.shared.token = token
             if let stored {
                 user = stored
+                waitingForKeychain = false
+                Session.markHere()
+            } else if server.isEmpty, unlocked, !startedLocked, !Session.wasHere {
+                // The app was deleted and installed again: iOS keeps the Keychain but not the settings, so this token
+                // belongs to nothing any more. A fresh start, not a sign-in that "can't be read yet" (that screen was
+                // the first thing seen after a reinstall).
+                Keychain.delete("token")
+                API.shared.token = nil
+                user = nil
                 waitingForKeychain = false
             } else if server.isEmpty {
                 // A token but no settings: they could not be read either (before the first unlock). Signed out has
@@ -77,6 +89,7 @@ final class Session {
             user = nil
             waitingForKeychain = false
         case .unavailable:
+            startedLocked = true
             API.shared.token = nil
             user = stored
             waitingForKeychain = true
@@ -85,7 +98,17 @@ final class Session {
 
     /// Reads the token again after a failed read (when protected data becomes available, and while the app is open).
     func retryKeychain() {
-        if waitingForKeychain { loadAccount() }
+        if waitingForKeychain { loadAccount(unlocked: UIApplication.shared.isProtectedDataAvailable) }
+    }
+
+    /// A file that says an account has been signed in since this app was installed. Whether it exists can be asked at any
+    /// time, also before the first unlock (its contents are never read), and it goes with the app when that is deleted.
+    private static let hereFile = URL.applicationSupportDirectory.appendingPathComponent("signed-in-once")
+    private static var wasHere: Bool { FileManager.default.fileExists(atPath: hereFile.path) }
+    private static func markHere() {
+        guard !wasHere else { return }
+        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: hereFile.path, contents: nil, attributes: [.protectionKey: FileProtectionType.none])
     }
 
     var rootId: Int64 { user?.rootId ?? 0 }
@@ -95,6 +118,7 @@ final class Session {
         // Stored first: nothing about the account changes unless the token is safe in the Keychain (the share and
         // Files extensions read it there, and so does the next launch).
         try Keychain.set("token", token)
+        Session.markHere()
         waitingForKeychain = false
         // Another account (or server: node ids are per server) signed in here before: its offline copies go.
         Offline.shared.signedIn(server: server, user: user.id)

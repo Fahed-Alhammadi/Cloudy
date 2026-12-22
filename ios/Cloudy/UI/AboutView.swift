@@ -6,8 +6,6 @@ let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString
 /// The website's support page (the GitHub README shows other platforms' store badges, which App Review objects to).
 private let helpURL = URL(string: "https://fahed-alhammadi.github.io/Cloudy/support.html")!
 private let feedbackURL = URL(string: "https://github.com/Fahed-Alhammadi/Cloudy/issues")!
-/// Opens the App Store's review sheet (6826676331 = the app's App Store Connect id for io.cloudy.app).
-private let rateURL = URL(string: "https://apps.apple.com/app/id6826676331?action=write-review")!
 private let websiteURL = URL(string: "https://fahed-alhammadi.github.io/Cloudy/")!
 private let sourceURL = URL(string: "https://github.com/Fahed-Alhammadi/Cloudy")!
 
@@ -29,7 +27,8 @@ struct AboutView: View {
                 Section("Support") {
                     Link(destination: helpURL) { AboutRow("Help and documentation", icon: "questionmark.circle", leaves: true) }
                     Link(destination: feedbackURL) { AboutRow("Send feedback", icon: "bubble.left", leaves: true) }
-                    Link(destination: rateURL) { AboutRow("Rate Cloudy", icon: "star", leaves: true) }
+                    // No "Rate Cloudy" yet: its App Store page answers 404 until the first version is approved (App Review
+                    // 2.1). Add it in the first update: https://apps.apple.com/app/id6826676331?action=write-review
                 }
                 .tint(.primary)
                 .cloudyRows()
@@ -57,7 +56,7 @@ struct AboutView: View {
                 }
                 .cloudyRows()
             }
-            .contentMargins(.horizontal, max(0, (geo.size.width - readableWidth) / 2), for: .scrollContent)
+            .contentMargins(.horizontal, max(16, (geo.size.width - readableWidth) / 2), for: .scrollContent)
         }
         .groupedBackground()
         .navigationTitle("About Cloudy")

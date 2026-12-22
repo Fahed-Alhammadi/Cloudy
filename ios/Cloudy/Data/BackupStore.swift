@@ -1,15 +1,12 @@
 import Foundation
 import Photos
 
-// Photo backup's state and rules, shared by the app (`Backup`, the engine that runs while Cloudy is open) and the
-// `CloudyBackup` extension (iOS 27+: hands photos to the system, which uploads them while Cloudy is closed). Compiled
-// into both targets, so: Foundation and Photos only, no UIKit, no UserDefaults, no network.
+// Photo backup's state and rules, for `Backup` (the engine that runs while Cloudy is open).
 //
 // Kept in the App Group container under Backup/:
-//   settings.json   the switches, the upload folder and whose account it is. Written by the app only.
-//   ledger.txt      one line per photo or video file: uploaded, with the system, failed, …
-//   lock            held (flock) while the ledger is read, changed and written back, by either process
-//   pause.txt       the extension's own: no new upload jobs before a moment (after jobs that all failed)
+//   settings.json   the switches, the upload folder and whose account it is
+//   ledger.txt      one line per photo or video file: uploaded, waiting, failed, …
+//   lock            held (flock) while the ledger is read, changed and written back
 
 /// Settings → Photo backup. Same switches and defaults as the Android app.
 struct BackupSettings: Codable, Equatable {
@@ -33,9 +30,8 @@ struct BackupSettings: Codable, Equatable {
     /// The last run's outcome, as shown on the page.
     var lastResult: String?
     var account: Account?
-    /// What the server said in `/api/me`, noted for the extension (which asks the server nothing): it takes a file in
-    /// one request (`PUT /api/nodes/{id}/files/{name}`), and up to which size the app itself sends a file that way
-    /// (larger ones in chunks; the system sends every file whole).
+    /// What the server said in `/api/me`, noted for the runs: it takes a file in one request
+    /// (`PUT /api/nodes/{id}/files/{name}`), and up to which size a file is sent that way (larger ones in chunks).
     var uploadFile = false
     var oneRequest: Int64 = 0
 
@@ -66,15 +62,12 @@ struct BackupLedger {
         case done
         /// The photo has no such file (a Live Photo without its video): nothing to upload.
         case absent
-        /// With the system (the extension made upload job `id`), `tries` jobs so far, the last made at `at`. An
-        /// empty `id`: the job failed and the next one has not been made yet.
-        case job(id: String, tries: Int, at: Int)
         /// The file's own problem (unreadable, refused by the server, its original can't be fetched from iCloud), for
         /// the `count`th time: tried again some time after `at` (`BackupPlan.retryDelay`).
         case failed(count: Int, at: Int, reason: String)
-        /// The system could not upload it (its jobs failed, or no job could be made): the app does, when open.
-        case needsApp
-        /// The app is uploading it right now (since `at`): the extension leaves it alone.
+        /// Still to be uploaded: left over from the background uploads of iOS 1.24 to 1.30.
+        case waiting
+        /// Being uploaded right now (since `at`).
         case claimed(at: Int)
     }
 
@@ -87,8 +80,7 @@ struct BackupLedger {
 
     subscript(key: String) -> State? { items[key] }
 
-    /// Notes `state` for `key`. A file that is on the server stays so: `done` is only replaced by `done` (the app may
-    /// have uploaded it while the extension was deciding about its failed job, and the other way round).
+    /// Notes `state` for `key`. A file that is on the server stays so: `done` is only replaced by `done`.
     mutating func set(_ key: String, _ state: State?) {
         let old = items[key]
         guard old != state, old != .done else { return }
@@ -115,9 +107,9 @@ struct BackupLedger {
                 continue
             case "d": state = .done
             case "x": state = .absent
-            case "j": state = .job(id: p.count > 2 ? String(p[2]) : "", tries: number(3), at: number(4))
             case "f": state = .failed(count: number(2), at: number(3), reason: p.count > 4 ? String(p[4]) : "")
-            case "n": state = .needsApp
+            // "j": was handed to iOS by the background uploads that are gone; sent again, the server stores it once.
+            case "n", "j": state = .waiting
             case "c": state = .claimed(at: number(2))
             default: continue // written by a newer version: looked at again
             }
@@ -130,10 +122,9 @@ struct BackupLedger {
         case nil: return key + "\t-\n"
         case .done?: return key + "\td\n"
         case .absent?: return key + "\tx\n"
-        case .job(let id, let tries, let at)?: return key + "\tj\t\(id)\t\(tries)\t\(at)\n"
         case .failed(let count, let at, let reason)?:
             return key + "\tf\t\(count)\t\(at)\t" + reason.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ") + "\n"
-        case .needsApp?: return key + "\tn\n"
+        case .waiting?: return key + "\tn\n"
         case .claimed(let at)?: return key + "\tc\t\(at)\n"
         }
     }
@@ -206,14 +197,14 @@ enum BackupStore {
         return (try? JSONDecoder().decode(BackupSettings.self, from: data)) ?? BackupSettings()
     }
 
-    /// The app only. Written next to the file and moved into place.
+    /// Written next to the file and moved into place.
     static func save(_ settings: BackupSettings) throws {
         try JSONEncoder().encode(settings).write(to: try file("settings.json"), options: .atomic)
     }
 
     // MARK: ledger
 
-    /// One process and one thread at a time, for as long as `work` takes: keep it short (the other side waits).
+    /// One process and one thread at a time, for as long as `work` takes: keep it short.
     private static func locked<T>(_ work: () throws -> T) throws -> T {
         let fd = open(try file("lock").path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { throw Failure.unavailable }
@@ -261,33 +252,11 @@ enum BackupStore {
             }
         }
     }
-
-    // MARK: the extension's pause
-
-    /// After upload jobs that all failed, the extension makes no new ones until `until`; `streak` counts such passes
-    /// one after the other (each waits longer). Nothing saved, or unreadable: no pause.
-    static func pause() -> (until: Int, streak: Int) {
-        guard let data = try? read("pause.txt") else { return (0, 0) }
-        let p = String(decoding: data, as: UTF8.self).split(separator: "\t")
-        guard p.count == 2, let until = Int(p[0]), let streak = Int(p[1]) else { return (0, 0) }
-        return (until, streak)
-    }
-
-    /// nil: uploads went through again, the pause is over.
-    static func setPause(_ pause: (until: Int, streak: Int)?) {
-        guard let url = try? file("pause.txt") else { return }
-        if let pause {
-            try? Data("\(pause.until)\t\(pause.streak)".utf8).write(to: url, options: .atomic)
-        } else {
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
 }
 
-/// What is backed up, under which names, and where it is sent: the same answers in the app and in the extension.
+/// What is backed up, under which names, and where it is sent.
 enum BackupPlan {
-    /// A file the system has had a job for this long without an answer is the app's too; and the longest wait
-    /// before a failed file is tried again.
+    /// The longest wait before a failed file is tried again.
     static let retryFailedAfter = 24 * 60 * 60
 
     /// How long a file that failed `count` times waits before it is tried again: ten minutes, an hour, then a day.
@@ -304,8 +273,6 @@ enum BackupPlan {
     static let settlesWithin: TimeInterval = 60 * 60
     /// The app's claim on a file it is uploading holds this long; after that the app is taken to have been stopped.
     static let claimLasts = 60 * 60
-    /// Upload jobs the system gets for one file before it is left to the app.
-    static let maxTries = 3
 
     static var now: Int { Int(Date().timeIntervalSince1970) }
 
@@ -373,27 +340,12 @@ enum BackupPlan {
         return .failed(count: count, at: now, reason: noOriginal)
     }
 
-    /// The reason noted for a photo whose picture or video is missing (`missing`). Such a file is looked at again by
-    /// whoever comes first; every other failure was found by the app and stays the app's to try again.
+    /// The reason noted for a photo whose picture or video is missing (`missing`).
     static let noOriginal = "no original"
-
-    /// Whether an upload job's request is one of this sign-in's: sent to this server with this device token. The
-    /// system may still hold jobs made for an account that has since signed out (or for a sign-in that was replaced):
-    /// what became of those says nothing about this account's backup.
-    /// nil: sent to this server, but the system gave the request back without its sign-in header, so the request
-    /// alone does not tell (the caller then goes by the job's id in its own ledger).
-    static func ours(_ request: URLRequest, server: String, token: String) -> Bool? {
-        guard !token.isEmpty, let url = request.url?.absoluteString else { return false }
-        let base = server.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard url.hasPrefix(base + "/api/nodes/") else { return false }
-        guard let sent = request.value(forHTTPHeaderField: "Authorization") else { return nil }
-        return sent == "Bearer \(token)"
-    }
 
     /// The upload of one file as one request: `PUT /api/nodes/<folder>/files/<name>?alt=<alt>` with the file as its
     /// body (servers that announce `uploadFile`). Safe to send twice: the same bytes under that name are not stored
-    /// again. The app sends it itself; the extension gives it to the system as an upload job's destination.
-    /// `wifiOnly`: never over mobile data, a hotspot or in Low Data Mode.
+    /// again. `wifiOnly`: never over mobile data, a hotspot or in Low Data Mode.
     static func destination(server: String, token: String, folder: Int64, name: String, alt: String, wifiOnly: Bool) -> URLRequest? {
         func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
         let base = server.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

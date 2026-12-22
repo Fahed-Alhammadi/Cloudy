@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import PhotosUI
 import VisionKit
 
@@ -13,6 +14,8 @@ struct AddMenu: ViewModifier {
     let actions: FileActions
     /// False while the screen can't add (files are being selected, a read-only share): the button shrinks away.
     let shows: Bool
+    /// False in a read-only share or offline: the button stays, dimmed (the line above the files says why).
+    var enabled = true
 
     @Environment(Uploads.self) private var uploads
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,6 +31,9 @@ struct AddMenu: ViewModifier {
     @State private var scanning = false
     @State private var scannedPDF: URL? // a scan waiting for its name
     @State private var namingScan = false
+    @State private var scanError: Error? // the document camera failed: said once it is gone
+    @State private var cameraDenied = false
+    @Environment(\.openURL) private var openURL
     @State private var choosing = false
     /// What was picked in the sheet: started once the sheet is gone (a picker can't open while it is still closing).
     @State private var picked: AddChoice?
@@ -61,7 +67,7 @@ struct AddMenu: ViewModifier {
                     choosing = false
                 }
             }
-            .onChange(of: actions.wantsAdd) { if shows { choosing = true } }
+            .onChange(of: actions.wantsAdd) { if shows && enabled { choosing = true } }
             #if DEBUG
             .onReceive(NotificationCenter.default.publisher(for: .tour)) { note in
                 if case .add = note.object as? Screenshots.Step { choosing = true }
@@ -85,16 +91,27 @@ struct AddMenu: ViewModifier {
                 Task { await uploadPhotos(items) }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result { uploadFiles(urls) }
+                switch result {
+                case .success(let urls): uploadFiles(urls)
+                case .failure(let error): actions.error = errorText(error)
+                }
             }
             .fullScreenCover(isPresented: $scanning, onDismiss: {
                 // Ask for a name once the camera is gone (an alert can't show while the cover is dismissing).
+                if let failure = scanError {
+                    scanError = nil
+                    if noCamera { cameraDenied = true } else { actions.error = errorText(failure) }
+                }
                 guard scannedPDF != nil else { return }
                 newName = String(localized: "Scan \(scanStamp.string(from: Date()))")
                 namingScan = true
             }) {
-                DocumentScanner { pdf in
-                    scannedPDF = pdf
+                DocumentScanner { result in
+                    switch result {
+                    case .pdf(let url): scannedPDF = url
+                    case .failed(let error): scanError = error
+                    case .cancelled: break
+                    }
                     scanning = false
                 }
                 .ignoresSafeArea()
@@ -103,6 +120,12 @@ struct AddMenu: ViewModifier {
                 guard let pdf = scannedPDF else { return }
                 scannedPDF = nil
                 uploads.start(pdf, name: name.lowercased().hasSuffix(".pdf") ? name : name + ".pdf", parentId: folder)
+            }
+            .alert("Cloudy can't use the camera", isPresented: $cameraDenied) {
+                Button("Open Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Turn on Camera for Cloudy in the Settings app to scan documents. Photos & Videos can add pictures you already took.")
             }
             .onChange(of: namingScan) { _, open in
                 // Cancelled: drop the scan (Upload clears scannedPDF before the alert closes).
@@ -116,11 +139,15 @@ struct AddMenu: ViewModifier {
         switch choice {
         case .files: importing = true
         case .photos: showPhotos = true
-        case .scan: scanning = true
+        case .scan: if noCamera { cameraDenied = true } else { scanning = true }
         case .folder: newName = ""; newFolder = true
         case .text: newName = ""; newText = true
         }
     }
+
+    /// The person said no to the camera (or this iPhone doesn't allow it). Before iOS has asked this is false: the
+    /// document camera itself brings up the question.
+    private var noCamera: Bool { [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) }
 
     private var button: some View {
         Button { choosing = true } label: {
@@ -128,19 +155,21 @@ struct AddMenu: ViewModifier {
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 58, height: 58)
-                .background(Circle().fill(Color.solidAccent))
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+                .background(Circle().fill(enabled ? Color.solidAccent : Color(.systemGray)))
+                .shadow(color: .black.opacity(enabled ? 0.22 : 0), radius: 8, y: 4)
                 .contentShape(Circle())
         }
         .buttonStyle(PressDip())
+        .disabled(!enabled)
         .accessibilityLabel(Text("Add"))
     }
 
     private func uploadPhotos(_ items: [PhotosPickerItem]) async {
         let stamp = fileStamp.string(from: Date())
+        var unread = 0
         for (i, item) in items.enumerated() {
             do {
-                guard let picked = try await item.loadTransferable(type: PickedFile.self) else { continue }
+                guard let picked = try await item.loadTransferable(type: PickedFile.self) else { unread += 1; continue }
                 let ext = picked.url.pathExtension.isEmpty ? (item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg") : picked.url.pathExtension
                 // The photo's own name, as Camera Backup and Android keep it. A temporary or unnamed copy (an id as its
                 // name) gets the date instead; a name taken in the folder becomes "name (2)" on the server.
@@ -151,6 +180,10 @@ struct AddMenu: ViewModifier {
             } catch {
                 actions.error = errorText(error)
             }
+        }
+        if unread > 0 {
+            actions.error = unread == 1 ? String(localized: "1 item couldn't be read and was not uploaded.")
+                : String(localized: "\(unread) items couldn't be read and were not uploaded.")
         }
     }
 
@@ -179,8 +212,8 @@ struct AddMenu: ViewModifier {
 
 extension View {
     /// The round "+" and its add flows for `folder`; see `AddMenu`.
-    func addMenu(to folder: Int64, place: String, actions: FileActions, shows: Bool) -> some View {
-        modifier(AddMenu(folder: folder, place: place, actions: actions, shows: shows))
+    func addMenu(to folder: Int64, place: String, actions: FileActions, shows: Bool, enabled: Bool = true) -> some View {
+        modifier(AddMenu(folder: folder, place: place, actions: actions, shows: shows, enabled: enabled))
     }
 }
 
@@ -226,10 +259,10 @@ struct AddSheet: View {
                 row(.files, "Upload Files", "square.and.arrow.up", detail: "From Files, iCloud Drive or other apps")
                 line
                 row(.photos, "Photos & Videos", "photo.on.rectangle")
-                if VNDocumentCameraViewController.isSupported {
-                    line
-                    row(.scan, "Scan Document", "doc.viewfinder")
-                }
+                line
+                let canScan = VNDocumentCameraViewController.isSupported
+                row(.scan, "Scan Document", "doc.viewfinder", detail: canScan ? nil : "This device can't scan documents")
+                    .disabled(!canScan)
             }
             card {
                 row(.folder, "New Folder", "folder.badge.plus")

@@ -179,10 +179,11 @@ struct FolderView: View {
                 } else if listing == nil {
                     ProgressView()
                 } else if shown.isEmpty && uploads.jobs(in: id).isEmpty {
-                    EmptyFolder(canAdd: showsAdd) { actions.wantsAdd += 1 }
+                    EmptyFolder(canAdd: canEdit) { actions.wantsAdd += 1 }
                 }
             }
             .navigationTitle(title)
+            .refreshProblem(listing == nil ? nil : loadError)
             .refreshable { await load() }
             .task {
                 actions.changed = { await load() }
@@ -190,8 +191,8 @@ struct FolderView: View {
             }
             .onLiveChange(folders: [id]) { Task { await load() } }
             .toolbar {
-                if !actions.selecting && !searching && !shown.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() } }
+                if !actions.selecting && !searching {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() }.disabled(shown.isEmpty) }
                 }
             }
             .selectionMode(actions, items: shown, canModify: { _ in canEdit })
@@ -217,12 +218,11 @@ struct FolderView: View {
             #endif
 
         .fileActions(actions)
-        .addMenu(to: id, place: title, actions: actions, shows: showsAdd)
+        .addMenu(to: id, place: title, actions: actions, shows: !actions.selecting && !searching, enabled: canEdit)
     }
 
-    /// Nothing can be changed while the saved copy is showing: no "+", no rename, move or delete.
+    /// Nothing can be changed while the saved copy is showing: "+", rename, move and delete are dimmed.
     private var canEdit: Bool { !offline && (listing?.canEdit ?? true) }
-    private var showsAdd: Bool { canEdit && !actions.selecting && !searching }
 
     /// The folder as a list or a grid.
     @ViewBuilder
@@ -355,8 +355,10 @@ struct FolderView: View {
     /// Android) and not while the saved copy is showing. Set with the answer itself each time the folder loads: a
     /// closure that read this screen's state gave the rows what the state was when the screen opened (SwiftUI hands a
     /// captured view its first values while rows are being drawn), so read-only folders offered all three.
-    private func allow(_ modify: Bool) {
+    private func allow(_ modify: Bool, offline: Bool = false) {
         actions.canModify = { _ in modify }
+        actions.offline = offline
+        actions.inFolder = true
     }
 
     private func load() async {
@@ -393,12 +395,17 @@ struct FolderView: View {
                     reorder()
                 }
                 seenAt = when
-                allow(false)
+                allow(false, offline: true)
                 loadError = nil
             } else if serverUnreachable(error), listing != nil {
                 withAnimation { offline = true }
-                allow(false)
+                allow(false, offline: true)
                 loadError = nil
+            } else if let e = error as? APIError, e.said, e.status == 404 {
+                // Deleted, or no longer shared: what is on screen can't be used any more.
+                listing = nil
+                reorder()
+                loadError = String(localized: "This item was deleted or is no longer shared with you.")
             } else {
                 loadError = errorText(error)
             }
@@ -432,7 +439,7 @@ struct OfflineBanner: View {
 
 /// Board 16b: an empty folder; "Add Files" opens the same sheet as the "+".
 struct EmptyFolder: View {
-    /// False offline or in a read-only share: nothing can be added, so neither hint nor button.
+    /// False offline or in a read-only share: the button is dimmed and the line above it says so.
     let canAdd: Bool
     let add: () -> Void
     @ScaledMetric(relativeTo: .title) private var disc: CGFloat = 72
@@ -445,17 +452,16 @@ struct EmptyFolder: View {
                 .padding(.bottom, 6)
                 .accessibilityHidden(true)
             Text("This folder is empty").font(.title3.weight(.bold)).foregroundStyle(Theme.text)
-            if canAdd {
-                Text("Tap + to add files, or upload them from another device.")
-                    .font(.body).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
-                Button(action: add) {
-                    Label("Add Files", systemImage: "plus").font(.body.weight(.semibold))
-                        .padding(.horizontal, 8)
-                }
-                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-                .tint(Color.accentColor)
-                .padding(.top, 8)
+            Text(canAdd ? "Tap + to add files, or upload them from another device." : "You can't add files here right now.")
+                .font(.body).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
+            Button(action: add) {
+                Label("Add Files", systemImage: "plus").font(.body.weight(.semibold))
+                    .padding(.horizontal, 8)
             }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+            .tint(Color.accentColor)
+            .padding(.top, 8)
+            .disabled(!canAdd)
         }
         .padding(.horizontal, 32)
         .frame(maxWidth: 420)

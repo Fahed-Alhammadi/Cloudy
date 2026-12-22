@@ -50,14 +50,13 @@ struct BackupView: View {
                 }
                 .cloudyRows()
             }
-            if on {
-                Section("Status") {
-                    status(settings)
-                    Button("Back Up Now") { backup.run(asked: true) }
-                        .disabled(backup.running)
-                }
-                .cloudyRows()
+            // Always there too: "Back Up Now" waits, dimmed, for the switch.
+            Section("Status") {
+                if on { status(settings) }
+                Button("Back Up Now") { backup.run(asked: true) }
+                    .disabled(!on || backup.running)
             }
+            .cloudyRows()
             // Always shown; they can be changed while backup is on, and are dimmed while it is off.
             Section("Options") {
                 Toggle("Only on Wi-Fi", isOn: Binding(get: { settings.wifiOnly }, set: backup.setWifiOnly))
@@ -118,16 +117,7 @@ struct BackupView: View {
         }
     }
 
-    /// When photos are uploaded, by what this iPhone and the server can do.
-    private var explanation: LocalizedStringKey {
-        guard #available(iOS 27, *) else { return "Photos are uploaded while Cloudy is open." }
-        guard Backup.takesFiles(session.user) else {
-            return "Photos are uploaded while Cloudy is open. Uploading in the background needs a newer version of the server."
-        }
-        // iOS said no to background uploads (it also does in the Simulator).
-        if backup.backgroundRefused { return "Photos are uploaded while Cloudy is open." }
-        return "Photos and videos are uploaded in the background, also when Cloudy is closed. iOS chooses the moment."
-    }
+    private let explanation: LocalizedStringKey = "Photos are uploaded while Cloudy is open. Open it now and then to back up new ones."
 
     /// The status card (board 11): what the backup is doing, when it last ran and what didn't go.
     @ViewBuilder

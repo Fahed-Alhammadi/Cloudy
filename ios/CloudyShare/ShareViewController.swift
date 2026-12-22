@@ -15,6 +15,8 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        isModalInPresentation = true // closed with Cancel or Done, which remove the copies; not by a swipe
+        sweepOldCopies()
         API.shared.server = UserDefaults(suiteName: appGroup)?.string(forKey: "server") ?? ""
         switch Keychain.read("token") {
         case .value(let token):
@@ -38,6 +40,16 @@ final class ShareViewController: UIViewController {
         guard model.locked, !askedToUnlock else { return }
         askedToUnlock = true
         Task { await unlock() }
+    }
+
+    /// Copies left by a sheet that iOS ended before `finish()`: anything older than an hour (another sheet may be open).
+    private func sweepOldCopies() {
+        let fm = FileManager.default, tmp = fm.temporaryDirectory
+        for name in (try? fm.contentsOfDirectory(atPath: tmp.path)) ?? [] where name.hasPrefix("share-") {
+            let old = tmp.appendingPathComponent(name)
+            let made = (try? fm.attributesOfItem(atPath: old.path))?[.creationDate] as? Date ?? .distantPast
+            if Date().timeIntervalSince(made) > 3600 { try? fm.removeItem(at: old) }
+        }
     }
 
     /// The system's Face ID / Touch ID / passcode prompt, straight from the user's tap on "Cloudy" in the share

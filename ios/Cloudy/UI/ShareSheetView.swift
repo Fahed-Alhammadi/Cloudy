@@ -13,7 +13,10 @@ struct ShareSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var shares: [Share]?
     @State private var rules: SharingRules?
+    /// The rules were asked for and have arrived (or can't be had): only then is a new link offered.
+    @State private var rulesKnown = false
     @State private var error: String?
+    @State private var loadError: String?
     @State private var copied: Int64?
     @State private var addingPeople = false
     /// A new link waiting for what the rules need (or what the server asked for): password, expiry, uploads.
@@ -69,14 +72,16 @@ struct ShareSheetView: View {
                         .listRowBackground(Color.clear)
                     }
                 }
-                if !links.isEmpty && linksAllowed {
+                if !links.isEmpty {
                     Section {
                         if draft == nil {
                             Button { startLink() } label: { Label("Add Another Link", systemImage: "link.badge.plus") }
-                                .disabled(creating)
+                                .disabled(creating || !rulesKnown || !linksAllowed)
                         } else {
                             draftRows
                         }
+                    } footer: {
+                        if draft != nil, let ruleText { Text(ruleText) }
                     }
                     .cloudyRows()
                 }
@@ -102,9 +107,7 @@ struct ShareSheetView: View {
                 if !Task.isCancelled { withAnimation { copied = nil } }
             }
             .task {
-                async let me = try? API.shared.me()
                 await load()
-                rules = await me?.sharing
             }
             .confirmationDialog(links.count > 1 ? Text("Delete all \(links.count) links?") : Text("Delete the link?"),
                                 isPresented: $confirmOff, titleVisibility: .visible) {
@@ -128,7 +131,8 @@ struct ShareSheetView: View {
                 }
                 .disabled(newPassword.isEmpty)
             } message: {
-                Text("People need it to open the link. At least 4 characters.")
+                Text(rules?.requirePassword == true ? "People need it to open the link. At least 4 characters. Links on this server need a password, so it can be changed but not removed."
+                     : "People need it to open the link. At least 4 characters.")
             }
             .errorAlert($error)
         }
@@ -211,16 +215,20 @@ struct ShareSheetView: View {
         Section {
             Toggle("Public Link", isOn: Binding(get: { !links.isEmpty || draft != nil }, set: { switchLink($0) }))
                 .tint(Color.solidAccent)
-                .disabled(shares == nil || creating || (!linksAllowed && links.isEmpty))
+                .disabled(shares == nil || !rulesKnown || creating || (!linksAllowed && links.isEmpty))
             if let first = links.first { linkRows(first) }
             if links.isEmpty, draft != nil { draftRows }
+            if shares == nil, loadError != nil { Button("Try again") { Task { await load() } } }
         } header: {
             Text("Link")
         } footer: {
-            if !linksAllowed && links.isEmpty {
-                Text("Public links are turned off on this server.")
+            if !linksAllowed {
+                Text(links.isEmpty ? "Public links are turned off on this server."
+                     : "Public links are turned off on this server, so this link doesn't work right now.")
+            } else if shares == nil, let loadError {
+                Text(loadError)
             } else if let first = links.first {
-                Text(summary(first))
+                linkFooter(first)
             } else if draft != nil, let rule = ruleText {
                 Text(rule)
             } else {
@@ -234,7 +242,7 @@ struct ShareSheetView: View {
                 linkRows(s)
                 Button("Delete This Link", role: .destructive) { remove([s.id]) }
             } footer: {
-                Text(summary(s))
+                if linksAllowed { linkFooter(s) } else { Text("Public links are turned off on this server, so this link doesn't work right now.") }
             }
             .cloudyRows()
         }
@@ -282,11 +290,27 @@ struct ShareSheetView: View {
             }
             .foregroundStyle(Theme.text)
         }
-        expiryRow(s)
-        if node.isDir && ((rules?.uploadLinks ?? true) || s.canEdit == true) {
-            Toggle("Allow Uploads", isOn: Binding(get: { s.canEdit == true }, set: { setCanEdit(s, $0) }))
-                .tint(Color.solidAccent)
+        .disabled(!linksAllowed) // the server changes no link while links are off; deleting one works
+        expiryRow(s).disabled(!linksAllowed)
+        if node.isDir {
+            uploadsToggle(Binding(get: { s.canEdit == true }, set: { setCanEdit(s, $0) })).disabled(!linksAllowed)
         }
+    }
+
+    /// "Allow Uploads" on a folder's link; dimmed with the reason when the administrator turned upload links off (one
+    /// that is on can still be turned off).
+    private func uploadsToggle(_ on: Binding<Bool>) -> some View {
+        let allowed = rules?.uploadLinks ?? true
+        return Toggle(isOn: on) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Allow Uploads")
+                if !allowed {
+                    Text("Turned off on this server").font(.footnote).foregroundStyle(Theme.textMuted)
+                }
+            }
+        }
+        .tint(Color.solidAccent)
+        .disabled(!allowed && !on.wrappedValue)
     }
 
     /// "Expires  [Dec 12, 2026] ⊗", or "Never ›" to give the link a last day.
@@ -338,9 +362,8 @@ struct ShareSheetView: View {
                 DatePicker(need.expiry ? "Expires" : "Last day", selection: Binding(get: { d.expiry }, set: { draft?.expiry = $0 }),
                            in: Calendar.current.startOfDay(for: Date())...(lastDay ?? .distantFuture), displayedComponents: .date)
             }
-            if node.isDir && (rules?.uploadLinks ?? true) {
-                Toggle("Allow Uploads", isOn: Binding(get: { d.uploads }, set: { draft?.uploads = $0 }))
-                    .tint(Color.solidAccent)
+            if node.isDir {
+                uploadsToggle(Binding(get: { d.uploads }, set: { draft?.uploads = $0 }))
             }
             if let problem = d.problem {
                 Text(problem).font(.footnote).foregroundStyle(CloudyColor.dangerText)
@@ -366,6 +389,15 @@ struct ShareSheetView: View {
         case (true, false): return "Links on this server need a password."
         case (false, true): return "Links on this server expire within \(days) days."
         default: return nil
+        }
+    }
+
+    /// Who can open the link, and the administrator's rules: they are why "Remove Password" or the ⊗ next to the date is
+    /// not there.
+    private func linkFooter(_ s: Share) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(summary(s))
+            if let ruleText { Text(ruleText) }
         }
     }
 
@@ -415,7 +447,20 @@ struct ShareSheetView: View {
     // MARK: actions
 
     private func load() async {
-        do { shares = try await API.shared.shares(node.id) } catch { self.error = actionErrorText(error) }
+        async let me = rulesKnown ? nil : try? API.shared.me() // the rules come with the first load that works
+        do {
+            let fresh = try await API.shared.shares(node.id)
+            if !rulesKnown {
+                rules = await me?.sharing
+                rulesKnown = true
+            }
+            shares = fresh
+            loadError = nil
+        } catch {
+            let text = actionErrorText(error)
+            // Nothing loaded yet: said in the sheet, with "Try again"; an alert would leave dimmed switches behind.
+            if shares == nil { loadError = text } else { self.error = text }
+        }
     }
 
     private func switchLink(_ on: Bool) {
@@ -457,6 +502,8 @@ struct ShareSheetView: View {
                 if let fresh = try? await API.shared.me().sharing { rules = fresh } // the footer says the current rules
             } catch {
                 self.error = actionErrorText(error)
+                // Refused outright: the administrator may have turned links off meanwhile.
+                if (error as? APIError)?.status == 403, let fresh = try? await API.shared.me().sharing { rules = fresh }
             }
             creating = false
         }
@@ -512,6 +559,10 @@ struct AddPeopleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var sharees = Sharees()
+    /// The text the results on screen are for: "No one found" only once the server has answered.
+    @State private var answered = ""
+    @State private var searchError: String?
+    @State private var again = 0
     @State private var canEdit = false
     @State private var busy = false
     @State private var error: String?
@@ -562,17 +613,40 @@ struct AddPeopleView: View {
                 }
                 .cloudyRows()
                 .disabled(busy)
+            } else if let searchError {
+                Section {
+                    Text(searchError).foregroundStyle(CloudyColor.dangerText)
+                    Button("Try again") { again += 1 }
+                }
+                .cloudyRows()
+            } else if !answered.isEmpty {
+                Section {
+                    Text((sharees.users ?? []).isEmpty && (sharees.groups ?? []).isEmpty
+                         ? "No one found. Only people and groups on this server can be added." : "Everyone found already has access.")
+                        .foregroundStyle(Theme.textMuted)
+                }
+                .cloudyRows()
             }
         }
         .groupedBackground()
         .navigationTitle("Add People")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { focused = true }
-        .task(id: query) {
+        .task(id: "\(again)|\(query)") {
             let q = query.trimmingCharacters(in: .whitespaces)
+            searchError = nil
+            answered = "" // "No one found" is only for the text on screen
             guard !q.isEmpty else { sharees = Sharees(); return }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            if !Task.isCancelled, let s = try? await API.shared.sharees(q) { sharees = s }
+            guard !Task.isCancelled else { return }
+            do {
+                sharees = try await API.shared.sharees(q)
+                answered = q
+            } catch {
+                if Task.isCancelled { return }
+                sharees = Sharees()
+                searchError = errorText(error)
+            }
         }
         .animation(.default, value: sharees.users?.map(\.id))
         .errorAlert($error)

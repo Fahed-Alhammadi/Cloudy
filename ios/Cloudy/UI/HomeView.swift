@@ -53,6 +53,7 @@ private struct HomeView: View {
         .largeTitleAtStart()
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .plainBackground()
+        .refreshProblem(home == nil ? nil : loadError)
         .overlay {
             if let loadError, home == nil {
                 ErrorState(message: loadError) { Task { await load() } }.padding(.top, 160)
@@ -123,12 +124,10 @@ private struct HomeView: View {
                 Text(title).font(.title2.bold()).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                if !shown.isEmpty {
-                    Button { path.append(route) } label: { Text("See All").foregroundStyle(Color.accentColor) }
-                        .buttonStyle(.borderless)
-                        .fixedSize()
-                        .accessibilityLabel(Text("See all \(Text(title))"))
-                }
+                Button { path.append(route) } label: { Text("See All").foregroundStyle(Color.accentColor) }
+                    .buttonStyle(.borderless)
+                    .fixedSize()
+                    .accessibilityLabel(Text("See all \(Text(title))"))
             }
             .padding(.top, 8)
             .listRowSeparator(.hidden)
@@ -198,7 +197,7 @@ private struct ShortcutTile: View {
                     .accessibilityHidden(true)
                 // Three tiles side by side: one line, shrinking a little before it would wrap ("Camera Backup").
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.8)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.7)
                 status.view
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -107,7 +107,7 @@ More about each app: [Android](android/README.md) · [iPhone](ios/README.md) · 
   upload whole folders with everything inside them (Android: + › Upload folder; iPhone: share a folder to Cloudy, for
   example from the Files app; a name that is already taken becomes "Name (2)"),
   scan documents to PDF, text editing, a Transfers screen, light or dark, app lock, offline files and automatic
-  photo backup (on the iPhone, photos upload while Cloudy is closed from iOS 27; before that, when you open it). On
+  photo backup (on the iPhone, photos upload while Cloudy is open). On
   the iPhone, Cloudy also appears in Apple's Files app. Sign in with a password or a passkey (server 2.7+).
 - **Live updates:** file lists in the browser, the phone apps and the desktop app update by themselves when files
   change anywhere (another device, a share).

@@ -28,6 +28,13 @@ struct PreviewView: View {
         NavigationStack {
             QuickLookView(url: preview.url)
                 .ignoresSafeArea(edges: .bottom)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if isTextType(node) && !isText(node) {
+                        Text("Text files over 2 MB can only be viewed here, not edited.")
+                            .font(.footnote).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity).padding(8).background(.bar)
+                    }
+                }
                 // Quick Look's own ground (white / black), so the bar and the file sit on one colour.
                 .background(Color(uiColor: .systemBackground).ignoresSafeArea())
                 // A swipe down from the top edge of the file closes the viewer, like a sheet. Only this strip and the
@@ -65,6 +72,8 @@ struct PreviewView: View {
                 showActions = false
             }
         }
+        // Not while closing: then the message is the screen's underneath (`FileActionsModifier`), and only one may show it.
+        .errorAlert(Binding(get: { actions.previewing?.id == preview.id ? actions.error : nil }, set: { actions.error = $0 }))
         .sheet(item: $sharing) { ShareSheetView(node: $0) }
         .sheet(item: $sending) { ActivityView(items: $0.items).presentationDetents([.medium, .large]) }
         #if DEBUG
@@ -89,7 +98,7 @@ struct PreviewView: View {
         case .offline(let on): actions.setOffline(node, on)
         case .favorite(let on):
             favorite = on
-            actions.setFavorite(node, on)
+            actions.setFavorite(node, on) { favorite = !on }
         case .rename:
             leave { actions.renameText = node.name; actions.renaming = node }
         case .move(let copy):
@@ -97,8 +106,7 @@ struct PreviewView: View {
         case .leaveShare:
             leave { actions.leaving = node }
         case .delete:
-            actions.trash([node])
-            dismiss()
+            leave { actions.trash([node]) }
         }
     }
 
@@ -111,7 +119,8 @@ struct PreviewView: View {
 
 /// The file's actions as a sheet (board 09): the file at the top (picture or icon, name, "JPEG image · 4.8 MB"), then
 /// Share Link, Manage Access and Send a Copy; Download (keep on this iPhone) and Add to Favorites; Rename, Move, Copy;
-/// Leave Share and Delete. Share Link and Manage Access say how it is shared now (owners only).
+/// Leave Share and Delete. Share Link and Manage Access say how it is shared now. What the person may not do with this
+/// file stays listed, dimmed, with the reason under it.
 struct FileActionsSheet: View {
     /// The row icons grow with the text size (HIG: Dynamic Type).
     @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 26
@@ -122,21 +131,21 @@ struct FileActionsSheet: View {
     let favorite: Bool
     let pick: (Choice) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var shares: [Share]?
 
     var body: some View {
         let owner = actions.isOwner(node)
         let modify = actions.canModify(node)
+        let why: LocalizedStringKey? = modify ? nil : actions.cannotModify(node)
         ScrollView {
             VStack(spacing: 16) {
                 header
                 group {
-                    if owner {
-                        row(.share, "Share Link", "link", detail: linkDetail)
-                        line
-                        row(.share, "Manage Access", "person.badge.plus", detail: accessDetail)
-                        line
-                    }
+                    row(.share, "Share Link", "link", detail: owner ? linkDetail : "Only the owner can share this", enabled: owner)
+                    line
+                    row(.share, "Manage Access", "person.badge.plus", detail: owner ? accessDetail : "Only the owner can share this", enabled: owner)
+                    line
                     row(.send, "Send a Copy", "square.and.arrow.up")
                 }
                 group {
@@ -148,22 +157,20 @@ struct FileActionsSheet: View {
                     row(.favorite(!favorite), favorite ? "Remove from Favorites" : "Add to Favorites", favorite ? "star.slash" : "star")
                 }
                 group {
-                    if modify {
-                        row(.rename, "Rename", "pencil")
-                        line
-                        row(.move(copy: false), "Move", "folder")
-                        line
-                    }
+                    row(.rename, "Rename", "pencil", detail: why, enabled: modify)
+                    line
+                    row(.move(copy: false), "Move", "folder", detail: why, enabled: modify)
+                    line
                     row(.move(copy: true), "Copy", "doc.on.doc")
                 }
-                if modify || (node.shareId != nil && node.shareType == "user") {
-                    group {
-                        if node.shareId != nil && node.shareType == "user" {
-                            row(.leaveShare, "Leave Share", "rectangle.portrait.and.arrow.right", tint: CloudyColor.dangerText)
-                            if modify { line }
-                        }
-                        if modify { row(.delete, "Delete", "trash", tint: CloudyColor.dangerText) }
+                group {
+                    if node.shareId != nil {
+                        let own = node.shareType == "user"
+                        row(.leaveShare, "Leave Share", "rectangle.portrait.and.arrow.right",
+                            detail: own ? nil : "Shared with a group you're in", tint: CloudyColor.dangerText, enabled: own)
+                        line
                     }
+                    row(.delete, "Delete", "trash", detail: why, tint: CloudyColor.dangerText, enabled: modify)
                 }
             }
             .padding(.horizontal, 16)
@@ -228,13 +235,13 @@ struct FileActionsSheet: View {
     }
 
     private func row(_ choice: Choice, _ title: LocalizedStringKey, _ symbol: String, detail: LocalizedStringKey? = nil,
-                     tint: Color = Color.accentColor) -> some View {
+                     tint: Color = Color.accentColor, enabled: Bool = true) -> some View {
         Button { pick(choice) } label: {
             HStack(spacing: 14) {
                 Image(systemName: symbol).font(.title3).foregroundStyle(tint).frame(width: iconWidth)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(tint == Color.accentColor ? Theme.text : tint)
-                    if let detail { Text(detail).font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(2) }
+                    if let detail { Text(detail).font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(typeSize.isAccessibilitySize ? nil : 2) }
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Theme.textSubtle)
@@ -245,6 +252,7 @@ struct FileActionsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!enabled) // the plain style dims it
     }
 }
 

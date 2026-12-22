@@ -23,6 +23,8 @@ private struct PhotosView: View {
     /// The server has no `/api/photos` (before 2.6).
     @State private var unsupported = false
     @State private var loadingMore = false
+    /// Why the next page did not come.
+    @State private var moreError: String?
     @State private var reload: Task<Void, Never>?
     @State private var actions = FileActions()
     private let backup = Backup.shared
@@ -63,7 +65,14 @@ private struct PhotosView: View {
                         ForEach(day.items) { item in PhotoTile(item: item, actions: actions) }
                     }
                 }
-                if next != nil {
+                if next != nil, let moreError {
+                    VStack(spacing: 8) {
+                        Text(moreError).font(.subheadline).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
+                        Button("Try again") { self.moreError = nil } // the spinner comes back and asks again
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(24)
+                } else if next != nil {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                         .padding(24)
@@ -73,6 +82,7 @@ private struct PhotosView: View {
             .padding(.bottom, 12)
         }
         .background(Theme.plain.ignoresSafeArea())
+        .refreshProblem(items == nil ? nil : loadError)
         .overlay {
             if unsupported {
                 ContentUnavailableView("Photos needs a newer server", systemImage: "photo.on.rectangle",
@@ -88,8 +98,8 @@ private struct PhotosView: View {
         }
         .navigationTitle("Photos")
         .toolbar {
-            if !actions.selecting, items?.isEmpty == false {
-                ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() } }
+            if !actions.selecting {
+                ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() }.disabled(items?.isEmpty != false) }
             }
         }
         .refreshable { await load() }
@@ -148,6 +158,7 @@ private struct PhotosView: View {
             show(page.items, next: page.next)
             total = page.months.map { $0.reduce(0) { $0 + $1.count } } ?? total
             loadError = nil
+            moreError = nil
             unsupported = false
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
@@ -167,8 +178,10 @@ private struct PhotosView: View {
             guard cursor == next else { return } // reloaded meanwhile
             let known = Set((items ?? []).map(\.id))
             show((items ?? []) + page.items.filter { !known.contains($0.id) }, next: page.next)
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled { // scrolled away: it asks again when it is back
         } catch {
-            // The spinner stays; scrolling back to it tries again.
+            moreError = errorText(error)
         }
     }
 

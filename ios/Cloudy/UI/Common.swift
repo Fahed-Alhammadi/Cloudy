@@ -57,9 +57,12 @@ func formatItems(_ n: Int) -> String {
 
 // MARK: - File types
 
-/// Text files open in the built-in editor (the server keeps the old content as a version).
-func isText(_ n: FileNode) -> Bool {
-    if n.isDir || n.bytes > 2_000_000 { return false }
+/// Text files open in the built-in editor (the server keeps the old content as a version). Large ones only in the
+/// viewer, which says so.
+func isText(_ n: FileNode) -> Bool { n.bytes <= 2_000_000 && isTextType(n) }
+
+func isTextType(_ n: FileNode) -> Bool {
+    if n.isDir { return false }
     let mime = n.mime ?? ""
     if mime.hasPrefix("text/") { return true }
     let exts: Set = ["txt", "md", "markdown", "json", "xml", "yml", "yaml", "csv", "log", "ini", "conf", "cfg", "toml",
@@ -359,6 +362,7 @@ extension View {
                 let t = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !t.isEmpty { onSave(t) }
             }
+            .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) // an empty name did nothing, silently
         }
     }
 }
@@ -428,6 +432,23 @@ struct PasswordField: View {
 func attempt(_ message: Binding<String?>, _ work: @escaping () async throws -> Void) {
     Task {
         do { try await work() } catch is CancellationError {} catch { message.wrappedValue = errorText(error) }
+    }
+}
+
+extension View {
+    /// A line above a list whose last refresh failed: what is on screen is from before (`nil`: nothing to say).
+    func refreshProblem(_ message: String?) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            if let message {
+                Label("Not up to date: \(message)", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(Theme.warningOnSoft)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(CloudyColor.warningSoft, in: RoundedRectangle(cornerRadius: CloudyRadius.card, style: .continuous))
+                    .padding(.horizontal, 16).padding(.vertical, 4)
+                    .accessibilityElement(children: .combine)
+            }
+        }
     }
 }
 

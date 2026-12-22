@@ -86,13 +86,12 @@ private struct MoreView: View {
                 .cloudyRows()
             }
             Section {
-                if canUseAppLock {
-                    NavigationLink(value: Route.appLock) {
-                        LabeledContent {
-                            Text(appLock ? lockName : String(localized: "Off"))
-                        } label: {
-                            SettingsLabel("App Lock", icon: "lock.fill", color: Theme.TileColor.slate)
-                        }
+                // Also without a passcode on this device: its page then says what is missing.
+                NavigationLink(value: Route.appLock) {
+                    LabeledContent {
+                        Text(appLock ? lockName : String(localized: "Off"))
+                    } label: {
+                        SettingsLabel("App Lock", icon: "lock.fill", color: Theme.TileColor.slate)
                     }
                 }
                 NavigationLink(value: Route.appearance) {
@@ -159,27 +158,35 @@ struct AppLockView: View {
     @State private var turningOn = false
     /// Turning the lock on failed and Face ID is switched off for Cloudy in the Settings app.
     @State private var biometryDenied = false
+    /// A passcode (or Face ID / Touch ID) is set up on this device; read again when the app comes back to the front.
+    @State private var available = canUseAppLock
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         List {
             Section {
                 Toggle("App Lock", isOn: Binding(get: { appLock || turningOn }, set: setAppLock))
-                    .disabled(turningOn)
+                    .disabled(turningOn || (!available && !appLock)) // a lock that is on can always be turned off
+                if !available {
+                    Text("App Lock needs a passcode. Set one up in the Settings app first.")
+                        .font(.footnote).foregroundStyle(Theme.textMuted)
+                }
                 if biometryDenied {
-                    Text("Face ID is turned off for Cloudy, so App lock can't use it.")
+                    Text("Face ID is turned off for Cloudy, so App Lock can't use it.")
                         .font(.footnote).foregroundStyle(Theme.textMuted)
                     Button("Open Settings") {
                         if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) }
                     }
                 }
             } footer: {
-                Text("App lock asks for Face ID, Touch ID or your passcode when you return to Cloudy or share files to it. While it is on, Cloudy is not shown in the Files app.")
+                Text("App Lock asks for Face ID, Touch ID or your passcode when you return to Cloudy or share files to it. While it is on, the Files app still lists Cloudy but shows no files. Turn App Lock off to use Cloudy there.")
             }
             .cloudyRows()
         }
         .groupedBackground()
         .navigationTitle("App Lock")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: phase) { _, now in if now == .active { available = canUseAppLock } }
     }
 
     /// Turning the lock on asks for Face ID, Touch ID or the passcode right away (from the switch itself), so the
@@ -190,7 +197,7 @@ struct AppLockView: View {
         guard !turningOn else { return }
         turningOn = true
         Task {
-            let outcome = await AppLock.authenticate(reason: String(localized: "Turn on App lock"))
+            let outcome = await AppLock.authenticate(reason: String(localized: "Turn on App Lock"))
             if case .ok = outcome {
                 appLock = true
             } else {

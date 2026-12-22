@@ -302,7 +302,7 @@ final class API: @unchecked Sendable {
     }
 
     /// Sends a file as the body of a request made elsewhere (photo backup: `PUT /api/nodes/<folder>/files/<name>`,
-    /// the same request iOS sends by itself while the app is closed), streamed from disk. The answer comes with its
+    /// safe to send twice), streamed from disk. The answer comes with its
     /// status: 200 says the server already had the file, 201 that it stored it.
     func sendFile(_ request: URLRequest, file: URL) async throws -> (data: Data, status: Int) {
         let (data, res) = try await http.upload(for: request, fromFile: file)

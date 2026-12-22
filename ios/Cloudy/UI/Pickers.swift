@@ -78,14 +78,24 @@ private struct PickerFolder: View {
     @State private var error: String?
 
     var body: some View {
-        List(folders ?? []) { f in
-            NavigationLink(value: Crumb(id: f.id, name: f.name)) {
-                HStack(spacing: 12) {
-                    TypeTile(node: f, size: 32)
-                    Text(f.name).lineLimit(2)
+        List {
+            Section {
+                ForEach(folders ?? []) { f in
+                    let itself = excluding.contains(f.id)
+                    NavigationLink(value: Crumb(id: f.id, name: f.name)) {
+                        HStack(spacing: 12) {
+                            TypeTile(node: f, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.name).lineLimit(2)
+                                if itself { Text("Selected, so it can't be the destination").font(.footnote).foregroundStyle(Theme.textMuted) }
+                            }
+                        }
+                    }
+                    .disabled(itself)
                 }
+            } footer: {
+                if folders != nil { Text("Only your own folders are listed here, not those shared with you.") }
             }
-            .disabled(excluding.contains(f.id))
         }
         .overlay {
             if let error { ErrorState(message: error) { Task { await load() } } }
@@ -116,9 +126,14 @@ private struct PickerFolder: View {
     }
 }
 
-/// VisionKit document camera; returns a PDF of the scanned pages (nil when cancelled).
+/// How the document camera ended: a PDF of the scanned pages, Cancel, or a failure (which has to be said).
+enum ScanResult {
+    case pdf(URL), cancelled, failed(Error)
+}
+
+/// VisionKit document camera.
 struct DocumentScanner: UIViewControllerRepresentable {
-    let done: (URL?) -> Void
+    let done: (ScanResult) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(done: done) }
 
@@ -131,8 +146,8 @@ struct DocumentScanner: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: VNDocumentCameraViewController, context: Context) {}
 
     final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
-        let done: (URL?) -> Void
-        init(done: @escaping (URL?) -> Void) { self.done = done }
+        let done: (ScanResult) -> Void
+        init(done: @escaping (ScanResult) -> Void) { self.done = done }
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
             let url = FileCache.uploadCopyURL("Scan_\(fileStamp.string(from: Date())).pdf")
@@ -148,13 +163,13 @@ struct DocumentScanner: UIViewControllerRepresentable {
                         img.draw(in: CGRect(origin: .zero, size: size))
                     }
                 }
-                done(url)
+                done(.pdf(url))
             } catch {
-                done(nil)
+                done(.failed(error))
             }
         }
 
-        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { done(nil) }
-        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { done(nil) }
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { done(.cancelled) }
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { done(.failed(error)) }
     }
 }

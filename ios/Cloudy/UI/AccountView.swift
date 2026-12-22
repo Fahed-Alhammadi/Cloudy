@@ -232,11 +232,15 @@ struct DevicesView: View {
     @State private var loadError: String?
     @State private var error: String?
     @State private var revoking: AppPassword?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         List {
             Section {
                 ForEach(items ?? []) { p in
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
                     VStack(alignment: .leading, spacing: 3) {
                         // The badge sits next to the name, or under it when the two don't fit (long names, large text).
                         let badge = Text("This device").font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 2)
@@ -248,6 +252,17 @@ struct DevicesView: View {
                         if let d = parseDate(p.lastUsedAt) ?? parseDate(p.createdAt) {
                             Text("Last used \(d.formatted(date: .abbreviated, time: .shortened))").font(.footnote).foregroundStyle(.secondary)
                         }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // On the row itself, not only behind a swipe.
+                    if p.current != true {
+                        Button("Revoke") { revoking = p }
+                            .foregroundStyle(CloudyColor.dangerText)
+                            .buttonStyle(.borderless)
+                            .fixedSize()
+                            .frame(minHeight: 44)
+                            .accessibilityLabel(Text("Revoke \(isolated(p.name))"))
+                    }
                     }
                     .padding(.vertical, 2)
                     .swipeActions {
@@ -267,6 +282,7 @@ struct DevicesView: View {
             else if items == nil { ProgressView() }
         }
         .animation(.default, value: items?.map(\.id))
+        .refreshProblem(items == nil ? nil : loadError)
         .groupedBackground()
         .navigationTitle("Signed-in Devices")
         // Shown inside the Settings sheet, whose pages all have the small title.
@@ -288,6 +304,8 @@ struct DevicesView: View {
     }
 
     private func load() async {
-        do { items = try await API.shared.appPasswords(); loadError = nil } catch { loadError = errorText(error) }
+        do { items = try await API.shared.appPasswords(); loadError = nil } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch { loadError = errorText(error) }
     }
 }

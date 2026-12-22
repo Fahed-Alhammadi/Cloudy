@@ -6,7 +6,7 @@ description: How the Cloudy apps for Android, iPhone and desktop handle your inf
 
 # Privacy Policy
 
-Last updated: December 20, 2026
+Last updated: December 22, 2026
 
 This privacy policy explains how the **Cloudy** apps for Android (package `io.cloudy.app`), iPhone (bundle ID `io.cloudy.app`) and
 desktop computers (macOS, Windows and Linux, `io.cloudy.desktop`) handle your information.
@@ -53,8 +53,7 @@ The iPhone app works like the Android app above, with these differences:
 - **Photos and videos:** when you upload single items you pick them with the system photo picker, so the app only receives the
   items you select. The app reads your photo library only if you turn on **Photo backup** (More → Camera Backup): iOS then asks
   for access to all photos, and the app uploads your photos and videos, as original files, to the folder you chose on your server.
-  On iOS 27 and later iOS itself can send them while the app is closed; they go straight from your iPhone to your server and
-  nowhere else. The app keeps a list of what it has uploaded on the iPhone, so nothing is sent twice: it names photos by the
+  This happens while the app is open; they go straight from your iPhone to your server and nowhere else. The app keeps a list of what it has uploaded on the iPhone, so nothing is sent twice: it names photos by the
   identifiers your iPhone gives them and holds no pictures. Turning Photo backup off or signing out stops the uploads; the
   list is removed when another account signs in on this iPhone, when you delete your account in the app, or when you delete
   the app. If you save a file to Photos from the share sheet, iOS asks for permission to *add* to your library.
@@ -69,7 +68,8 @@ The iPhone app works like the Android app above, with these differences:
 - **Cloudy in the Files app:** while you are signed in, Cloudy appears under *Locations* in Apple's Files app (and in other apps'
   open and save dialogs). It shows the files on your server using the app's device token. Files you open there are downloaded to
   storage that iOS manages for the Files app and may remove when space is needed; files you save or change there are uploaded to
-  your server. Signing out, or turning on the app lock, removes the location and those copies from the iPhone.
+  your server. Signing out, or turning on App Lock, removes those copies from the iPhone. The Files app
+  then still lists Cloudy, but shows no files until you sign in or turn App Lock off.
 - **Local network:** iOS may ask to allow access to devices on your local network. This is only used to reach a Cloudy server at a local address.
 - **Permissions:** iOS asks for each permission only when you use the feature that needs it: local network when you sign in to a server
   at a local address, camera when you scan a document, photos when you turn on photo backup or save a picture to your library, Face ID
@@ -130,7 +130,7 @@ Your server operator may set up email so the server can send messages such as pa
 
 ## Keeping and deleting your information
 
-- **On your phone:** signing out removes the device token and revokes it on the server. Uninstalling the app (or, on Android, *Settings → Apps → Cloudy → Clear storage*) deletes everything the app stored on the phone, including offline copies.
+- **On your phone:** signing out removes the device token and revokes it on the server. Uninstalling the app (or, on Android, *Settings → Apps → Cloudy → Clear storage*) deletes everything the app stored on the phone, including offline copies. On an iPhone, iOS may keep the device token in its Keychain after the app is deleted: the app never uses it again and removes it when it is installed and opened again. To revoke it on the server too, sign out before deleting the app, or revoke the device under *Signed-in devices*.
 - **On your server:** you can delete your own files in the app or the web interface. Deleted files go to the trash first, and the server deletes them permanently after a retention period that the operator sets (30 days by default).
 
 ### Deleting your account

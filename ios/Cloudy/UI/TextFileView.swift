@@ -5,6 +5,13 @@ struct TextFileView: View {
     let node: FileNode
     /// False in a read-only share: the file is shown, not edited (Save would get a 403).
     var canEdit = true
+    /// What the server says about saving, once it has answered: a file opened from a folder that was showing its saved
+    /// copy came with `canEdit: false` and stayed "read-only" after the connection was back.
+    @State private var allowed: Bool?
+    private var editable: Bool { allowed ?? canEdit }
+    /// Whether the file may be renamed, moved or deleted: the owner, or someone with edit access to its folder. (Access to
+    /// the file alone lets its text be saved, not this.) Known once the server has answered.
+    @State private var changeable = false
     @Environment(\.dismiss) private var dismiss
     @State private var notedOpen = false
     @State private var text = ""
@@ -27,13 +34,13 @@ struct TextFileView: View {
 
     var body: some View {
         Group {
-            if saved != nil && (readOnly || !canEdit || offlineCopy) {
+            if saved != nil && (readOnly || !editable || offlineCopy) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Group {
                             if offlineCopy {
                                 Label("Offline: showing the saved copy", systemImage: "wifi.slash")
-                            } else if !canEdit {
+                            } else if !editable {
                                 Label("Shared with you as read-only", systemImage: "lock")
                             } else {
                                 Label("This file isn't UTF-8 text, so it can only be viewed here.", systemImage: "lock")
@@ -76,7 +83,7 @@ struct TextFileView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.bold() }
             } else {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu { actions.menu(for: node) } label: { Label("Actions", systemImage: "ellipsis") }
+                    Menu { actions.menu(for: node, inEditor: true) } label: { Label("Actions", systemImage: "ellipsis") }
                 }
             }
         }
@@ -93,8 +100,9 @@ struct TextFileView: View {
         .task {
             // No rename, move or delete in a read-only share, nor while the saved copy is showing (set again when
             // this screen comes back from one of its sheets).
-            let modify = canEdit && !offlineCopy
+            let modify = changeable && !offlineCopy
             actions.canModify = { _ in modify }
+            actions.offline = offlineCopy
             // Deleted from its own menu: the file is in the trash now, so leave the editor.
             actions.changed = { if actions.gone.contains(node.id) { dismiss() } }
             // Once per opening (this task runs again after each sheet): the file goes to the top of Recent.
@@ -118,16 +126,23 @@ struct TextFileView: View {
         do {
             // Read before the text (the listing this screen came from may be old): if the file changes between the
             // two requests, Save asks; the other order would overwrite that change.
-            let current = (try? await API.shared.node(node.id))?.node.etag
+            let listing = try? await API.shared.node(node.id)
+            let current = listing?.node.etag
             let (t, utf8) = try await API.shared.downloadText(node.id)
             etag = current ?? node.etag
             text = t
             saved = t
             readOnly = !utf8
-            if offlineCopy {
-                offlineCopy = false
-                actions.canModify = { _ in canEdit }
+            offlineCopy = false
+            if let listing { allowed = listing.canEdit }
+            actions.offline = false
+            loadError = nil
+            var modify = listing?.perm == "owner"
+            if let listing, !modify, listing.canEdit, let folder = listing.node.parentId {
+                modify = (try? await API.shared.node(folder))?.canEdit == true
             }
+            changeable = modify
+            actions.canModify = { _ in modify }
             loadError = nil
         } catch {
             // No connection: a file kept offline opens from its saved copy, to read.
@@ -138,6 +153,7 @@ struct TextFileView: View {
                 readOnly = !kept.utf8
                 offlineCopy = true
                 actions.canModify = { _ in false } // nor while the saved copy is showing
+                actions.offline = true
                 loadError = nil
             } else {
                 loadError = actionErrorText(error) // a file deleted meanwhile: says so, and the list it came from reloads

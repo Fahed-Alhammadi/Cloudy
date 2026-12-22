@@ -19,8 +19,8 @@ struct User: Codable, Hashable {
     var avatar: String?
     /// Many small files in one request (`POST /api/uploads/batch`, server 2.3+, `/api/me` only); nil: one upload per file.
     var uploadBatch: UploadBatch?
-    /// A file in one request that is safe to send twice (`PUT /api/nodes/{folder}/files/{name}`, `/api/me` only): what
-    /// iOS needs to upload photos while the app is closed. Nil: a server without it.
+    /// A file in one request that is safe to send twice (`PUT /api/nodes/{folder}/files/{name}`, `/api/me` only): used by
+    /// Camera Backup. Nil: a server without it.
     var uploadFile: Bool?
     /// The administrator's rules for public links (`/api/me` only, server 2.6+); nil: a server without them.
     var sharing: SharingRules?

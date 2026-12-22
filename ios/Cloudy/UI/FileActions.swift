@@ -33,9 +33,23 @@ final class FileActions {
     var leaving: FileNode?
     /// Counted up by an empty folder's "Add Files": the "+" opens its sheet.
     var wantsAdd = 0
-    /// Whether the user may rename, move or delete a file here (edit on its folder); the screen sets it. Read-only
-    /// shares only offer the other actions, the same as on the web and Android.
+    /// Whether the user may rename, move or delete a file here (edit on its folder); the screen sets it. Without
+    /// it the menus show those three dimmed, with the reason (they never just go missing: App Review 2.5.19).
     var canModify: (FileNode) -> Bool = { _ in true }
+    /// The screen shows a saved copy (no connection): the reason nothing can be changed here.
+    var offline = false
+    /// Files shown as last seen while others on the screen came from the server (Available Offline).
+    var lastSeen = Set<Int64>()
+    /// The screen is the file's own folder. Elsewhere (Home, Search, Favorites…) others' files can't be changed even
+    /// with edit access: their folder is the place for that.
+    var inFolder = false
+    /// Why rename, move and delete are dimmed for this file, said in the menus next to them.
+    func cannotModify(_ node: FileNode) -> LocalizedStringKey {
+        if offline || lastSeen.contains(node.id) { return "Not possible while offline" }
+        // Shared directly: its folder is the owner's and out of reach.
+        if node.shareId != nil { return "Only the owner can move, rename or delete this" }
+        return inFolder ? "Needs edit access to this folder" : "Only from its folder, with edit access"
+    }
     /// The Favorites list sets this: a file whose star is removed leaves the list in the same step.
     var unstarredLeave = false
     /// Multi-select: started from a file's menu ("Select"); taps then tick files.
@@ -162,10 +176,11 @@ final class FileActions {
         endSelection()
         Task {
             var failed = 0
+            var reason = ""
             for n in nodes {
-                do { try await work(n) } catch { failed += 1 }
+                do { try await work(n) } catch { failed += 1; reason = actionErrorText(error) }
             }
-            if failed > 0 { self.error = String(localized: "\(failed) failed") }
+            if failed > 0 { self.error = nodes.count == 1 ? reason : String(localized: "\(failed) failed: \(reason)") }
             if let counting, failed < nodes.count { self[keyPath: counting] += 1 }
             await changed()
         }
@@ -183,15 +198,16 @@ final class FileActions {
         withAnimation { gone.formUnion(ids) }
         Task {
             var failed = Set<Int64>()
+            var reason = ""
             for n in nodes {
-                do { try await API.shared.delete(n.id) } catch { failed.insert(n.id) }
+                do { try await API.shared.delete(n.id) } catch { failed.insert(n.id); reason = actionErrorText(error) }
             }
             if !failed.isEmpty {
                 withAnimation { gone.subtract(failed) }
                 if nodes.count == 1, let n = nodes.first {
-                    self.error = String(localized: "\"\(isolated(n.name))\" could not be moved to the trash.")
+                    self.error = String(localized: "\"\(isolated(n.name))\" could not be moved to the trash.") + " " + reason
                 } else {
-                    self.error = String(localized: "\(failed.count) failed")
+                    self.error = String(localized: "\(failed.count) failed: \(reason)")
                 }
             }
             if failed.count < nodes.count { removed += 1 }
@@ -213,15 +229,16 @@ final class FileActions {
         withAnimation { outOfRecent.formUnion(ids) }
         Task {
             var failed = Set<Int64>()
+            var reason = ""
             for n in nodes {
-                do { try await API.shared.removeRecent(n.id) } catch { failed.insert(n.id) }
+                do { try await API.shared.removeRecent(n.id) } catch { failed.insert(n.id); reason = actionErrorText(error) }
             }
             if !failed.isEmpty {
                 withAnimation { outOfRecent.subtract(failed) }
                 if nodes.count == 1, let n = nodes.first {
-                    self.error = String(localized: "\"\(isolated(n.name))\" could not be removed from Recent.")
+                    self.error = String(localized: "\"\(isolated(n.name))\" could not be removed from Recent.") + " " + reason
                 } else {
-                    self.error = String(localized: "\(failed.count) failed")
+                    self.error = String(localized: "\(failed.count) failed: \(reason)")
                 }
             }
             // Forgotten here only when a list asked for after the server's answer arrives (see `confirmed`): a reload
@@ -251,8 +268,9 @@ final class FileActions {
 
     /// Adds or removes the file's star. In the Favorites list a file that loses its star leaves at once (`gone`), before
     /// the server answers; it comes back if the server refused.
+    /// `refused`: called when it did not work (the viewer puts its own star back).
     @MainActor
-    func setFavorite(_ node: FileNode, _ on: Bool) {
+    func setFavorite(_ node: FileNode, _ on: Bool, refused: @escaping () -> Void = {}) {
         let leaves = unstarredLeave && !on
         if leaves { withAnimation { _ = gone.insert(node.id) } }
         Task {
@@ -261,6 +279,7 @@ final class FileActions {
                 if on { starred += 1 }
             } catch {
                 self.error = actionErrorText(error)
+                refused()
                 if leaves { withAnimation { _ = gone.remove(node.id) } }
                 return
             }
@@ -292,23 +311,26 @@ final class FileActions {
     func isOwner(_ node: FileNode) -> Bool { node.owner == nil || node.owner == Session.shared.user?.id }
 
     /// The row's ⋯ menu and long-press menu: the same labels, order and groups as the viewer's actions sheet
-    /// (`FileActionsSheet`), with Select and Open first.
+    /// (`FileActionsSheet`), with Select and Open first. What the person can't do stays listed, dimmed, under the
+    /// reason; `inEditor`: the text editor's menu, where there is nothing to select or open; `explain: false` leaves it out (VoiceOver's list of actions, which can't show why: "⋯" does).
     @MainActor @ViewBuilder
-    func menu(for node: FileNode, recent: Bool = false) -> some View {
+    func menu(for node: FileNode, recent: Bool = false, explain: Bool = true, inEditor: Bool = false) -> some View {
         let modify = canModify(node)
         let leave = node.shareId != nil && node.shareType == "user"
-        Section {
-            Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
-            if !node.isDir {
-                Button { self.open(node) } label: { Label("Open", systemImage: "eye") }
+        if !inEditor {
+            Section {
+                Button { self.select(node) } label: { Label("Select", systemImage: "checkmark.circle") }
+                if !node.isDir {
+                    Button { self.open(node) } label: { Label("Open", systemImage: "eye") }
+                }
             }
         }
         Section {
-            if isOwner(node) {
-                Button { self.sharing = node } label: { Label("Share Link", systemImage: "link") }
-                Button { self.sharing = node } label: { Label("Manage Access", systemImage: "person.badge.plus") }
-            }
+            if isOwner(node) { self.sharingItems(node) }
             Button { self.export(node) } label: { Label("Send a Copy", systemImage: "square.and.arrow.up") }
+        }
+        if explain && !isOwner(node) {
+            Section("Only the owner can share this") { self.sharingItems(node).disabled(true) }
         }
         Section {
             if Offline.shared.isPinned(node.id) {
@@ -320,15 +342,13 @@ final class FileActions {
                 node.isFavorite ? Label("Remove from Favorites", systemImage: "star.slash") : Label("Add to Favorites", systemImage: "star")
             }
             // Shown from Recent: out of Recent only, nothing happens to the file.
-            if recent && canRemoveRecent {
-                Button { self.removeFromRecent([node]) } label: { Label("Remove from Recent", systemImage: "clock.badge.xmark") }
-            }
+            if recent && canRemoveRecent { self.recentItem(node) }
+        }
+        if explain && recent && !canRemoveRecent {
+            Section("Needs Cloudy server 2.13 or later") { self.recentItem(node).disabled(true) }
         }
         Section {
-            if modify {
-                Button { self.renameText = node.name; self.renaming = node } label: { Label("Rename", systemImage: "pencil") }
-                Button { self.transferring = Transfer(nodes: [node], copy: false) } label: { Label("Move", systemImage: "folder") }
-            }
+            if modify { self.changeItems(node) }
             Button { self.transferring = Transfer(nodes: [node], copy: true) } label: { Label("Copy", systemImage: "doc.on.doc") }
         }
         if leave || modify {
@@ -336,11 +356,44 @@ final class FileActions {
                 if leave {
                     Button(role: .destructive) { self.leaving = node } label: { Label("Leave Share", systemImage: "rectangle.portrait.and.arrow.right") }
                 }
-                if modify {
-                    Button(role: .destructive) { self.trash([node]) } label: { Label("Delete", systemImage: "trash") }
-                }
+                if modify { self.deleteItem(node) }
             }
         }
+        if explain && node.shareId != nil && node.shareType == "group" {
+            Section("Shared with a group you're in") {
+                Button(role: .destructive) {} label: { Label("Leave Share", systemImage: "rectangle.portrait.and.arrow.right") }
+            }
+            .disabled(true)
+        }
+        if explain && !modify {
+            Section(cannotModify(node)) {
+                self.changeItems(node)
+                self.deleteItem(node)
+            }
+            .disabled(true)
+        }
+    }
+
+    @MainActor @ViewBuilder
+    private func sharingItems(_ node: FileNode) -> some View {
+        Button { self.sharing = node } label: { Label("Share Link", systemImage: "link") }
+        Button { self.sharing = node } label: { Label("Manage Access", systemImage: "person.badge.plus") }
+    }
+
+    @MainActor
+    private func recentItem(_ node: FileNode) -> some View {
+        Button { self.removeFromRecent([node]) } label: { Label("Remove from Recent", systemImage: "clock.badge.xmark") }
+    }
+
+    @MainActor @ViewBuilder
+    private func changeItems(_ node: FileNode) -> some View {
+        Button { self.renameText = node.name; self.renaming = node } label: { Label("Rename", systemImage: "pencil") }
+        Button { self.transferring = Transfer(nodes: [node], copy: false) } label: { Label("Move", systemImage: "folder") }
+    }
+
+    @MainActor
+    private func deleteItem(_ node: FileNode) -> some View {
+        Button(role: .destructive) { self.trash([node]) } label: { Label("Delete", systemImage: "trash") }
     }
 }
 
@@ -399,7 +452,8 @@ private struct FileActionsModifier: ViewModifier {
                 }
                 .animation(.snappy(duration: 0.25), value: actions.downloading?.id)
             }
-            .errorAlert($actions.error)
+            // While the viewer covers this screen the message is the viewer's to show (`PreviewView`).
+            .errorAlert(Binding(get: { actions.previewing == nil ? actions.error : nil }, set: { actions.error = $0 }))
             .sensoryFeedback(.success, trigger: actions.removed)
             .sensoryFeedback(.impact(weight: .light), trigger: actions.starred)
     }
@@ -471,6 +525,31 @@ private struct SelectionBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        VStack(spacing: 8) {
+            // What the bar's buttons will leave out, said before they are used.
+            if !notes.isEmpty {
+                VStack(spacing: 2) { ForEach(notes, id: \.self) { Text($0) } }
+                    .font(.footnote).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cell).shadow(color: .black.opacity(0.10), radius: 8, y: 2))
+                    .padding(.horizontal, 16)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // like the bar under it
+            }
+            bar
+        }
+    }
+
+    private var notes: [String] {
+        guard !chosen.isEmpty else { return [] }
+        var lines: [String] = []
+        let kept = chosen.count - modifiable.count
+        if kept == chosen.count { lines.append(String(localized: "You can't move or delete these here.")) }
+        else if kept > 0 { lines.append(String(localized: "\(kept) of \(chosen.count) can't be moved or deleted here.")) }
+        if chosen.contains(where: \.isDir) { lines.append(String(localized: "Send leaves folders out.")) }
+        return lines
+    }
+
+    private var bar: some View {
         HStack(spacing: 0) {
             item("Send", "square.and.arrow.up", enabled: chosen.contains { !$0.isDir }) { actions.exportMany(chosen) }
             item("Move", "folder", enabled: !modifiable.isEmpty) {
@@ -581,7 +660,7 @@ struct FileRow: View {
                     HStack(spacing: 2) {
                         NodeRow(node: node, subtitle: subtitle, person: person)
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityActions { actions.menu(for: node, recent: recentList) }
+                            .accessibilityActions { actions.menu(for: node, recent: recentList, explain: false) }
                         ActionsButton(node: node, actions: actions, recent: recentList)
                     }
                 }
@@ -593,7 +672,7 @@ struct FileRow: View {
                         NodeRow(node: node, subtitle: subtitle, person: person)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityActions { actions.menu(for: node, recent: recentList) }
+                    .accessibilityActions { actions.menu(for: node, recent: recentList, explain: false) }
                     ActionsButton(node: node, actions: actions, recent: recentList)
                 }
             }
@@ -682,7 +761,7 @@ struct FileTile: View {
                                             node.sharedByMe ? String(localized: "Shared") : nil,
                                             Offline.shared.isPinned(node.id) ? String(localized: "Available offline") : nil]
             .compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityActions { if !actions.selecting { actions.menu(for: node) } }
+        .accessibilityActions { if !actions.selecting { actions.menu(for: node, explain: false) } }
         .animation(.snappy(duration: 0.2), value: isSelected)
         .task(id: "\(node.etag ?? "")|\(serverThumbs)") {
             guard Thumbnails.supports(node, server: serverThumbs) else { return }

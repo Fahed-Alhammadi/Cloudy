@@ -180,6 +180,7 @@ private struct KeychainWaitView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.grouped)
         .task {
+            session.retryKeychain() // at once: after a reinstall this goes straight to the sign-in screen
             var tries = 0
             while session.waitingForKeychain {
                 try? await Task.sleep(for: .seconds(1))

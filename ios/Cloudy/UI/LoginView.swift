@@ -18,6 +18,10 @@ struct LoginView: View {
     /// "Sign In with a Passkey" is running (the server's sign-in page is open): the rest of the form waits.
     @State private var passkeyBusy = false
     @State private var passkey = PasskeySignIn()
+    /// "Forgot Password?" is asking the server what it can do.
+    @State private var askingReset = false
+    /// Counts sign-in attempts, so a late answer to "Forgot Password?" knows it was overtaken.
+    @State private var attempts = 0
     @FocusState private var focus: Field?
 
     private enum Field { case server, user, password, code }
@@ -53,8 +57,9 @@ struct LoginView: View {
                     }
                     if needsCode {
                         field("Code") {
-                            TextField("Two-factor code", text: $code, prompt: Text("6 digits"))
-                                .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                            TextField("Two-factor code", text: $code, prompt: Text("6 digits or a recovery code"))
+                                .keyboardType(.asciiCapable).textContentType(.oneTimeCode)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .focused($focus, equals: .code)
                         }
                     }
@@ -89,7 +94,8 @@ struct LoginView: View {
                         .allowsHitTesting(!busy)
                         .accessibilityValue(busy ? Text("Connecting") : Text(verbatim: ""))
                         // The second way in: the server's own sign-in page with the passkey of that address.
-                        if hasServer {
+                        // Always there, waiting for an address like Connect does (it used to appear only once one was typed).
+                        Group {
                             orDivider
                             Button(action: passkeySignIn) {
                                 Label("Sign In with a Passkey", systemImage: "person.badge.key")
@@ -98,23 +104,21 @@ struct LoginView: View {
                                     .overlay { if passkeyBusy { ProgressView() } }
                             }
                             .buttonStyle(.bordered).controlSize(.large).tint(.solidAccent)
-                            .disabled(busy)
+                            .disabled(busy || !hasServer)
+                            .opacity(hasServer ? 1 : 0.5) // the tint alone hardly looks off
                             .allowsHitTesting(!passkeyBusy)
                             .accessibilityValue(passkeyBusy ? Text("Signing in") : Text(verbatim: ""))
-                            .transition(.opacity)
                         }
                     }
-                    .animation(.default, value: hasServer)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 } footer: {
                     VStack(spacing: 18) {
                         Link("Don't have a server yet?", destination: installURL).font(.body)
                         HStack(spacing: 6) {
-                            Button("Forgot Password?") {
-                                if let u = URL(string: normalized(server) + "/#/forgot") { openURL(u) }
-                            }
-                            .disabled(server.isEmpty)
+                            Button("Forgot Password?", action: forgotPassword)
+                                .disabled(!hasServer || busy || askingReset)
+                            if askingReset { ProgressView().controlSize(.mini) }
                             Text(verbatim: "·").foregroundStyle(Theme.textSubtle).accessibilityHidden(true)
                             Link("Privacy Policy", destination: privacyPolicyURL)
                         }
@@ -177,6 +181,7 @@ struct LoginView: View {
         let address = normalized(server)
         server = address
         busy = true
+        attempts += 1
         error = nil
         networkDenied = false
         Task {
@@ -198,6 +203,37 @@ struct LoginView: View {
                 self.error = errorText(error)
             }
             busy = false
+        }
+    }
+
+    /// The server's own "forgot password" page, when that server can send the email; else what to do instead (the page
+    /// would take the name and nothing would ever arrive).
+    private func forgotPassword() {
+        guard !busy, !passkeyBusy, !askingReset else { return }
+        let address = normalized(server)
+        error = nil
+        networkDenied = false
+        askingReset = true
+        let attempt = attempts
+        Task {
+            defer { askingReset = false }
+            // Another address typed, or a sign-in started, while the server was thinking: its answer no longer matters.
+            var stale: Bool { normalized(server) != address || attempts != attempt }
+            guard await localNetworkAllowed(address) else { return }
+            do {
+                let options = try await retryingConnection { try await API.shared.authOptions(server: address) }
+                if stale { return }
+                if options.passwordReset == false {
+                    error = String(localized: "This server doesn't send emails, so it can't reset passwords. Ask your administrator for a new one.")
+                    return
+                }
+            } catch let e as APIError where e.status == 404 { // an older server that doesn't say: its page knows
+            } catch {
+                if !stale { self.error = errorText(error) }
+                return
+            }
+            // The old form of the address: servers before 1.18 know only this one, newer ones turn it into /forgot.
+            if !stale, let u = URL(string: address + "/#/forgot") { openURL(u) }
         }
     }
 
@@ -245,6 +281,7 @@ struct LoginView: View {
         }
         #endif
         passkeyBusy = true
+        attempts += 1
         Task {
             defer { passkeyBusy = false }
             guard await localNetworkAllowed(address) else { return }

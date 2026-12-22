@@ -89,17 +89,22 @@ struct NodeListView: View {
             else if shown.isEmpty { ContentUnavailableView(emptyText, systemImage: icon, description: Text(emptyHint)) }
         }
         .plainBackground()
+        .refreshProblem(nodes == nil ? nil : loadError)
         .navigationTitle(title)
         .toolbar {
             // Shared has no "Select" in the bar (board 06): a file's menu starts multi-select there, as everywhere.
-            if !actions.selecting && !shown.isEmpty && kind != .shared {
-                ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() } }
+            if !actions.selecting && kind != .shared {
+                ToolbarItem(placement: .topBarTrailing) { Button("Select") { actions.startSelecting() }.disabled(shown.isEmpty) }
             }
             // Recent: Clear Recent empties the list and leaves every file where it is (server 2.13+).
-            if !actions.selecting && !shown.isEmpty && kind == .recent && actions.canRemoveRecent {
+            if !actions.selecting && kind == .recent {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button(role: .destructive) { askingClear = true } label: { Label("Clear Recent", systemImage: "clock.badge.xmark") }
+                        if actions.canRemoveRecent {
+                            clearRecent.disabled(shown.isEmpty)
+                        } else {
+                            Section("Needs Cloudy server 2.13 or later") { clearRecent.disabled(true) }
+                        }
                     } label: { Label("More", systemImage: "ellipsis.circle") }
                 }
             }
@@ -127,6 +132,10 @@ struct NodeListView: View {
         .fileActions(actions)
         .selectionMode(actions, items: shown, canModify: actions.canModify)
         .onChange(of: actions.selecting) { _, on in selecting.wrappedValue = on }
+    }
+
+    private var clearRecent: some View {
+        Button(role: .destructive) { askingClear = true } label: { Label("Clear Recent", systemImage: "clock.badge.xmark") }
     }
 
     /// Files moved to the trash leave at once (`actions.gone`), before the server answers.
@@ -267,7 +276,7 @@ struct OutgoingView: View {
             else if isEmpty {
                 if links {
                     ContentUnavailableView("No links yet", systemImage: "link",
-                                           description: Text("Make a link from a file's ⋯ menu → Share to see it here."))
+                                           description: Text("Make a link from a file's ⋯ menu → Share Link to see it here."))
                 } else {
                     ContentUnavailableView("You haven't shared anything yet", systemImage: "person.2",
                                            description: Text("Share a file or folder from its ⋯ menu to see it here."))
@@ -276,6 +285,17 @@ struct OutgoingView: View {
         }
         .plainBackground()
         .animation(.default, value: shares?.map(\.id))
+        .refreshProblem(shares == nil ? nil : loadError)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if links, !isEmpty, Session.shared.user?.sharing?.publicLinks == false {
+                Label("Public links are turned off on this server, so these links don't work right now.", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(Theme.warningOnSoft)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(CloudyColor.warningSoft, in: RoundedRectangle(cornerRadius: CloudyRadius.card, style: .continuous))
+                    .padding(.horizontal, 16).padding(.vertical, 4)
+            }
+        }
         .navigationTitle("Shared")
         .refreshable { await load() }
         .task {
@@ -438,6 +458,7 @@ struct OutgoingView: View {
             if me == Session.shared.user?.id { ListMemory.shares = shares } // not kept for the next account
             loadError = nil
         } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
         } catch {
             loadError = errorText(error)
         }
@@ -464,7 +485,16 @@ struct TrashView: View {
     var body: some View {
         List(items ?? []) { item in
             let node = FileNode(id: item.id, name: item.name, isDir: item.isDir, size: item.size, mime: item.mime)
-            NodeRow(node: node, subtitle: [item.originalPath, formatDate(parseDate(item.deletedAt))].compactMap { $0 }.joined(separator: " · "))
+            HStack(spacing: 2) {
+                NodeRow(node: node, subtitle: [item.originalPath, formatDate(parseDate(item.deletedAt))].compactMap { $0 }.joined(separator: " · "))
+                // Restore and Delete forever were only a swipe or a long press away: "⋯" shows them, as in every list.
+                Menu { rowActions(item) } label: {
+                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Theme.textMuted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("Actions for \(isolated(item.name))"))
+            }
                 .swipeActions(edge: .leading) {
                     Button { act { try await API.shared.restore(item.id) } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
                         .tint(.green)
@@ -475,10 +505,7 @@ struct TrashView: View {
                     Button { purging = item } label: { Label("Delete forever", systemImage: "trash") }
                         .tint(.red)
                 }
-                .contextMenu {
-                    Button { act { try await API.shared.restore(item.id) } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
-                    Button(role: .destructive) { purging = item } label: { Label("Delete forever", systemImage: "trash") }
-                }
+                .contextMenu { rowActions(item) }
                 .cloudyRows()
         }
         .overlay {
@@ -490,6 +517,7 @@ struct TrashView: View {
         }
         .groupedBackground()
         .animation(.default, value: items?.map(\.id))
+        .refreshProblem(items == nil ? nil : loadError)
         .sensoryFeedback(.success, trigger: removed)
         .navigationTitle("Deleted Files")
         // Shown inside the Settings sheet, whose pages all have the small title.
@@ -509,6 +537,12 @@ struct TrashView: View {
         .errorAlert($error)
     }
 
+    @ViewBuilder
+    private func rowActions(_ item: TrashItem) -> some View {
+        Button { act { try await API.shared.restore(item.id) } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
+        Button(role: .destructive) { purging = item } label: { Label("Delete forever", systemImage: "trash") }
+    }
+
     /// How long the server keeps deleted files, in Android's words (`/api/me` says so; without it, no note).
     private var note: String? {
         guard let days = session.user?.trashDays, days > 0 else { return nil }
@@ -523,7 +557,9 @@ struct TrashView: View {
     }
 
     private func load() async {
-        do { items = try await API.shared.trash(); loadError = nil } catch { loadError = errorText(error) }
+        do { items = try await API.shared.trash(); loadError = nil } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch { loadError = errorText(error) }
     }
 }
 
@@ -556,7 +592,7 @@ struct OfflineView: View {
                 .accessibilityElement(children: .combine)
                 .selectionDisabled()
             } footer: {
-                Text("Files open without a connection.")
+                Text("Files open without a connection. Cloudy updates the copies by itself, not on mobile data.")
             }
             .cloudyRows()
             if !shown.isEmpty {
@@ -654,6 +690,7 @@ struct OfflineView: View {
         // (a closure gets the state's first values while rows are drawn).
         let me = Session.shared.user?.id
         actions.canModify = { $0.owner == me && !kept.contains($0.id) }
+        actions.lastSeen = kept
         withAnimation(nodes == nil ? nil : .default) {
             nodes = FolderOrder(by: .name, descending: false).sorted(fresh)
         }

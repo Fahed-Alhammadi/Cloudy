@@ -9,12 +9,11 @@ private let log = Logger(subsystem: "io.cloudy.app", category: "backup")
 /// Settings → Photo backup: uploads the photos and videos of this iPhone to a folder on the server ("Camera Uploads"),
 /// the same feature with the same switches as the Android app's (`work/Workers.kt`).
 ///
-/// Two things upload, and they share what they know (`BackupStore`: the settings and a ledger with a line per file):
-/// - this class, while Cloudy is open: when backup is switched on, on "Back up now", and when the app comes to the
-///   front (at most every 15 minutes). It works on every iOS version and with every server.
-/// - the `CloudyBackup` extension, while Cloudy is closed (iOS 27 and later, servers that take a file in one request):
-///   switched on and off from here (`applySystem`). Whatever the system fails to send is uploaded here.
-/// The server never stores the same bytes twice under a photo's name, so a file both of them send arrives once.
+/// It uploads while Cloudy is open: when backup is switched on, on "Back up now", and when the app comes to the front
+/// (at most every 15 minutes). What it knows is kept in `BackupStore`: the settings and a ledger with a line per file.
+/// (iOS 1.24 to 1.30 also had PhotoKit's background upload extension. Removed 2026-12-22: iOS checks its uploads
+/// against one address written into the app, and every Cloudy user has their own server.)
+/// The server never stores the same bytes twice under a photo's name, so a file sent twice arrives once.
 ///
 /// What the page shows is read and changed on the main thread; a run works off it, on a copy of the settings.
 @Observable
@@ -42,10 +41,6 @@ final class Backup: @unchecked Sendable {
     private(set) var waitingForWifi = false
     private(set) var counts: Counts?
     private(set) var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    /// iOS uploads new photos while Cloudy is closed (the extension is switched on).
-    private(set) var background = false
-    /// Switching the extension on was refused by iOS (always in the Simulator).
-    private(set) var backgroundRefused = false
 
     /// The settings were read (they can't be before the iPhone's first unlock); nothing is saved over them until then.
     @ObservationIgnored private var loaded = false
@@ -57,8 +52,6 @@ final class Backup: @unchecked Sendable {
     /// Counted up when everything is removed (sign-out): a run that began before it writes nothing afterwards.
     @ObservationIgnored private var epoch = 0
     private let epochLock = NSLock()
-    /// Switching the extension on and off, one after the other and off the main thread.
-    private let system = DispatchQueue(label: "io.cloudy.app.backup.system", qos: .utility)
 
     private init() { load() }
 
@@ -94,8 +87,8 @@ final class Backup: @unchecked Sendable {
     private static func address(_ server: String) -> String { sameServer(server) }
 
     /// Called when an account signs in and whenever its details arrive. A backup set up by another account (or for
-    /// another server) goes, before the new sign-in is stored where the extension reads it. What `/api/me` says the
-    /// server can do is noted for the extension.
+    /// another server) goes, before the new sign-in is stored. What `/api/me` says the
+    /// server can do is noted for the runs.
     @MainActor
     func signedIn(server: String, user: User) {
         guard !user.id.isEmpty else { return }
@@ -108,10 +101,9 @@ final class Backup: @unchecked Sendable {
             $0.uploadFile = Backup.takesFiles(user)
             $0.oneRequest = Backup.oneRequest(user)
         }
-        applySystem()
     }
 
-    /// Removes the settings and the ledger and switches the extension off: another account signing in, the account
+    /// Removes the settings and the ledger: another account signing in, the account
     /// deleted. Signing out keeps them (`signedOut`).
     @MainActor
     func clearAll() {
@@ -127,15 +119,14 @@ final class Backup: @unchecked Sendable {
         counts = nil
         BackupStore.clear()
         loaded = true
-        applySystem(cancelJobs: true)
     }
 
-    /// Signed out: nothing is uploaded any more, here or by iOS, and the uploads iOS has in hand are withdrawn.
+    /// Signed out: nothing is uploaded any more.
     /// `byUser`: the user's own "Sign out" also switches backup off; a sign-out forced by the server (it answered
     /// 401) leaves it set up for when the same account signs in again.
     /// The list of what was uploaded is kept either way (it names photos of this iPhone, nothing of the account's):
-    /// without it, switching backup on again would have iOS send the whole library once more just to hear that
-    /// the server has it. It goes when another account signs in (`signedIn`) or the account is deleted.
+    /// without it, switching backup on again would send the whole library once more just to hear that the
+    /// server has it. It goes when another account signs in (`signedIn`) or the account is deleted.
     @MainActor
     func signedOut(byUser: Bool = false) {
         next = nil
@@ -143,7 +134,6 @@ final class Backup: @unchecked Sendable {
         wifiWatch?.cancel()
         waitingForWifi = false
         if byUser { change { $0.enabled = false } }
-        applySystem(cancelJobs: true, signedOut: true)
     }
 
     /// Reads again what the Settings app says about access to the photo library (the page opened, or the app is back
@@ -154,7 +144,6 @@ final class Backup: @unchecked Sendable {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status != access {
             access = status
-            applySystem()
         }
         unasked()
         refreshCounts()
@@ -181,8 +170,7 @@ final class Backup: @unchecked Sendable {
 
     /// The largest file this app sends in one request while it is open; larger ones go up in chunks, as everywhere
     /// in the app (a chunk that fails is sent again, not the whole video). `/api/me` tells the size of a chunk as the
-    /// size of a batch of small files (a chunk less its list of names). The extension has no such limit: the system
-    /// sends every file whole, and the server takes any length.
+    /// size of a batch of small files (a chunk less its list of names).
     private static func oneRequest(_ user: User?) -> Int64 { user?.uploadBatch?.bytes ?? 0 }
 
     // MARK: - The page's switches
@@ -210,7 +198,6 @@ final class Backup: @unchecked Sendable {
             $0.uploadFile = Backup.takesFiles(user)
             $0.oneRequest = Backup.oneRequest(user)
         }
-        applySystem()
         run(asked: true)
         return true
     }
@@ -222,13 +209,11 @@ final class Backup: @unchecked Sendable {
         task?.cancel()
         wifiWatch?.cancel()
         waitingForWifi = false
-        applySystem()
     }
 
     @MainActor
     func setWifiOnly(_ on: Bool) {
         change { $0.wifiOnly = on }
-        applySystem()
         if on { restart() } else if waitingForWifi { run(asked: false) }
     }
 
@@ -255,69 +240,6 @@ final class Backup: @unchecked Sendable {
         task?.cancel()
     }
 
-    // MARK: - Uploads while Cloudy is closed
-
-    /// Switches the `CloudyBackup` extension on when backup is on, the account is signed in, Cloudy may read all
-    /// photos and the server takes a file in one request; off otherwise. iOS 27 and later. `cancelJobs`: uploads iOS
-    /// still has in hand are withdrawn too (they carry the sign-in of the account that is leaving).
-    @MainActor
-    private func applySystem(cancelJobs: Bool = false, signedOut: Bool = false) {
-        guard #available(iOS 27, *) else { return }
-        // `signedOut`: the sign-in is being removed right now (`Session` still shows it).
-        let want = settings.enabled && settings.folderId != nil && !signedOut && current != nil
-            && current == settings.account && settings.uploadFile
-        let wifiOnly = settings.wifiOnly
-        system.async { [self] in
-            // Not before the user was asked for the photo library (nothing here may bring up that question).
-            let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            guard status != .notDetermined else { return }
-            let library = PHPhotoLibrary.shared()
-            var refused = false
-            do {
-                if want, status == .authorized {
-                    let options = PHAssetResourceUploadJobOptions()
-                    options.preventsExpensiveNetworkAccess = wifiOnly
-                    if library.uploadJobExtensionEnabled {
-                        try library.setUploadJobExtensionOptions(options)
-                    } else {
-                        try library.enableUploadJobExtension(with: options)
-                    }
-                } else {
-                    if cancelJobs, status == .authorized { Backup.cancelJobs(library) }
-                    if library.uploadJobExtensionEnabled { try library.disableUploadJobExtension() }
-                }
-            } catch {
-                refused = want
-                log.error("background uploads \(want ? "on" : "off", privacy: .public) failed: \(Backup.brief(error), privacy: .public)")
-            }
-            let on = library.uploadJobExtensionEnabled
-            DispatchQueue.main.async {
-                self.background = on
-                // What iOS said the last time it was asked to switch them on (kept while backup is off).
-                if want { self.backgroundRefused = refused }
-            }
-        }
-    }
-
-    @available(iOS 27, *)
-    private static func cancelJobs(_ library: PHPhotoLibrary) {
-        let jobs = PHAssetResourceUploadJob.fetchJobs(action: .process, options: nil)
-        guard jobs.count > 0 else { return }
-        do {
-            try library.performChangesAndWait {
-                for i in 0..<jobs.count { PHAssetResourceUploadJobChangeRequest(for: jobs.object(at: i))?.cancel() }
-            }
-        } catch {
-            log.error("uploads in hand not withdrawn: \(brief(error), privacy: .public)")
-        }
-    }
-
-    /// An error's kind and number, without what it says (which may name a file or an address).
-    fileprivate static func brief(_ error: Error) -> String {
-        let e = error as NSError
-        return "\(e.domain) \(e.code)"
-    }
-
     // MARK: - Running
 
     /// Seconds between two runs started by coming to the front.
@@ -337,7 +259,6 @@ final class Backup: @unchecked Sendable {
         access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         unasked()
         guard settings.enabled else { return }
-        applySystem()
         if Date().timeIntervalSince(lastAttempt) >= Backup.interval || waitingForWifi {
             run(asked: false)
         } else {
@@ -359,8 +280,7 @@ final class Backup: @unchecked Sendable {
         waitingForWifi = false
         running = true
         progress = nil
-        let run = BackupRun(self, settings, user: Session.shared.user, asked: asked, epoch: currentEpoch,
-                            system: background)
+        let run = BackupRun(self, settings, user: Session.shared.user, asked: asked, epoch: currentEpoch)
         task = Task.detached(priority: .utility) { [self] in
             let outcome = await BackgroundTime.hold("backup") { await run.go() }
             await finished(outcome, run)
@@ -380,7 +300,6 @@ final class Backup: @unchecked Sendable {
         #if DEBUG
         NSLog("CLOUDY backup: %@", outcome.text ?? "stopped")
         #endif
-        applySystem() // the upload folder may have been found or made only now
         if let asked = next {
             next = nil
             self.run(asked: asked)
@@ -413,8 +332,6 @@ final class Backup: @unchecked Sendable {
         await MainActor.run {
             guard run.epoch == currentEpoch else { return }
             change { $0.folderId = id; $0.folderName = name }
-            // Now, not when the run ends: the first run may be cut short by leaving the app, and iOS is to go on.
-            applySystem()
         }
     }
 
@@ -434,26 +351,19 @@ final class Backup: @unchecked Sendable {
         let files: [(key: String, type: PHAssetResourceType)]
     }
 
-    /// Whether the app uploads a file in this state now. `system`: the extension is on, so a file it gave to the
-    /// system within the last day is left to it. When the user asked for the run, the pictures among those are sent
-    /// here all the same (in one request, which the server stores once whoever sends it; the few that are larger go
-    /// in chunks, see `BackupRun.send`); videos stay with the system, which has them in hand: sent from here in
-    /// chunks while the system sends them too, they could arrive twice. A claim is always this app's own, from a
-    /// run that was cut short.
-    fileprivate static func wants(_ state: BackupLedger.State?, _ type: PHAssetResourceType, now: Int, asked: Bool, system: Bool) -> Bool {
+    /// Whether a file in this state is uploaded now. A claim is from a run that was cut short.
+    fileprivate static func wants(_ state: BackupLedger.State?, now: Int, asked: Bool) -> Bool {
         switch state {
-        case nil, .needsApp?, .claimed?: return true
+        case nil, .waiting?, .claimed?: return true
         case .done?, .absent?: return false
         case .failed(let count, let at, _)?: return asked || BackupPlan.due(count, at, now: now)
-        case .job(let id, _, let at)?:
-            return !system || id.isEmpty || now - at >= BackupPlan.retryFailedAfter || at > now || (asked && type == .photo)
         }
     }
 
     /// Goes through the library (only called with access to all photos): what a run has to upload, and the numbers
     /// for the page. No file is touched: which files a photo has is told from its kind.
     /// `fresh`: some of it was never tried before.
-    fileprivate static func look(_ settings: BackupSettings, _ ledger: BackupLedger, asked: Bool, system: Bool)
+    fileprivate static func look(_ settings: BackupSettings, _ ledger: BackupLedger, asked: Bool)
         -> (items: [Item], counts: Counts, fresh: Bool) {
         let now = BackupPlan.now
         var items: [Item] = []
@@ -469,7 +379,7 @@ final class Backup: @unchecked Sendable {
                 if state == .done || state == .absent { continue }
                 settled = false
                 if case .failed? = state { failed = true }
-                if wants(state, type, now: now, asked: asked, system: system) {
+                if wants(state, now: now, asked: asked) {
                     files.append((key, type))
                     if state == nil { untried = true }
                 }
@@ -488,10 +398,10 @@ final class Backup: @unchecked Sendable {
     @MainActor
     func refreshCounts(runIfNew: Bool = false) {
         guard access == .authorized, loaded, settings.account != nil, !running else { return }
-        let settings = self.settings, epoch = currentEpoch, system = background
+        let settings = self.settings, epoch = currentEpoch
         Task.detached(priority: .utility) { [self] in
             guard let ledger = try? BackupStore.ledger() else { return }
-            let found = Backup.look(settings, ledger, asked: false, system: system)
+            let found = Backup.look(settings, ledger, asked: false)
             await MainActor.run {
                 guard epoch == currentEpoch, !running else { return }
                 counts = found.counts
@@ -502,8 +412,8 @@ final class Backup: @unchecked Sendable {
 }
 
 /// One run of the backup while the app is open: makes sure the upload folder is there, lists it once, then exports,
-/// compares and uploads each waiting file. Files are claimed in the ledger while they are worked on (the extension
-/// leaves them alone), and what became of them is written down for many files at a time.
+/// compares and uploads each waiting file. Files are claimed in the ledger while they are worked on, and what became of
+/// them is written down for many files at a time.
 private final class BackupRun: @unchecked Sendable {
     struct Outcome {
         /// What the page says about this run; nil: nothing to say (switched off, signed out).
@@ -522,8 +432,6 @@ private final class BackupRun: @unchecked Sendable {
     let epoch: Int
     private let backup: Backup
     private var settings: BackupSettings
-    /// iOS uploads too (the extension is switched on): files it has in hand are left to it (`Backup.wants`).
-    private var system: Bool
     private let api = API.shared
     private let fm = FileManager.default
     /// Files go up in one request each (servers that take them so) when they are at most `oneRequest` bytes.
@@ -545,12 +453,11 @@ private final class BackupRun: @unchecked Sendable {
     /// Files claimed and written down together.
     private static let batch = 20
 
-    init(_ backup: Backup, _ settings: BackupSettings, user: User?, asked: Bool, epoch: Int, system: Bool) {
+    init(_ backup: Backup, _ settings: BackupSettings, user: User?, asked: Bool, epoch: Int) {
         self.backup = backup
         self.settings = settings
         self.asked = asked
         self.epoch = epoch
-        self.system = system
         oneRequest = settings.uploadFile && settings.oneRequest > 0
     }
 
@@ -559,13 +466,11 @@ private final class BackupRun: @unchecked Sendable {
             // Access was taken away, or narrowed to some photos, in the Settings app.
             return Outcome(text: String(localized: "Cloudy needs access to all photos to back them up."))
         }
-        // Asked of iOS itself: what the page knows may not be there yet right after the app was started.
-        if #available(iOS 27, *) { system = PHPhotoLibrary.shared().uploadJobExtensionEnabled }
         var stopped: String?
         var wifi = false
         do {
             clearTemp()
-            let items = Backup.look(settings, try BackupStore.ledger(), asked: asked, system: system).items
+            let items = Backup.look(settings, try BackupStore.ledger(), asked: asked).items
             // Nothing waits and the folder is known: the server is not asked anything (the folder's listing can be long).
             if !items.isEmpty || settings.folderId == nil {
                 if settings.wifiOnly, await Connection.shared.isMetered() { throw Stop.wifi }
@@ -586,7 +491,7 @@ private final class BackupRun: @unchecked Sendable {
         } catch Stop.ended(let why) {
             stopped = why
         } catch is BackupStore.Failure {
-            stopped = String(localized: "Photo backup can't read its list of uploaded photos right now.")
+            stopped = String(localized: "Camera Backup can't read its list of uploaded photos right now.")
         } catch let e as APIError where e.status >= 400 && !e.said && e.status != 413 {
             // Something else answered in the server's place (away from its network, a Wi-Fi sign-in page).
             stopped = String(localized: "Can't reach the server")
@@ -596,7 +501,7 @@ private final class BackupRun: @unchecked Sendable {
         clearTemp()
         // Switched off while a request or an export was under way: those end with errors of their own.
         if Task.isCancelled { return Outcome() }
-        let counts = (try? BackupStore.ledger()).map { Backup.look(settings, $0, asked: false, system: system).counts }
+        let counts = (try? BackupStore.ledger()).map { Backup.look(settings, $0, asked: false).counts }
         let sent = uploaded == 0 ? String(localized: "Nothing new to upload")
             : uploaded == 1 ? String(localized: "Uploaded 1 new item") : String(localized: "Uploaded \(uploaded) new items")
         var text: String
@@ -610,8 +515,6 @@ private final class BackupRun: @unchecked Sendable {
             text = sent
         }
         if text.count > 300 { text = String(text.prefix(300)) + "…" }
-        // The server takes files again: the extension need not hold back any longer.
-        if uploaded > 0 { BackupStore.setPause(nil) }
         return Outcome(text: text, wifi: wifi, counts: counts)
     }
 
@@ -682,17 +585,16 @@ private final class BackupRun: @unchecked Sendable {
 
     private func upload(_ items: [Backup.Item], index: inout Int, total: Int) async throws {
         let now = BackupPlan.now
-        // Claimed in one write. What the extension settled meanwhile is left out; what stood there before is kept,
-        // to be put back when the run stops before a file's turn.
+        // Claimed in one write. What stood there before is kept, to be put back when the run stops before a file's turn.
         var before: [String: BackupLedger.State] = [:]
         var open = Set<String>()
-        let asked = self.asked, system = self.system
+        let asked = self.asked
         try backup.note(self) { ledger in
             for item in items {
                 for file in item.files {
-                    // As the ledger says now, not when the run began: iOS may have taken the file in hand since.
+                    // As the ledger says now, not when the run began.
                     let state = ledger[file.key]
-                    guard Backup.wants(state, file.type, now: now, asked: asked, system: system) else { continue }
+                    guard Backup.wants(state, now: now, asked: asked) else { continue }
                     before[file.key] = state
                     ledger.set(file.key, .claimed(at: now))
                     open.insert(file.key)
@@ -700,8 +602,7 @@ private final class BackupRun: @unchecked Sendable {
             }
         }
         // The claims are made again every few minutes while this lot is worked on (one long video can take more
-        // than the hour a claim lasts), so the extension goes on leaving the files alone. Only what is still
-        // claimed: what was settled or given back meanwhile stays as it is.
+        // than the hour a claim lasts). Only what is still claimed: what was settled or given back meanwhile stays.
         let mine = Array(open)
         let renewal = Task.detached(priority: .utility) { [backup, self] in
             while true {
@@ -873,7 +774,7 @@ private final class BackupRun: @unchecked Sendable {
         let id = try await api.upload(folder, name: name, file: file, keepBoth: true) { _, _ in }
         listing[name] = (size, sha256)
         // Stored under another name than asked for: a file of that name arrived while this one was on its way. If
-        // that is this very file (iOS sent it in the background at the same moment), the copy just made goes to
+        // that is this very file (sent twice, the first answer lost), the copy just made goes to
         // the trash, so the folder has it once.
         if let id, settings.uploadFile, let stored = try? await api.node(id).node, !stored.isDir,
            stored.name.precomposedStringWithCanonicalMapping != name,

@@ -44,13 +44,13 @@
 		<string>_cloudy._tcp</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Cloudy uses Face ID to unlock the app when App lock is on.</string>
+	<string>Cloudy uses Face ID to unlock the app when App Lock is on.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Cloudy uses the camera only when you scan a document to upload it as a PDF.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Cloudy saves photos and videos you choose to your photo library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Cloudy reads your photos and videos to back them up to your server when you turn on Photo backup.</string>
+	<string>Cloudy reads your photos and videos to back them up to your server when you turn on Camera Backup.</string>
 	<!-- Photo backup needs all photos; with access to some only, iOS would otherwise ask "Select more photos" by itself at
 	     start. The Photo backup page says what is needed and links to the Settings app instead. -->
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
