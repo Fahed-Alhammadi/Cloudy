@@ -22,20 +22,21 @@ Website/screenshots/
 │   ├── tablet-7-inch/    1200×1920 PNG raw captures (files, grid, more, dark)
 │   └── framed/           540×960 JPEG copies of the Play phone set (site's Android band + README)
 ├── ios/                  iPhone, 460×1000 JPEG (scaled from Store/Apple Store/raw/)
-└── desktop/              Cloudy's own Mac/Windows/Linux app (settings window), not Android
+└── desktop/              Cloudy's own Mac/Windows/Linux app: desktop.png (Overview) and settings.png (Settings → Sync)
 ```
 
 ## Taking the Android captures
 
-Save them in `Store/Google Play/raw/<form>/`, where every form uses the same file names (app 1.26, tabs Home · Files ·
+Save them in `Store/Google Play/raw/<form>/`, where every form uses the same file names (app 1.32, tabs Home · Files ·
 Photos · Shared · More): `home.png` (Home tab), `files.png` (Files tab, list), `grid.png` (the Photos folder as a grid),
 `photos.png` (Photos tab), `sharing.png` (the sharing sheet of the Travel folder: ⋮ → Share), `shared.png` (Shared tab,
 With you), `preview.png` (Weekly planning.md in the text editor), `backup.png` (More → Camera backup, switched on),
 `more.png` (More tab), `dark.png` (Home in the dark theme). The Play slides use eight of them; `photos.png` and
 `more.png` are for the website only (see `android/playstore/README.md`). Forms: `phone/` (1080×2400, Pixel 7, API 35),
 `tablet-7-inch/` (1200×1920), `tablet-10-inch/` (2560×1600, landscape), `foldable/` (unfolded 2076×2152 + `outer-home.png`
-1080×2424), all four taken on the phone emulator `cloudfile` (retaken 2026-12-08; the sets before the redesign are in
-`Store/Google Play/_previous/2026-12-08-before-redesign/`). `desktop/` (2560×1440 JPEG, "desktop_medium" + android-desktop
+1080×2424), all four taken on one phone emulator with `wm size` (phone and 7-inch retaken 2026-12-22 from app 1.32 on
+a throwaway Pixel 7 emulator on the Linux test VM; 10-inch and foldable are still the 2026-12-08 captures of 1.26, which
+only the Play Console sets use). `desktop/` (2560×1440 JPEG, "desktop_medium" + android-desktop
 image API 34, 3840×2160 scaled, the app in a resized window: `adb shell am task resize <task> 560 200 3280 1880`) and `xr/`
 (2048×2048 JPEG, "xr_headset_device" + google-xr image API 34: the headset view) are still from app version 1.19
 (Files · Recent · Shared · More) and `render.py` skips them until retaken with the names above. Then run
@@ -75,6 +76,9 @@ sheet dragged up to reach "Share".
 
 - **iOS** (`ios/*.jpg`): made by `ios/appstore/render.py` from `Store/Apple Store/raw/` (`sips -Z 1000 -s format jpeg`).
   How to take the captures: `ios/appstore/README.md`.
-- **Desktop** (`desktop/desktop.png`): the settings window.
+- **Desktop** (`desktop/desktop.png` = Overview, `desktop/settings.png` = Settings → Sync): taken from the newest release
+  on the Windows test VM by `desktop/app/scripts/windows-screenshots.mjs` (it installs the release, signs in to a server
+  filled by `ios/appstore/seed.py`, switches to the light theme, captures 1100×760 at 2× through the WebView, then
+  uninstalls the app and removes its data and saved sign-in). How to run it: `desktop/app/README.md`.
 - **README pictures** (`docs/assets/`): run `node tests/screenshots/readme.mjs` after any of the captures above or the
   web app captures change. It draws the header and cuts the pictures to what they show.
