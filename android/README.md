@@ -20,7 +20,7 @@ A native Android app (Kotlin, Jetpack Compose) for your Cloudy server. Requires 
 
 Enter the server address, username and password, plus a code from your authenticator app if the account
 uses two-factor authentication (the field appears when needed). The password is exchanged for a device token stored in
-app-private storage. Each device appears on the web under *Settings → Devices*; revoke it there to sign
+app-private storage. Each device appears on the web under *Settings → Security*; revoke it there to sign
 a lost phone out.
 
 **Sign in with a passkey** (server 2.7+): the app opens the server's own `/app-signin` page in a Custom Tab, you use

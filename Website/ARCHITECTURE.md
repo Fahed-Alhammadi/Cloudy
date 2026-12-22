@@ -128,7 +128,7 @@ The browser and every app use the JSON API (`/api/*`) and live updates (`/api/ev
   passkey with user verification is multi-factor, as in NIST SP 800-63B). While the rule covers an account whose
   only second step is a passkey, its password alone is refused (`403 {passkeyRequired: true}`).
   - Registering one needs the account password; `user.id` is an HMAC of the username, not the username.
-- Users see the apps' device tokens, and can sign them out, under *Settings → Devices*.
+- Users see the apps' device tokens, and can sign them out, under *Settings → Security*.
 - **Invitations** (`api/invitations.ts`): an admin creates one (`POST /api/admin/invitations`, optionally emailed);
   the link is `<origin>/invite#<token>` (fragment, like reset links), stored as SHA-256, valid 7 days. The page
   calls `POST /api/invitations/check`, then `POST /api/invitations/accept {token, username, password}`, which creates
