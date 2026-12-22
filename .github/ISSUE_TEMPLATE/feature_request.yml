@@ -1,0 +1,34 @@
+name: Suggestion
+description: Something Cloudy should do, or do better.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - Server or web app
+        - Android app
+        - iPhone app
+        - Desktop app
+        - All of them
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Tell us about the situation, not only about the solution. Often there is more than one way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you manage today?
+      description: Another tool, a workaround, or not at all.

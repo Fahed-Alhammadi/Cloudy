@@ -187,8 +187,8 @@ notifications only after commit and merges identical ones in a transaction, so t
 one per affected folder. `events.ts` keeps one `LISTEN` connection (reconnects), batches for 250 ms, works out
 who can see each changed folder (owner + user/group shares on it or an ancestor) and pushes
 `event: change` / `{folders, shares}` over Server-Sent Events at `GET /api/events` (pings every 25 s,
-`X-Accel-Buffering: no`). Because the triggers sit in the database, every path — JSON API, background
-jobs, office saves — is covered. Clients reload the view only when it shows a changed folder, and the web app
+`X-Accel-Buffering: no`). Because the triggers sit in the database, every path (JSON API, background
+jobs, office saves) is covered. Clients reload the view only when it shows a changed folder, and the web app
 waits while a dialog, menu or selection is open. The phone apps collect the stream while they're in the
 foreground; the desktop app keeps it open and starts a sync pass on every event.
 
@@ -209,7 +209,7 @@ PDF viewer, Android renders it with `PdfRenderer`. `GET /api/office` lists the p
 
 `mail.ts` sends through the SMTP server configured in *Administration → Email* (stored in `settings` key `smtp`;
 the password is never returned by the API) using `nodemailer`. Messages have a plain-text and a simple HTML part
-and are sent in the background — failures are logged, never shown to the user who triggered them.
+and are sent in the background: failures are logged, never shown to the user who triggered them.
 - **Password reset**: `POST /api/auth/forgot {login}` (username or email, case-insensitive) always answers 204 and
   is rate-limited per IP (5/h) and per account (3/h). It stores the SHA-256 of a random token in
   `password_resets` (60 min, one per user) and mails `<origin>/reset#<token>` (in the fragment, the token never

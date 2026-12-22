@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. Please leave out passwords, tokens, server addresses and personal files.
+        **For a security problem, do not go on here:** [report it privately](https://github.com/Fahed-Alhammadi/Cloudy/security/advisories/new).
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where is it?
+      options:
+        - Server or web app
+        - Android app
+        - iPhone app
+        - Desktop app on Mac
+        - Desktop app on Windows
+        - Desktop app on Linux
+        - Installing or updating the server
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: The app's version is on its About screen. The server's is under Administration → Updates, or in the image tag.
+      placeholder: "Server 2.14.0, Android 1.32.1"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you get instead? A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Open a folder with a shared file
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: around
+    attributes:
+      label: What is around it?
+      description: The system and device or browser, and whether the server runs behind a reverse proxy (which one).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: The lines around the problem. Server - `docker logs cloudy`. Desktop app - its Activity page. Leave out addresses and names.
+      render: text
