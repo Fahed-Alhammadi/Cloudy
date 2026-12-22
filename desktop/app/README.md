@@ -105,6 +105,14 @@ for the app to download the newest release by itself, presses "Restart and updat
 app is the new version, is still signed in and uploads a new file. Then it removes the app, its data, the sync folder
 and the saved sign-in. Run it after a desktop release is out; the comment at its top shows the command.
 
+### Website pictures from Windows
+
+`scripts/windows-screenshots.mjs` also runs only on that VM. It installs the newest release, signs in to a test server
+(use the demo account from `ios/appstore/seed.py`), switches to the light theme and saves Overview, Settings → Sync,
+Settings → General, Sync folders, Activity and Transfers as 1100×760 at 2× in `C:\work\Cloudy\_vm\shots\`. Then it
+removes the app, its data and the saved sign-in. The comment at its top shows the command; `Website/screenshots/README.md`
+says which of them the website and README use.
+
 ### Testing an update on a Mac
 
 Test copies keep away from the installed Cloudy: their own identifier, so their own data folder, Keychain items,

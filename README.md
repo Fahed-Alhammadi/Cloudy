@@ -190,8 +190,8 @@ keep the copy on another disk.
 
 </details>
 
-The web app pictures come from server 2.14.0, the iPhone pictures from 1.31, the Android pictures from 1.26 and the
-desktop picture from 3.0, all with a fictional demo account. More are on the [website](https://fahed-alhammadi.github.io/Cloudy/#screenshots).
+The web app pictures come from server 2.14.0, the iPhone pictures from 1.31, the Android pictures from 1.32 and the
+desktop picture from 3.1 on Windows, all with a fictional demo account. More are on the [website](https://fahed-alhammadi.github.io/Cloudy/#screenshots).
 
 ## Development
 
