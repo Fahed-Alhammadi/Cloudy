@@ -16,11 +16,14 @@ fail() { echo "  FAIL $*"; failed=1; }
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker volume rm -f "$NAME-data" "$NAME-db" >/dev/null 2>&1 || true; }
 trap 'cleanup; rm -rf "$WORK"' EXIT
 
-start() { # start <image>: on the same volumes, with both the current and the old names of the admin variables
+HARDENED=(--security-opt no-new-privileges:true --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID)
+
+start() { # start <image> <extra docker run args...>: on the same volumes
+  local image=$1
+  shift
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" -p 127.0.0.1:18081:8080 -v "$NAME-data:/data" -v "$NAME-db:/var/lib/cloudy/db" \
-    --security-opt no-new-privileges:true --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID \
-    -e CLOUDY_ADMIN_USERNAME=admin -e CLOUDY_ADMIN_PASSWORD=upgrade-admin-password "$1" >/dev/null
+    "$@" "$image" >/dev/null
   for _ in $(seq 1 90); do
     curl -fsS "$BASE/status" >/dev/null 2>&1 && return 0
     sleep 1
@@ -39,7 +42,8 @@ expect() { # expect <description> <actual> <wanted>
 
 cleanup
 echo "== $OLD: makes the data"
-start "$OLD"
+# (With Docker's own capabilities and the old names of the variables: what versions before 2 were run with.)
+start "$OLD" -e ADMIN_USER=admin -e ADMIN_PASSWORD=upgrade-admin-password
 echo "  $(curl -fsS "$BASE/status")"
 call POST /api/login '{"user":"admin","password":"upgrade-admin-password"}' >/dev/null
 root=$(call GET /api/me | get "d['rootId']")
@@ -56,7 +60,7 @@ link=$(call POST "/api/nodes/$file/shares" '{"type":"link"}' | get "d['token']")
 docker stop "$NAME" >/dev/null
 
 echo "== $NEW: the same volumes"
-if start "$NEW"; then ok "starts"; else fail "starts"; exit 1; fi
+if start "$NEW" "${HARDENED[@]}" -e CLOUDY_ADMIN_USERNAME=admin -e CLOUDY_ADMIN_PASSWORD=upgrade-admin-password; then ok "starts"; else fail "starts"; exit 1; fi
 echo "  $(curl -fsS "$BASE/status")"
 expect "the browser is still signed in" "$(call GET /api/me | get "d['id']")" admin
 expect "the folder is there" "$(call GET "/api/nodes/$root" | get "[c['name'] for c in d['children']]")" "['Été 2026']"
@@ -66,7 +70,7 @@ expect "the deleted file is in the trash" "$(call GET /api/trash | get "[i['name
 expect "the favorite is kept" "$(call GET /api/favorites | get "[i['id'] for i in d]")" "[$file]"
 expect "the public link works" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/public/$link")" 200
 rm -f "$WORK/jar"
-call POST /api/login '{"user":"bob","password":"upgrade-bob-password"}' >/dev/null && ok "the other user signs in" || fail "the other user signs in"
+if call POST /api/login '{"user":"bob","password":"upgrade-bob-password"}' >/dev/null; then ok "the other user signs in"; else fail "the other user signs in"; fi
 expect "and sees what the group has" "$(call GET /api/shares/incoming | get "[i['name'] for i in d]")" "['Été 2026']"
 docker restart "$NAME" >/dev/null
 for _ in $(seq 1 60); do curl -fsS "$BASE/status" >/dev/null 2>&1 && break; sleep 1; done

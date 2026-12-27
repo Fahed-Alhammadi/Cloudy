@@ -73,7 +73,7 @@
     "Backed Up" : {},
     "Backing up %lld of %lld" : {},
     "Backing up…" : {},
-    "Backup starts when you open Cloudy, and goes on when you leave it or lock the iPhone. Open it now and then to back up new photos." : {},
+    "Backup starts when you open Cloudy and continues after you leave it or lock the iPhone. iOS may pause a large backup until you open Cloudy again." : {},
     "By me" : {},
     "Camera Backup" : {},
     "Camera Backup can't read its list of uploaded photos right now." : {},

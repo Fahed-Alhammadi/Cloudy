@@ -261,7 +261,7 @@ fun BackupScreen(nav: NavController) {
                 toast(context, context.getString(if (Jobs.waitsForWifi(context)) R.string.backup_waits_wifi else R.string.backup_started))
             }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) { Text(stringResource(R.string.backup_now)) }
             TextButton(enabled = on && !run.running, onClick = { askRecheck = true },
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp)) { Text(stringResource(R.string.backup_recheck)) }
+                modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.backup_recheck)) }
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp), verticalAlignment = Alignment.Top) {
                 Icon(Icons.Outlined.Info, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 Text(stringResource(R.string.backup_note), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodySmall,

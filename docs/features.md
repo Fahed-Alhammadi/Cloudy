@@ -29,7 +29,10 @@ a document, download it and upload the new version: Cloudy keeps the old one und
 ## Photos
 
 - Photos in the web app and the phone apps: every picture and video by the date it was taken, filtered by kind.
-- Camera backup from Android and the iPhone, on Wi-Fi only if you like. On the iPhone, photos upload while Cloudy is open.
+- Camera backup from Android and the iPhone, on Wi-Fi only if you like. On the iPhone, a
+  backup starts when Cloudy is opened and continues after it is closed or the iPhone is locked.
+- *Check server again* finds backed-up photos that are missing on the server, for example after it was set up anew, and
+  uploads them again.
 
 ## Sharing
 

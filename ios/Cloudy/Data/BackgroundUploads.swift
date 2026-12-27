@@ -204,6 +204,21 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Cloudy is open again: photos iOS has not begun to send (it may let them wait for hours) are sent by the app.
+    @MainActor
+    func takeBackPhotos() {
+        Task { @MainActor in
+            var some = false
+            for task in await session.allTasks where task.countOfBytesSent == 0 && task.state == .running {
+                guard let job = Self.job(task), job.photo != nil else { continue }
+                Self.remove(job.id)
+                task.cancel()
+                some = true
+            }
+            if some { Backup.shared.tookBack() }
+        }
+    }
+
     /// Signed out: nothing goes on, and no copy stays.
     @MainActor
     func signedOut() {
@@ -277,6 +292,9 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
     func woken(_ done: @escaping () -> Void) {
         wokenFor = done
         _ = session
+        #if DEBUG
+        NSLog("CLOUDY background: woken by iOS")
+        #endif
     }
 
     @MainActor
@@ -285,6 +303,10 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
         flush()
         let done = wokenFor
         wokenFor = nil
+        #if DEBUG
+        NSLog("CLOUDY background: all delivered, state %d, %.0f s left", UIApplication.shared.applicationState.rawValue,
+              min(UIApplication.shared.backgroundTimeRemaining, 9999))
+        #endif
         guard UIApplication.shared.applicationState != .active else { done?(); return }
         // The next lot of photos, before iOS puts the app to sleep again.
         Backup.shared.continueInBackground { done?() }
@@ -359,6 +381,7 @@ enum LeavingApp {
         soon?.cancel()
         soon = nil
         Uploads.shared.cameBack()
+        BackgroundUploads.shared.takeBackPhotos()
     }
 }
 

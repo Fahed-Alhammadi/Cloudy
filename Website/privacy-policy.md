@@ -53,7 +53,7 @@ The iPhone app works like the Android app above, with these differences:
 - **Photos and videos:** when you upload single items you pick them with the system photo picker, so the app only receives the
   items you select. The app reads your photo library only if you turn on **Photo backup** (More → Camera Backup): iOS then asks
   for access to all photos, and the app uploads your photos and videos, as original files, to the folder you chose on your server.
-  This happens while the app is open; they go straight from your iPhone to your server and nowhere else. The app keeps a list of what it has uploaded on the iPhone, so nothing is sent twice: it names photos by the
+  A backup starts while the app is open, and iOS may finish it after you leave the app or lock the iPhone; they go straight from your iPhone to your server and nowhere else. The app keeps a list of what it has uploaded on the iPhone, so nothing is sent twice: it names photos by the
   identifiers your iPhone gives them and holds no pictures. Turning Photo backup off or signing out stops the uploads; the
   list is removed when another account signs in on this iPhone, when you delete your account in the app, or when you delete
   the app. If you save a file to Photos from the share sheet, iOS asks for permission to *add* to your library.

@@ -70,6 +70,9 @@ These are the checks CI runs on every push and pull request.
 | Passkeys | `node tests/passkeys.mjs http://localhost:8080 admin 'ADMIN_PASSWORD'` |
 | End-to-end API tests | `python3 tests/e2e.py http://localhost:8080 admin 'ADMIN_PASSWORD'` |
 | Container (PUID, capabilities, restart, stop) | `docker build -t cloudy:local server && tests/docker_smoke.sh cloudy:local` |
+| Update from an older version | `tests/upgrade.sh ghcr.io/fahed-alhammadi/cloudy:latest cloudy:local` |
+| Android unit tests | `cd android && ./gradlew testDebugUnitTest` |
+| iPhone unit tests | `SIMULATOR='name=YOUR_SIMULATOR' ios/build.sh test` |
 | Desktop | `cd desktop && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test` (the sync tests need a server: `CLOUDY_TEST_URL`, `CLOUDY_TEST_USER`, `CLOUDY_TEST_PASSWORD`) |
 | Android | `cd android && ./gradlew assembleDebug assembleRelease` |
 | iPhone | `ios/build.sh` |
@@ -113,7 +116,7 @@ desktop/             desktop sync app (Rust core, one Tauri app on Mac, Windows 
 deploy/              docker-compose.yml that builds the image from source
 docs/                guides, the full list of features, the architecture, and the README pictures
 Website/             the website (GitHub Pages), privacy policy and support page
-tests/               end-to-end API tests, browser tests, passkey tests, container smoke test, screenshot scripts
+tests/               end-to-end API tests, browser tests, passkey tests, container smoke and update tests, screenshot scripts
 scripts/             versions and release helpers
 .github/workflows/   one workflow per product: test and build; a tag such as server-X.Y.Z publishes
 ```

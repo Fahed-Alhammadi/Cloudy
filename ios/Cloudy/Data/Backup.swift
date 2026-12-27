@@ -370,6 +370,14 @@ final class Backup: @unchecked Sendable {
         refreshCounts()
     }
 
+    /// Cloudy is open again and took back photos iOS had not begun with: they go now.
+    @MainActor
+    func tookBack() {
+        moreForIOS = true
+        backgroundChanged()
+        run(asked: false)
+    }
+
     /// Counts what iOS has of the backup, for the page.
     @MainActor
     func backgroundChanged() {
@@ -564,9 +572,17 @@ private final class BackupRun: @unchecked Sendable {
     private static let maxUnfetchedInARow = 3
     /// Files claimed and written down together.
     private static let batch = 20
-    /// One lot for iOS: so many files, and so many bytes of copies on this iPhone.
-    private static let lotFiles = 200
-    private static let lotBytes: Int64 = 2 << 30
+    /// One lot for iOS: so many files, and so many bytes of copies on this iPhone (never more than a quarter of what is
+    /// free). As large as the time allows: what the app starts while it is closed, iOS sends when it sees fit, so the
+    /// lot handed over at leaving is the one that goes at once.
+    private static let lotFiles: Int = {
+        #if DEBUG
+        // Simulator testing: `CLOUDY_BACKUP_LOT=<n>` hands over so few at a time that iOS has to wake the app for the next.
+        if let n = ProcessInfo.processInfo.environment["CLOUDY_BACKUP_LOT"].flatMap(Int.init) { return n }
+        #endif
+        return 500
+    }()
+    private static let lotBytes: Int64 = 3 << 30
 
     init(_ backup: Backup, _ settings: BackupSettings, asked: Bool, epoch: Int, handing: Bool) {
         self.handing = handing
@@ -871,11 +887,21 @@ private final class BackupRun: @unchecked Sendable {
         return e.code == .networkError || e.code == .networkAccessRequired
     }
 
+    private lazy var room: Int64 = {
+        let free = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage ?? 0
+        return min(BackupRun.lotBytes, free / 4)
+    }()
+
     /// Enough was prepared for iOS, or the time it gives the app is nearly over.
     private func lotIsFull() async throws -> Bool {
-        if handedFiles >= BackupRun.lotFiles || handedBytes >= BackupRun.lotBytes { return true }
+        if handedFiles >= BackupRun.lotFiles || handedBytes >= room { return true }
         return await MainActor.run {
-            UIApplication.shared.applicationState == .active || UIApplication.shared.backgroundTimeRemaining < 6
+            let left = UIApplication.shared.backgroundTimeRemaining
+            #if DEBUG
+            NSLog("CLOUDY background: %d handed over, state %d, %.0f s left", handedFiles, UIApplication.shared.applicationState.rawValue, min(left, 9999))
+            #endif
+            return UIApplication.shared.applicationState == .active || left < 6
         }
     }
 

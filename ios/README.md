@@ -22,7 +22,10 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
   names, to a folder on the server ("Camera Uploads", or one you choose). Switches: Include videos, Only on Wi-Fi.
   Turning it on asks iOS for the photo library (all photos are needed), then whether to upload what is already
   there or only what is added from now on. It runs when switched on, on "Back up now" and when the app is opened.
-  There is no upload while Cloudy is closed: PhotoKit's background upload extension (iOS 1.24 to 1.30) was removed on
+  A run under way goes on without the app: when Cloudy leaves the screen or the iPhone is locked, up to 500 photos are
+  handed to iOS (`BackgroundUploads`), which sends them and wakes the app for the next lot. What the app hands over while
+  it is closed, iOS sends when it sees fit; opened again, the app sends it itself. "Check Server Again" looks which uploaded
+  photos the folder no longer has. PhotoKit's background upload extension (iOS 1.24 to 1.30) was removed on
   2026-12-22, because iOS validates its uploads against one address fixed in the app (`BackgroundUploadURLBase`) and
   every user has their own server. A file the server already has
   is never stored twice. Signing out switches backup off; the list of what was uploaded stays on the iPhone until
@@ -63,6 +66,7 @@ You need Xcode 27 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 The Xcode project is generated from `project.yml` and is not committed.
 
 ```sh
+ios/build.sh test           # unit tests (CloudyTests/) on "Test iPhone"; SIMULATOR='id=…' for another
 ios/build.sh                # generate Cloudy.xcodeproj + simulator build (checks it compiles)
 open ios/Cloudy.xcodeproj   # run on a simulator or your iPhone from Xcode
 ```
@@ -118,7 +122,7 @@ The step `offline` (Debug only) makes every request fail as "not connected" from
 reloads the folder on screen: Files then shows its offline banner with the saved listing, without stopping the shared server.
 Photo backup: `route:backup` opens More → Camera Backup; `backup:switch` taps its switch (the page must be open; iOS
 then asks for the photo library) and `backup:ask` shows the "Existing photos" question. Without the page:
-`backup:on:all` / `backup:on:new` switch it on with that answer, `backup:now`, `backup:off`, `backup:videos:on|off`,
+`backup:on:all` / `backup:on:new` switch it on with that answer, `backup:now`, `backup:again`, `backup:off`, `backup:videos:on|off`,
 `backup:wifi:on|off`, `backup:folder:<name>` (a folder of the top folder). Each run logs `CLOUDY backup: <result>`.
 The scripted steps don't ask for the photo library: give or take access with
 `xcrun simctl privacy <device> grant|revoke|reset photos io.cloudy.app` (the app must not be running for `reset`), and
@@ -129,6 +133,9 @@ add pictures with `xcrun simctl addmedia <device> <files>` (they keep their file
 `SIMCTL_CHILD_CLOUDY_METERED=1` shows "Waiting for Wi-Fi". The settings and the list of uploaded files are in the App
 Group's `Backup/` folder (`settings.json`, `ledger.txt`); an unsigned simulator build has no App Group and keeps them
 in the app's `Library/Application Support/Backup/`.
+Uploads without the app: `SIMCTL_CHILD_CLOUDY_HANDOVER=<seconds>` replaces the 8 seconds after leaving, and
+`SIMCTL_CHILD_CLOUDY_BACKUP_LOT=<n>` the 500 photos of a lot. Leave the app with `xcrun simctl launch <device>
+com.apple.Preferences`. **Only a signed build is woken by iOS** (below); slow the server down with a proxy to see it.
 The background refresh (`BGProcessingTask` `io.cloudy.app.offline`) cannot be tried on a simulator ("BGTaskScheduler is not
 available on this platform"); on an iPhone attached to Xcode, pause the app in the background and run
 `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"io.cloudy.app.offline"]`.
@@ -179,9 +186,10 @@ throwaway server with the demo account, `appstore/render.py` frames the captures
 | `CloudyFilesUI/` | File Provider UI extension (`io.cloudy.app.filesui`): the page iOS shows inside the Files app when `CloudyFiles` answers "not authenticated": App Lock is on, or nobody is signed in. Files stays closed while App Lock is on, also after Face ID: iOS shows its own copies of listed folders and opened files again after a relock, and it refused to give them back (`evictItem`) when tried. |
 | `Cloudy/Data/FilesDomain.swift` | The Files location: added while signed in, removed (with its copies) on sign-out; `changed()` asks the extension to check for changes |
 | `Cloudy/Data/Live.swift` | Live updates (SSE → `.cloudyChange` notifications; the Files extension is signalled at most every 5 s), download cache (pruned at launch: 14 days unused, 500 MB) |
-| `Cloudy/Data/Uploads.swift` | Uploads in progress (with background time) |
+| `Cloudy/Data/Uploads.swift` | Uploads in progress (with background time; what is left is handed to iOS) |
+| `Cloudy/Data/BackgroundUploads.swift` | Uploads iOS goes on with while Cloudy is closed (a background `URLSession`): one safe-to-repeat request per file, the copies and `job.json` in `Application Support/BackgroundUploads/`, answers, retries, sign-out; `LeavingApp` hands over 8 seconds after leaving |
 | `Cloudy/Data/Offline.swift` | Available offline: pinned files and folders kept in `Application Support/Offline/` (`files/<id>/<name>`, `dirs/<id>.json` listings, `state.json`), `sync()` brings them up to date and removes what is no longer wanted, `refresh()` decides when; `OfflineRefresh` = the background task; `BackgroundTime` = a few more minutes after the app leaves the screen |
-| `Cloudy/Data/Backup.swift` | Photo backup while the app is open: the switches (`turnOn`, `turnOff`, …), `run()` (one at a time: finds or makes the upload folder, lists it once, exports each waiting original, compares size and SHA-256, uploads with `PUT /api/nodes/<folder>/files/<name>?alt=…` or in chunks; with "Only on Wi-Fi" it stops as soon as the connection is no longer Wi-Fi), `activated()` decides when, `signedOut()` keeps the list of uploads (only another account or deleting the account clears it) |
+| `Cloudy/Data/Backup.swift` | Photo backup: the switches (`turnOn`, `turnOff`, …), `run()` (one at a time: finds or makes the upload folder, lists it once, exports each waiting original, compares size and SHA-256, uploads with `PUT /api/nodes/<folder>/files/<name>?alt=…` or in chunks; with "Only on Wi-Fi" it stops as soon as the connection is no longer Wi-Fi), `activated()` decides when, `signedOut()` keeps the list of uploads (only another account or deleting the account clears it) |
 | `Cloudy/Data/BackupStore.swift` | `BackupSettings` (`settings.json`) and `BackupLedger` (`ledger.txt`, a line per file: done, failed, waiting, claimed) in the App Group, changed under a file lock; `BackupPlan` = which files of a photo are backed up, their names on the server, the upload request and when a failed file is tried again (10 minutes, an hour, then daily) |
 | `Cloudy/Data/Connection.swift` | The connection as iOS describes it (`NWPathMonitor`): mobile data / Low Data Mode or not |
 | `Cloudy/UI/*.swift` | SwiftUI screens: Main (tabs), Home, Files, Photos, Search, Lists (the Shared tab: With me / By me / Links, Recent/Favorites lists, trash), More (incl. App Lock and Appearance), ServerConnection, AddMenu (the "+" sheet and its upload/scan/new flows), FileActions (menus, opening files), Preview (the viewer: Quick Look under Cloudy's bar, and its ⋯ actions sheet), ShareSheet (people and groups, the link, its password and expiry), Account and Backup (the Camera Backup page); Theme + CloudyTokens = the redesign's colours (from `Cloudy-redesign/tokens`) and the Appearance setting |

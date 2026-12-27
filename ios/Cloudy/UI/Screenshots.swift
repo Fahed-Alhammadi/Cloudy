@@ -19,7 +19,7 @@ import UIKit
 /// its copy; logs "CLOUDY pin …" when the download is over),
 /// `backup:switch` (taps Photo backup's switch, with the page open: iOS asks for the photo library), `backup:ask` (shows
 /// its "Existing photos" question), and without the page: `backup:on:all`, `backup:on:new` (switches it on with that
-/// answer; access must have been given, e.g. `xcrun simctl privacy <device> grant photos io.cloudy.app`), `backup:now`,
+/// answer; access must have been given, e.g. `xcrun simctl privacy <device> grant photos io.cloudy.app`), `backup:now`, `backup:again` ("Check Server Again"),
 /// `backup:off`, `backup:videos:on|off`, `backup:wifi:on|off`, `backup:folder:<name>` (a folder of the top folder);
 /// each run logs "CLOUDY backup: <result>" at its end,
 /// `download:<name>` (downloads the top folder's file of that name as opening it does, so it shows in Transfers),
@@ -333,6 +333,7 @@ enum Screenshots {
             case "on": backup.turnOn(all: value == "all")
             case "off": backup.turnOff()
             case "now": backup.run(asked: true)
+            case "again": backup.checkAgain()
             case "videos": backup.setIncludeVideos(value == "on")
             case "wifi": backup.setWifiOnly(value == "on")
             case "folder": if let folder { backup.setFolder(id: folder.id, name: folder.name) }

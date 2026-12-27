@@ -127,7 +127,7 @@ struct BackupView: View {
         }
     }
 
-    private let explanation: LocalizedStringKey = "Backup starts when you open Cloudy, and goes on when you leave it or lock the iPhone. Open it now and then to back up new photos."
+    private let explanation: LocalizedStringKey = "Backup starts when you open Cloudy and continues after you leave it or lock the iPhone. iOS may pause a large backup until you open Cloudy again."
 
     /// The status card (board 11): what the backup is doing, when it last ran and what didn't go.
     @ViewBuilder

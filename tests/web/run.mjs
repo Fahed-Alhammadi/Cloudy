@@ -1,10 +1,11 @@
 // Browser tests of the web app (Playwright, Chromium), run in CI against the running container:
 //   cd tests/web && npm ci && npx playwright install --with-deps chromium && node run.mjs http://localhost:8080 admin <password>
+// BROWSER=firefox or BROWSER=webkit (Safari's engine) runs them in that browser; files are then dropped by the page itself.
 // They drive the real pages the way people use them: upload by button and by dropping files, dropping onto a folder,
 // moving with Undo, the Move dialog, selection, sorting, list/grid, the editor, sharing, the trash, right-to-left,
 // and Administration (confirming with the administrator's password, the limits).
-import { chromium } from 'playwright';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import * as playwright from 'playwright';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
@@ -83,21 +84,38 @@ writeFileSync(path.join(dir, 'later.txt'), 'later');
 mkdirSync(path.join(dir, 'Trip'));
 writeFileSync(path.join(dir, 'Trip', 'day1.txt'), 'day one');
 
-const browser = await chromium.launch();
+const engine = process.env.BROWSER || 'chromium';
+const browser = await playwright[engine].launch();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
-const cdp = await context.newCDPSession(page);
+const cdp = engine === 'chromium' ? await context.newCDPSession(page) : null;
 const drag = (type, x, y, files) => cdp.send('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
 /** Drags files from the computer to (x, y): enter, two moves (the second gives the element its dragover), drop. */
 const dropFiles = async (files, x, y, before) => {
+  if (!cdp) return dropInPage(files, x, y, before);
   await drag('dragEnter', x, y, files);
   await drag('dragOver', x, y, files);
   await drag('dragOver', x + 1, y, files);
   await sleep(150);
   if (before) await before();
   await drag('drop', x + 1, y, files);
+};
+/** The same for browsers without Chrome's drag commands: the events are made in the page. A folder is a picked one. */
+const dropInPage = async (files, x, y, before) => {
+  if (files.some((f) => statSync(f).isDirectory())) return page.locator('input[type=file][webkitdirectory]').first().setInputFiles(files[0]);
+  const list = files.map((f) => ({ name: path.basename(f), data: readFileSync(f).toString('base64') }));
+  const fire = (types) => page.evaluate(({ list, x, y, types }) => {
+    const dt = new DataTransfer();
+    DataTransferItem.prototype.webkitGetAsEntry = () => null; // a file made here is on no disk: Safari cannot open its entry
+    for (const f of list) dt.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name));
+    for (const type of types) document.elementFromPoint(x, y).dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: dt }));
+  }, { list, x, y, types });
+  await fire(['dragenter', 'dragover', 'dragover']);
+  await sleep(150);
+  if (before) await before();
+  await fire(['drop']);
 };
 const children = async (id) => (await api('GET', `/api/nodes/${id}`)).body.children;
 const center = async (locator) => { const b = await locator.boundingBox(); return { x: b.x + Math.min(b.width / 2, 300), y: b.y + b.height / 2 }; };
@@ -147,7 +165,7 @@ console.log('== drop files from the computer');
   check('a folder dropped beside the list goes into the folder on screen', !!trip && (await children(trip.id)).some((c) => c.name === 'day1.txt'));
   check('the strip is gone after the drop (top bar uncovered)', !(await page.locator('#drop-strip').isVisible()));
 }
-{
+if (cdp) {
   // A drag that leaves the window or is cancelled: no more dragover events, the strip goes away by itself.
   const p = await center(page.locator('.file-row', { hasText: 'big.txt' }));
   await drag('dragEnter', p.x, p.y, [path.join(dir, 'receipt.txt')]);
@@ -862,7 +880,8 @@ console.log('== many small files: batches, folders, a refused file');
     if (body === want.get(rel)) same++;
   }
   check('their content arrived unchanged', same === 5, same);
-  check('the empty folder is created too', (await children(there.id)).some((c) => c.isDir && c.name === 'empty'));
+  // (A folder that was picked instead of dropped does not name its empty folders.)
+  if (cdp) check('the empty folder is created too', (await children(there.id)).some((c) => c.isDir && c.name === 'empty'));
   page.off('request', count);
 }
 {

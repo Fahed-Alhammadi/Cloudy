@@ -31,8 +31,10 @@ What else they do:
 - Upload whole folders with everything inside them. Android: *+ › Upload folder*. iPhone: share a folder to Cloudy, for
   example from the Files app. A name that is already taken becomes "Name (2)".
 - Scan paper documents to PDF, edit text files, keep files and folders offline.
-- Back up new photos and videos by themselves, on Wi-Fi only if you like. On the iPhone, photos upload while Cloudy is
-  open.
+- Back up new photos and videos by themselves, on Wi-Fi only if you like. On the iPhone, a
+  backup starts when you open Cloudy and continues after you leave it or lock the phone; iOS may pause a large one until
+  you open Cloudy again.
+- *Check server again* on the Camera backup page: finds photos that are missing on the server and uploads them again.
 - Lock the app with Face ID, a fingerprint or the device code.
 - On the iPhone, Cloudy also shows up in Apple's Files app. While the app lock is on, it stays closed there and says why.
 

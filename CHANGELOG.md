@@ -13,7 +13,15 @@ Newer apps work with older servers and the other way round.
 
 ## Unreleased
 
-**Documentation moved into `docs/`.** Nothing to do for your server.
+**Groups can be renamed, and several favorites removed at once.** Nothing to do before updating.
+
+- *Administration → Groups → Rename…* gives a group another name. Its members, what is shared with it and open
+  invitations stay as they are.
+- Select several files and choose *Remove from favorites* to take all their stars away.
+- Every update is now tested from the published version to the new one before it is released, with files, versions,
+  shares, groups and sign-ins.
+
+**Documentation moved into `docs/`.**
 
 - The install guide, HTTPS behind a reverse proxy, settings and Docker secrets are in
   [docs/guides/install.md](docs/guides/install.md), backups in [docs/guides/backup.md](docs/guides/backup.md), and
