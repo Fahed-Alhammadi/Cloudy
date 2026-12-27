@@ -70,12 +70,20 @@ def simctl(*args, env=None, quiet=False):
 
 
 def launch(**env):
-    simctl('terminate', DEVICE, 'io.cloudy.app', quiet=True)
-    simctl('launch', DEVICE, 'io.cloudy.app', env={'CLOUDY_SERVER': f'http://localhost:{PROXY}', 'CLOUDY_TOKEN': token, 'CLOUDY_HANDOVER': '2', **env})
+    # A new process each time: iOS may have started the app again by itself (for its uploads), and that one knows no test steps.
+    simctl('launch', '--terminate-running-process', DEVICE, 'io.cloudy.app', env={'CLOUDY_SERVER': f'http://localhost:{PROXY}', 'CLOUDY_TOKEN': token, 'CLOUDY_HANDOVER': '2', **env})
 
 
 def leave(): simctl('launch', DEVICE, 'com.apple.Preferences')
 def back(): simctl('launch', DEVICE, 'io.cloudy.app')
+
+
+def log(seconds):
+    """What the app said lately, for a failure on a machine nobody sees."""
+    r = simctl('spawn', DEVICE, 'log', 'show', '--last', f'{seconds}s', '--style', 'compact', '--predicate',
+               '(process == "Cloudy" AND eventMessage CONTAINS "CLOUDY") OR (process == "SpringBoard" AND eventMessage CONTAINS "io.cloudy.app" AND '
+               '(eventMessage CONTAINS "launch" OR eventMessage CONTAINS "exited"))')
+    print('\n'.join('    ' + l[:260] for l in r.stdout.splitlines()[-40:]), flush=True)
 
 
 def shot(name):
@@ -85,6 +93,13 @@ def shot(name):
 
 
 def files(folder): return {n['name']: n for n in api('GET', f'/api/nodes/{folder}')['children']}
+
+
+def copies():
+    """What the app gave to iOS and has no answer for yet."""
+    data = simctl('get_app_container', DEVICE, 'io.cloudy.app', 'data').stdout.strip()
+    folder = os.path.join(data, 'Library/Application Support/BackgroundUploads')
+    return os.listdir(folder) if os.path.isdir(folder) else []
 
 
 def until(seconds, test):
@@ -117,8 +132,16 @@ print('== a file that gets ready after the app was left')
 launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:4x3000000', CLOUDY_UPLOAD_NAME='late', CLOUDY_UPLOAD_LATE='9')
 time.sleep(4); leave()
 late = lambda: {k: n for k, n in files(root).items() if k.startswith('late')}
-check('goes up without the app too', until(90, lambda: len(late()) == 4), sorted(late()))
-back(); time.sleep(2)
+# What an app starts while it is closed, iOS sends when it sees fit (a minute later on a slow machine): so the hand-over
+# is checked with the app closed, and the arrival at the latest once it is open again.
+handed = until(30, lambda: len(copies()) + len(late()) >= 4)
+check('is given to iOS without the app', handed, (copies(), sorted(late())))
+until(45, lambda: len(late()) == 4)
+print(f'  ({len(late())} of 4 had arrived before the app was opened)')
+back()
+up = until(90, lambda: len(late()) == 4)
+check('and all arrive, each once', up and until(15, lambda: not copies()), (sorted(late()), copies()))
+if not (handed and up): log(200)
 
 print('== photos go on when the app is left')
 rate[0] = 1500
@@ -140,13 +163,12 @@ if until(25, lambda: 'Camera Uploads' in files(root)):
 else:
     shot('3-photos')
     print('  skipped: this simulator does not give photo access from the command line')
+    log(60)
 
 print('== signing out')
 rate[0] = 100
 launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:2x3000000', CLOUDY_UPLOAD_NAME='out')
 time.sleep(4); leave()
-data = simctl('get_app_container', DEVICE, 'io.cloudy.app', 'data').stdout.strip()
-copies = lambda: os.listdir(os.path.join(data, 'Library/Application Support/BackgroundUploads'))
 check('iOS has the files', until(20, lambda: len(copies()) == 2), copies())
 api('POST', '/api/auth/revoke')
 back()
