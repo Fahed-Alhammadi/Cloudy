@@ -11,7 +11,7 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
-## Unreleased
+## 2.15.0 (2026-12-27)
 
 **Groups can be renamed, and several favorites removed at once.** Nothing to do before updating.
 
