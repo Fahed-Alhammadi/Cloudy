@@ -1,5 +1,5 @@
 //! The pages' one command: `cloudy(name, args)`, a core call name and its positional arguments (ui/bridge.js gives
-//! the pages `window.cloudy.call(name, ...args)`). The window may make every core call; the Windows tray panel only
+//! the pages `window.cloudy.call(name, ...args)`). The window may make every core call; the tray panel only
 //! its own three (`flyout`, `flyoutHeight`, `flyoutDo`).
 
 use std::sync::Arc;

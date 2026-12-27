@@ -53,8 +53,9 @@ a document, download it and upload the new version: Cloudy keeps the old one und
 - Badges in Finder, File Explorer, GNOME Files, Nemo, Caja and Dolphin.
 - Overview, transfers (cancel, retry), activity (clear it or remove one entry; your files stay) and conflicts (keep
   both, this computer's or the server's).
-- Upload and download speed limits, your own ignore rules, a menu bar or tray menu with status and recent files (on
-  Windows a small panel above the tray icon).
+- Upload and download speed limits, your own ignore rules, a panel at the menu bar or tray
+  icon with status, recent activity and the main actions; a double click opens the window (some Linux desktops show a
+  short menu instead).
 - Updates itself, with signed packages.
 
 ## People and security

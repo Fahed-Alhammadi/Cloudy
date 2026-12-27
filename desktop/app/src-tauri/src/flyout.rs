@@ -1,6 +1,5 @@
-//! The Windows tray panel: a left click on the tray icon opens a small window above it (status, what is going up or
-//! down, the last few things done, buttons); a right click opens the menu. Linux and macOS keep the menu (a
-//! development build opens the panel there too with CLOUDY_DEV_FLYOUT=1, or at start with CLOUDY_DEV_FLYOUT=open).
+//! The tray panel: a click on the tray icon opens a small window beside it (status, what is going up or down, what
+//! happened lately, buttons). A development build opens it at start with CLOUDY_DEV_FLYOUT=open.
 //! The page (`ui/flyout.html`) asks the core for its data once a second while shown and may only use its three
 //! calls (commands.rs).
 
@@ -58,6 +57,8 @@ pub fn toggle(shell: &Shell, icon: Option<&Rect>) {
         && w.is_visible().unwrap_or(false)
     {
         hide(shell);
+        #[cfg(target_os = "macos")]
+        crate::mac::give_focus_back(&shell.app);
         return;
     }
     // The click on the icon that took the focus away and so hid it: not a click to open it again.
@@ -90,7 +91,8 @@ fn show(shell: &Shell) {
         .title("Cloudy")
         .inner_size(WIDTH, height)
         .decorations(false)
-        .resizable(false)
+        // Linux: GTK never makes a window smaller again that the user may not resize (no frame, so nobody can)
+        .resizable(cfg!(target_os = "linux"))
         .maximizable(false)
         .minimizable(false)
         .skip_taskbar(true)
@@ -102,6 +104,8 @@ fn show(shell: &Shell) {
         .build();
     match built {
         Ok(w) => {
+            #[cfg(target_os = "macos")]
+            crate::mac::round_panel(&w);
             let me = w.clone();
             w.on_window_event(move |e| {
                 if let WindowEvent::Focused(false) = e
@@ -123,7 +127,10 @@ pub fn hide(shell: &Shell) {
     if let Some(w) = shell.app.get_webview_window(LABEL) {
         let _ = w.hide();
     }
-    shell.flyout.st.lock().unwrap().hidden_at = Some(Instant::now());
+    let mut st = shell.flyout.st.lock().unwrap();
+    st.hidden_at = Some(Instant::now());
+    // Not shown yet (its page still loads): a double click asked for the window instead, so it stays away.
+    st.shown = true;
 }
 
 /// The page's height: the panel takes it (within the screen) and is shown the first time.
@@ -217,13 +224,22 @@ pub async fn act(shell: &std::sync::Arc<Shell>, args: Vec<Value>) -> Result<Valu
         .unwrap_or_default()
         .to_string();
     match what.as_str() {
-        "hide" => hide(shell),
+        "hide" => {
+            hide(shell);
+            #[cfg(target_os = "macos")]
+            crate::mac::give_focus_back(&shell.app);
+        }
+        "second" => crate::tray::clicked_panel(shell),
         "quit" => shell.quit(),
         "update" => {
             hide(shell);
             shell.core().await.call("installUpdate", vec![]).await?;
         }
-        "pause" => {
+        "download" => {
+            hide(shell);
+            shell.core().await.call("openRelease", vec![]).await?;
+        }
+        "pause" | "sync" => {
             shell.core().await.call("flyoutDo", args).await?;
         }
         "folder" | "web" | "settings" | "account" | "activity" | "show" => {

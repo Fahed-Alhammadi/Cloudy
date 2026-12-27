@@ -44,8 +44,9 @@ needs it.
 One app for every computer, built with Tauri on one sync engine written in Rust, so syncing works the same everywhere.
 The download is about 15 MB on a Mac and 6 MB on Windows.
 
-Cloudy lives in the menu bar (Mac) or the system tray (Windows, Linux) and opens a window for the overview, folders,
-transfers, activity, conflicts and settings.
+Cloudy lives in the menu bar (Mac) or the system tray (Windows, Linux). Click its icon for the status, recent activity
+and the main actions; double-click it for the window with the overview, folders, transfers, activity, conflicts and
+settings. GNOME and some other Linux desktops show a short menu instead.
 
 - Pick which folders to sync, also subfolders one by one. Changes go up and down within seconds.
 - Renames and moves are not transferred again. Edits in two places keep both copies. Deletions go to the trash.

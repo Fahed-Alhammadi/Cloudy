@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use chrono::{Datelike, Local, TimeZone};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
@@ -239,28 +238,6 @@ fn not_synced(n: usize) -> String {
     } else {
         format!("{n} items could not be synced")
     }
-}
-
-/// "11:20" today, "Yesterday" / "5 Dec" before.
-fn clock_of(ms: i64) -> String {
-    Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|d| d.format("%H:%M").to_string())
-        .unwrap_or_default()
-}
-fn short_when(ms: i64) -> String {
-    let Some(d) = Local.timestamp_millis_opt(ms).single() else {
-        return String::new();
-    };
-    let today = Local::now().date_naive();
-    if d.date_naive() == today {
-        return clock_of(ms);
-    }
-    if today.pred_opt() == Some(d.date_naive()) {
-        return "Yesterday".into();
-    }
-    format!("{} {}", d.day(), d.format("%b"))
 }
 
 // ---------------------------------------------------------------- argument checks (whatever the window sends)
@@ -1602,7 +1579,7 @@ impl App {
         s
     }
 
-    /// The tray menu: the overall line, and per account its status, recent items and what can be done.
+    /// The tray icon's tooltip and short menu: the overall line, and per account its status and what can be done.
     fn menu_model(&self) -> (Value, String) {
         let st = self.st();
         let text = overall_text(&st);
@@ -1613,32 +1590,10 @@ impl App {
             .map(|a| {
                 let r = st.runs.get(&a.id);
                 let e = r.and_then(|r| r.engine.as_ref());
-                let recent: Vec<Value> = recent_of(r, 3)
-                    .into_iter()
-                    .map(|x| {
-                        let name = x.path.rsplit('/').next().unwrap_or(&x.path).to_string();
-                        let arrow = match x.kind.as_str() {
-                            "uploaded" => "↑",
-                            "downloaded" => "↓",
-                            "deleted-local" | "deleted-remote" => "×",
-                            "moved" => "→",
-                            "conflict" => "⚠",
-                            "folder" => "+",
-                            _ => "•",
-                        };
-                        let show = if x.kind == "conflict" { x.copy.clone().unwrap_or(x.path.clone()) } else { x.path.clone() };
-                        json!({
-                            "arrow": arrow, "name": name, "kind": x.kind, "when": short_when(x.time), "time": x.time,
-                            "keptBoth": x.kind == "conflict", "path": show,
-                            "canShow": !x.kind.starts_with("deleted") && on_disk(a, &show),
-                        })
-                    })
-                    .collect();
                 json!({
                     "id": a.id, "label": label(&st.settings, a), "host": host_of(&a.server),
-                    "statusText": status_text(&st, a), "statusSub": status_sub(&st, a),
+                    "statusText": status_text(&st, a),
                     "folder": a.folder.is_some(), "running": e.is_some(), "paused": e.is_some_and(|e| e.is_paused()),
-                    "recent": recent,
                 })
             })
             .collect();
@@ -1650,7 +1605,7 @@ impl App {
         (model, key)
     }
 
-    /// What the Windows tray panel shows.
+    /// What the tray panel shows.
     fn flyout_data(&self) -> Value {
         let st = self.st();
         let accounts: Vec<Value> = st
@@ -1692,40 +1647,35 @@ impl App {
                     .as_ref()
                     .map(|x| x.active.iter().map(|f| with(json!(f), "account", json!(a.id))).collect())
                     .unwrap_or_default();
-                let recent: Vec<Value> = r
-                    .map(|r| {
-                        r.activity
-                            .iter()
-                            .filter(|y| ["uploaded", "downloaded", "moved", "conflict"].contains(&y.kind.as_str()))
-                            // a row is a button that shows the file: leave out files deleted or moved since
-                            .filter(|y| on_disk(a, if y.kind == "conflict" { y.copy.as_deref().unwrap_or(&y.path) } else { &y.path }))
-                            .take(4)
-                            .map(|y| with(json!(y), "account", json!(a.id)))
-                            .collect()
+                // `canShow`: a row is a button that shows the file; one deleted or moved since opens Activity instead
+                let recent: Vec<Value> = recent_of(r, 4)
+                    .iter()
+                    .map(|y| {
+                        let path = if y.kind == "conflict" { y.copy.as_deref().unwrap_or(&y.path) } else { &y.path };
+                        let show = !y.kind.starts_with("deleted") && on_disk(a, path);
+                        with(with(json!(y), "account", json!(a.id)), "canShow", json!(show))
                     })
-                    .unwrap_or_default();
+                    .collect();
                 json!({
                     "id": a.id, "label": label(&st.settings, a), "user": a.user, "displayName": a.display_name,
                     "host": host_of(&a.server), "avatar": avatar_of(r, a), "icon": icon, "status": status_text(&st, a),
                     "moving": if syncing { moving } else { 0 }, "left": left, "detail": status_detail(&st, a),
-                    "progress": progress, "paused": e.is_some_and(|e| e.is_paused()), "folder": a.folder.is_some(),
+                    "progress": progress, "running": e.is_some(), "paused": e.is_some_and(|e| e.is_paused()), "folder": a.folder.is_some(),
                     "active": active, "recent": recent,
                 })
             })
             .collect();
-        let all_paused = !accounts.is_empty()
-            && accounts
-                .iter()
-                .all(|a| a["paused"] == true || a["folder"] == false);
         drop(st);
         let update: Value =
             serde_json::from_str(&self.platform.update("state".into())).unwrap_or(Value::Null);
-        let ready = if update["state"] == "ready" {
-            update["version"].clone()
-        } else {
-            Value::Null
+        let in_state = |s: &str| {
+            if update["state"] == s {
+                update["version"].clone()
+            } else {
+                Value::Null
+            }
         };
-        json!({ "accounts": accounts, "version": self.cfg.app_version, "update": ready, "allPaused": all_paused })
+        json!({ "accounts": accounts, "version": self.cfg.app_version, "update": in_state("ready"), "download": in_state("available") })
     }
 
     /// The tray panel's buttons that the core handles; the others (hide, quit, update) are the shell's.
@@ -1747,11 +1697,16 @@ impl App {
                     self.platform.open_url(a.server);
                 }
             }
+            "sync" => {
+                if let Some(a) = acc
+                    && let Some(e) = self.engine(&a.id)?
+                {
+                    e.rescan(0);
+                }
+            }
             "pause" => {
-                let list = self.st().settings.accounts.clone();
-                let resume = list.iter().all(|y| y.paused || y.folder.is_none());
-                for y in list.iter().filter(|y| y.folder.is_some()) {
-                    self.set_paused(&y.id, !resume).await?;
+                if let Some(a) = acc.filter(|a| a.folder.is_some()) {
+                    self.set_paused(&a.id, !a.paused).await?;
                 }
             }
             // Settings (the first account's); "about": its About tab (the Mac app menu's About Cloudy)
@@ -3069,34 +3024,6 @@ fn overall_text(st: &St) -> String {
     } else {
         "Up to date".into()
     }
-}
-
-/// The line under an account's status: when it last synced, and where.
-fn status_sub(st: &St, a: &Account) -> String {
-    if let Some(d) = status_detail(st, a) {
-        return d;
-    }
-    let s = status_of(st, a);
-    let last = s
-        .filter(|s| s.phase != Phase::Syncing)
-        .and_then(|s| s.last_sync)
-        .map(|t| {
-            let day = Local
-                .timestamp_millis_opt(t)
-                .single()
-                .map(|d| d.date_naive());
-            let when = if day == Some(Local::now().date_naive()) {
-                "Today".to_string()
-            } else {
-                short_when(t)
-            };
-            format!("Last synced {when}, {}", clock_of(t))
-        });
-    [last, Some(host_of(&a.server))]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 fn recent_of(r: Option<&Run>, n: usize) -> Vec<Activity> {

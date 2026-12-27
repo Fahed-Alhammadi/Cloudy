@@ -14,8 +14,9 @@ app/
     src/main.rs       start-up, plugins, exit handling
     src/shell.rs      the core's Platform: secrets, trash, notifications, dialogs, opening things, login item, theme
     src/commands.rs   the one `cloudy` command (the tray panel may use only its own three calls)
-    src/tray.rs       tray icon and menu (from the core's `menu` model)
-    src/flyout.rs     the Windows tray panel (placement above the icon)
+    src/tray.rs       tray icon, its clicks, and the short menu of some Linux desktops (from the core's `menu` model)
+    src/linux_tray.rs Cloudy's own tray icon on KDE and GNOME (D-Bus)
+    src/flyout.rs     the tray panel (placement beside the icon)
     src/updater.rs    updates from GitHub releases (tauri-plugin-updater)
     src/badges/       File Explorer overlay handlers (Windows), file manager extensions (Linux)
     src/power.rs      wake from sleep → full rescan
@@ -55,7 +56,7 @@ Tests: `cargo test -p cloudy-desktop` (panel placement, badge install/uninstall,
 | --- | --- |
 | `CLOUDY_USER_DATA` | data folder (settings, sync state, activity); also honoured by installed builds |
 | `CLOUDY_HOME` | the home folder the default sync folder `~/Cloudy/<username>` is made in; also honoured by installed builds |
-| `CLOUDY_DEV_FLYOUT=1` | a left click on the tray icon opens the Windows tray panel on any system; `=open` opens it at start |
+| `CLOUDY_DEV_FLYOUT=open` | opens the tray panel at start |
 | `CLOUDY_FLYOUT_STAY=1` | the tray panel stays open when it loses the focus (screenshots) |
 | `CLOUDY_TEST_WEAK_STORE=1` | acts as a Linux desktop without a secret store (sign-ins are kept for the session only unless "Stay signed in" is ticked) |
 

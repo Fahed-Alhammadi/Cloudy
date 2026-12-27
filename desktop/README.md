@@ -16,10 +16,10 @@ switch. "Change…" asks for a *place*: the account's folder is `<place>/Cloudy/
 gives `Cloudy/<username>`, picking a folder already named after the account keeps it; `folderIn` in core/src/accounts.rs).
 Folders of two accounts may never be the same or one inside the other. The window's sidebar starts with an account
 switcher; Accounts lists them all (add, sign out, profile picture: cropped to a square ≤ 512 px JPEG in the window,
-`PUT /api/me/avatar`; servers before 1.20 get a clear message). The tray menu shows the first account's status, last
-sync and three recent items, and has a submenu per further account. On Windows a left click on the tray icon opens a
-panel above it instead (status per account, moving files, recent items, Open folder / Open on the web / Pause /
-Settings; `ui/flyout.*`, it may only use the `FLYOUT_CALLS` handlers); a right click opens the menu. Signing in to an account that is already there (same server and username) updates it instead of adding
+`PUT /api/me/avatar`; servers before 1.20 get a clear message). A left or right click on the tray (menu bar) icon opens a
+panel with the status, recent activity, Open folder, Open on web, Sync now, Pause and Settings (with several accounts,
+each has its own buttons); a double click opens the window. GNOME and other Linux desktops draw the menu themselves and
+get a short one. Signing in to an account that is already there (same server and username) updates it instead of adding
 it twice. `core/src/accounts.rs` (tests: `core/tests/accounts.rs`) holds the settings format, the default
 folders and the move below.
 
