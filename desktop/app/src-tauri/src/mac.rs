@@ -119,6 +119,50 @@ pub fn give_focus_back(app: &AppHandle) {
     }
 }
 
+/// After an update: opens this app again once this process has ended. False when that could not be arranged (or this is
+/// no `.app`, a development run).
+pub fn open_when_ended() -> bool {
+    let program = std::env::current_exe().unwrap_or_default();
+    let Some(bundle) = bundle_of(&program) else {
+        return false;
+    };
+    let mut open = Command::new("/usr/bin/open");
+    open.arg(bundle);
+    start_after(std::process::id(), &open)
+        .inspect_err(|e| {
+            eprintln!("Cloudy: the restart could not wait for this version to end: {e}")
+        })
+        .is_ok()
+}
+
+/// The `.app` a program is in.
+fn bundle_of(program: &Path) -> Option<&Path> {
+    let macos = program.parent()?;
+    let bundle = macos.parent()?.parent()?;
+    (macos.ends_with("Contents/MacOS") && bundle.extension().is_some_and(|e| e == "app"))
+        .then_some(bundle)
+}
+
+/// Runs `command` once the process `id` has ended (after 30 seconds in any case). Returns at once: a small shell
+/// waits, which outlives this process. A command that fails is tried again: the system may need a moment to notice
+/// that the old copy is gone, and without a new try the app would stay closed.
+fn start_after(id: u32, command: &Command) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::Stdio;
+    // The program and its arguments are handed over as arguments, never put into the script.
+    let wait = r#"id=$1; shift; n=0; while kill -0 "$id" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; n=0; until "$@"; do n=$((n+1)); [ $n -ge 10 ] && exit 1; sleep 0.5; done"#;
+    Command::new("/bin/sh")
+        .args(["-c", wait, "sh", &id.to_string()])
+        .arg(command.get_program())
+        .args(command.get_args())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(|_| ())
+}
+
 /// Started by the login item? Only known while the launch is handled (the "open application" Apple event says so),
 /// so this is asked during start-up.
 pub fn launched_at_login() -> bool {
@@ -215,6 +259,36 @@ pub fn set_finder(identifier: &str, on: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_new_version_starts_only_when_the_old_one_has_ended() {
+        let folder = tempfile::tempdir().unwrap();
+        let started = folder.path().join("started 'here'");
+        let mut old = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut new = Command::new("/usr/bin/touch");
+        new.arg(&started);
+        start_after(old.id(), &new).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert!(!started.exists(), "the old one still runs");
+        old.kill().unwrap();
+        old.wait().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !started.exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(started.exists(), "started once it had ended");
+    }
+
+    #[test]
+    fn only_a_program_in_an_app_is_opened_as_one() {
+        let bundle = |p: &str| bundle_of(Path::new(p)).map(|b| b.to_string_lossy().into_owned());
+        assert_eq!(
+            bundle("/Applications/Cloudy.app/Contents/MacOS/cloudy").as_deref(),
+            Some("/Applications/Cloudy.app")
+        );
+        assert_eq!(bundle("/work/target/debug/cloudy"), None);
+        assert_eq!(bundle(""), None);
+    }
 
     #[test]
     fn the_data_folder_is_application_support_cloudy() {

@@ -249,6 +249,13 @@ impl Updater {
                 if let Some(s) = self.shell.upgrade() {
                     s.exiting_now();
                 }
+                // macOS: Tauri's own restart opens the new copy before this one has ended, and the Dock then shows a
+                // second icon. A small shell waits for the end instead (mac.rs).
+                #[cfg(target_os = "macos")]
+                if crate::mac::open_when_ended() {
+                    self.app.exit(0);
+                    return;
+                }
                 self.app.restart();
             }
             Err(e) => {
