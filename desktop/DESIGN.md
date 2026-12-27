@@ -72,12 +72,17 @@ desktop/
 - **Secrets:** keyring-core with the system's own store (macOS Keychain, Windows Credential Manager, Linux Secret
   Service), service = the identifier, user = the account id. Linux probes the store at start; no store →
   session-only sign-in. `CLOUDY_TEST_WEAK_STORE=1` (debug) acts like such a desktop.
-- **Tray:** the menu is built from the core's `menu` model (first account inline, others as submenus, Settings…,
-  update item, Quit). Windows: left click = tray panel, right click = menu; the icon follows the taskbar's light/dark.
-  Linux: menu only, with an extra "Open Cloudy". macOS: a menu bar app (`LSUIElement`); the Dock icon shows only while
-  the window is open; the app menu has About, Check for Updates…, Settings…, Edit and Window.
-- **Tray panel** (`flyout.rs`, Windows): 380 px wide, height from the page (200–640), frameless, on top, hidden on
-  blur; placed above the icon inside the work area for any taskbar edge.
+- **Tray:** a left or right click opens the tray panel at once, a second click with the same button within the system's
+  double-click time closes it and opens the window (`tray.rs` `Clicks`; the time spent making the panel does not count).
+  Windows: the icon follows the taskbar's light/dark. macOS: a menu bar app (`LSUIElement`); the Dock icon shows only
+  while the window is open; the app menu has About, Check for Updates…, Settings…, Edit and Window.
+- **Tray on Linux** (`linux_tray.rs`): Tauri's icon hears no clicks there. KDE asks an icon without a menu to show its
+  own, so both clicks work as elsewhere; on Wayland the panel opens in the middle of the screen (an app may not place its
+  windows). GNOME hides an icon without a menu and draws the menu itself: a short one, a double click opens the window.
+  Other desktops: Tauri's icon with the same short menu. The short menu is built from the core's `menu` model.
+- **Tray panel** (`flyout.rs`): 380 px wide, height from the page (200–640), frameless, on top, hidden on blur; placed
+  beside the icon inside the work area for any taskbar edge or the Mac's menu bar. It may cover the icon (Windows' hidden
+  icons): a click on it right after it opened counts as the second one of a double click, never as a button.
 - **Notifications:** on macOS Apple's User Notifications framework (`mac::notifications`; the page and account travel
   in the request identifier); on Windows and Linux the notification plugin's click event. A click opens the page the
   notification is about (Conflicts), else the window.

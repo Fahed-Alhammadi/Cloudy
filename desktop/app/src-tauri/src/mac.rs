@@ -9,10 +9,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
 use objc2_foundation::NSAppleEventManager;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Wry};
+use tauri::{AppHandle, Manager, Wry};
 
 /// The app menu: Cloudy (About, Check for Updates…, Settings… ⌘,, Hide, Quit ⌘Q), Edit (so
 /// ⌘C/⌘V work in the window's fields), Window. Quit stops the engines first (`Shell::quit`).
@@ -71,6 +73,49 @@ pub fn data_dir(home: &Path, dev: bool, identifier: &str) -> PathBuf {
         support.join("Cloudy")
     } else {
         support.join(identifier)
+    }
+}
+
+/// How quickly the second click has to follow (System Settings → Mouse).
+pub fn double_click_time() -> std::time::Duration {
+    // SAFETY: a class method without arguments that returns seconds.
+    let s: f64 = unsafe { msg_send![class!(NSEvent), doubleClickInterval] };
+    std::time::Duration::from_secs_f64(s.clamp(0.1, 5.0))
+}
+
+/// The tray panel: a window without a title bar has square corners on the Mac, so its content is rounded here. It
+/// opens on the desktop in front, also beside a full-screen app.
+pub fn round_panel(w: &tauri::WebviewWindow) {
+    const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+    const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+    let w2 = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        let Ok(window) = w2.ns_window() else { return };
+        // SAFETY: on the main thread, where AppKit wants it; the pointer is this window's NSWindow.
+        unsafe {
+        let window = &*(window as *const AnyObject);
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![window, setOpaque: false];
+        let _: () = msg_send![window, setBackgroundColor: clear];
+        let _: () =
+            msg_send![window, setCollectionBehavior: MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_AUXILIARY];
+        let view: *mut AnyObject = msg_send![window, contentView];
+        let _: () = msg_send![view, setWantsLayer: true];
+        let layer: *mut AnyObject = msg_send![view, layer];
+        let _: () = msg_send![layer, setCornerRadius: 12.0f64];
+        let _: () = msg_send![layer, setMasksToBounds: true];
+        let _: () = msg_send![window, invalidateShadow];
+    }
+    });
+}
+
+/// The tray panel was closed by hand: the app used before is in front again (unless Cloudy's window is open).
+pub fn give_focus_back(app: &AppHandle) {
+    let open = app
+        .get_webview_window(crate::shell::MAIN)
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    if !open {
+        let _ = app.hide();
     }
 }
 

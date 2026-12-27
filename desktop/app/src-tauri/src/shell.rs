@@ -8,8 +8,6 @@ use std::time::Duration;
 
 use cloudy_core::app::{App, Config, Platform};
 use serde_json::{Value, json};
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIcon;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 #[cfg(not(target_os = "macos"))]
@@ -32,7 +30,8 @@ pub struct Shell {
     secrets: Secrets,
     pub updater: Arc<Updater>,
     pub flyout: flyout::Flyout,
-    pub tray: Mutex<Option<TrayIcon>>,
+    pub tray: Mutex<Option<tray::Tray>>,
+    pub clicks: Mutex<tray::Clicks>,
     /// Bundled files: legal/, explorer/CloudyBadges.dll (Windows), linux/ (Linux).
     resources: Option<PathBuf>,
     pub version: String,
@@ -66,6 +65,7 @@ impl Shell {
             at_login,
             secrets,
             tray: Mutex::default(),
+            clicks: Mutex::default(),
             resources,
             version,
             quitting: AtomicBool::new(false),
@@ -95,23 +95,6 @@ impl Shell {
         tauri::async_runtime::spawn(async move {
             if let Err(e) = me.core().await.call(name, args).await {
                 eprintln!("Cloudy: {name}: {e}");
-            }
-        });
-    }
-
-    /// Like `spawn_call`, for an action the user chose in a menu: an `{error}` answer is shown in a message.
-    pub fn spawn_call_shown(&self, name: &'static str, args: Vec<Value>) {
-        let me = self.me();
-        tauri::async_runtime::spawn(async move {
-            match me.core().await.call(name, args).await {
-                Ok(v) => {
-                    if let Some(e) = v["error"].as_str() {
-                        let _ =
-                            crate::dialogs::ask(&me.app, e.to_string(), "OK".into(), None, true)
-                                .await;
-                    }
-                }
-                Err(e) => eprintln!("Cloudy: {name}: {e}"),
             }
         });
     }
@@ -558,13 +541,6 @@ impl Platform for Shell {
     fn update(&self, action: String) -> String {
         self.updater.action(&action)
     }
-}
-
-/// A simple tray menu used until the core's first model arrives.
-pub fn starting_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let starting = MenuItem::with_id(app, "none", "Starting…", false, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Cloudy", true, Some("CmdOrCtrl+Q"))?;
-    Menu::with_items(app, &[&starting, &quit])
 }
 
 /// What a push asks the flyout to do: reload (sent when it is shown again).

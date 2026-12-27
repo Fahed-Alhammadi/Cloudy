@@ -1,6 +1,6 @@
 //! Cloudy for macOS, Windows and Linux: a tray (menu bar) app around the Rust core (`cloudy-core`). The core does the syncing, the
 //! accounts and everything the window shows; this shell gives it the system (`Platform` in shell.rs) and owns the
-//! window, the tray and its menu, the Windows tray panel, the updater and the file manager badges. The window (`ui/`)
+//! window, the tray icon and its panel, the updater and the file manager badges. The window (`ui/`)
 //! talks to the core through one command, `cloudy` (commands.rs), with the core's call names.
 //!
 //! Development builds (`cargo run`, debug) never touch an installed Cloudy (global rule 16): their own identifier
@@ -11,6 +11,8 @@ mod badges;
 mod commands;
 mod dialogs;
 mod flyout;
+#[cfg(target_os = "linux")]
+mod linux_tray;
 #[cfg(target_os = "macos")]
 mod mac;
 mod power;
