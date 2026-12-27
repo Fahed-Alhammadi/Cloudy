@@ -111,12 +111,16 @@ function foot(d) {
 // Right after it opened, a click here is the second one of a double click on the icon (the panel may cover it): the
 // shell opens the window, and no button under the pointer may take it (Quit!).
 let shownAt = performance.now();
-document.addEventListener('click', (e) => {
-  if (performance.now() - shownAt > 500 || e.detail === 0) return; // detail 0: the keyboard
+const second = (e) => {
+  if (performance.now() - shownAt > 500) return false;
   e.stopPropagation();
   e.preventDefault();
   void go('second');
-}, true);
+  return true;
+};
+document.addEventListener('click', (e) => { if (e.detail !== 0) second(e); }, true); // detail 0: the keyboard
+// The right button counts the same; later it does nothing here (never the web view's own menu: Back, Reload…).
+document.addEventListener('contextmenu', (e) => { if (!second(e)) e.preventDefault(); }, true);
 
 // Height: the panel window takes the page's height (flyout.rs keeps it within the screen). Measured after each load
 // too: on Linux nothing is reported while the window is still hidden, and it is shown only once its height is known.
