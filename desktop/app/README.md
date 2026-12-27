@@ -17,6 +17,7 @@ app/
     src/tray.rs       tray icon, its clicks, and the short menu of some Linux desktops (from the core's `menu` model)
     src/linux_tray.rs Cloudy's own tray icon on Linux (D-Bus)
     src/layer.rs      the panel's place on Wayland
+    src/linux_session.rs  one copy, notifications and opening things on Linux (D-Bus)
     src/flyout.rs     the tray panel (placement beside the icon)
     src/updater.rs    updates from GitHub releases (tauri-plugin-updater)
     src/badges/       File Explorer overlay handlers (Windows), file manager extensions (Linux)
@@ -73,8 +74,8 @@ cd desktop
 node app/scripts/notices.mjs                       # legal texts (needs cargo-about); a release build fails without them
 # Windows (x64): first build the Explorer DLL (node explorer/build.mjs)
 cargo tauri build --config app/src-tauri/packaging/windows.json
-# Linux x64 / arm64: first build Dolphin's plugin (linux/dolphin/build.sh) and fetch the layer-shell library
-# (linux/layer-shell/get.sh) for that architecture
+# Linux x64 / arm64: first build Dolphin's plugin (linux/dolphin/build.sh) and the layer-shell library
+# (linux/layer-shell/build.sh) for that architecture
 cargo tauri build --config app/src-tauri/packaging/linux-x64.json
 cargo tauri build --config app/src-tauri/packaging/linux-arm64.json
 ```

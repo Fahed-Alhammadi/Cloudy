@@ -14,6 +14,8 @@ mod flyout;
 #[cfg(target_os = "linux")]
 mod layer;
 #[cfg(target_os = "linux")]
+mod linux_session;
+#[cfg(target_os = "linux")]
 mod linux_tray;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -42,7 +44,10 @@ fn main() {
     // Windows and Linux: the login item starts Cloudy with --hidden. macOS: the launch says so (asked in setup).
     let at_login = std::env::args().any(|a| a == "--hidden");
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Linux: linux_session.rs instead.
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder
         // First: a second copy only brings the first one's window to the front.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(shell) = app.try_state::<Arc<Shell>>() {
@@ -50,7 +55,8 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+    let builder = builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(not(target_os = "macos"))]
@@ -75,6 +81,12 @@ fn main() {
             }
         })
         .setup(move |app| {
+            // First: a second copy only brings the first one's window to the front.
+            #[cfg(target_os = "linux")]
+            if !linux_session::only_copy(app.handle()) {
+                app.handle().cleanup_before_exit();
+                std::process::exit(0);
+            }
             #[cfg(target_os = "macos")]
             let at_login = at_login || mac::launched_at_login();
             let shell = Shell::new(app.handle().clone(), at_login)?;

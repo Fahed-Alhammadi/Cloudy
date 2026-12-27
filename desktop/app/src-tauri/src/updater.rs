@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tauri::AppHandle;
 use tauri::utils::config::BundleType;
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_opener::OpenerExt as _;
 use tauri_plugin_updater::{Error, Update, UpdaterExt as _};
 
@@ -116,6 +117,9 @@ impl Updater {
                     .filter(|u| u.starts_with("https://github.com/"))
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("{RELEASES}/latest"));
+                #[cfg(target_os = "linux")]
+                crate::linux_session::open(url);
+                #[cfg(not(target_os = "linux"))]
                 let _ = self.app.opener().open_url(url, None::<&str>);
             }
             _ => {}
@@ -275,6 +279,8 @@ impl Updater {
                     self.app.exit(0);
                     return;
                 }
+                #[cfg(target_os = "linux")]
+                crate::linux_session::give_up_name();
                 self.app.restart();
             }
             Err(e) => {

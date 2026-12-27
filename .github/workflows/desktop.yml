@@ -173,6 +173,18 @@ jobs:
         id: cargo
         working-directory: desktop
         run: cargo audit --no-fetch --deny warnings
+      # The advisory RUSTSEC-2026-0724 is accepted in audit.toml because no build contains the old version: checked here.
+      - name: No old zbus in a Linux build
+        working-directory: desktop
+        run: |
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            tree="$(cargo tree --locked --workspace --target "$t" -e normal,build,dev --prefix none)"
+            found="$(grep -E '^zbus v' <<< "$tree" | sort -u)"
+            echo "$t: $found"
+            if [ "$(wc -l <<< "$found")" -ne 1 ] || grep -qE '^zbus v([0-5]\.|6\.[0-8]\.)' <<< "$found"; then
+              echo "::error::An old zbus is built for $t (RUSTSEC-2026-0724)"; exit 1
+            fi
+          done
       # One open issue at a time: a later weekly failure with the issue still open adds nothing.
       - name: Open an issue for the advisory
         if: always() && github.event_name == 'schedule' && steps.cargo.outcome == 'failure'
@@ -337,9 +349,9 @@ jobs:
       # Dolphin (KDE) plugin, built natively for this architecture in Debian 13 (linux/dolphin/build.sh).
       - name: Dolphin plugin
         run: desktop/linux/dolphin/build.sh ${{ matrix.arch }}
-      # The tray panel's place on Wayland (linux/layer-shell/get.sh).
+      # The tray panel's place on Wayland (linux/layer-shell/build.sh).
       - name: Layer-shell library
-        run: desktop/linux/layer-shell/get.sh ${{ matrix.arch }}
+        run: desktop/linux/layer-shell/build.sh ${{ matrix.arch }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26

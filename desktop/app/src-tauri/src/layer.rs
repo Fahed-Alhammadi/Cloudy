@@ -1,7 +1,8 @@
 //! The tray panel on Wayland (KDE): an app may not say where its windows go there, so the panel is a "layer surface",
-//! as the desktop's own panels and menus are. Through GTK's layer-shell library: the system's, else the copy in the
-//! packages (linux/layer-shell/get.sh). It is opened at run time and never a requirement of the .deb, or the update of an
-//! installed Cloudy would fail. Without it the desktop decides where the panel goes.
+//! as the desktop's own panels and menus are. Through GTK's layer-shell library: the copy in the packages
+//! (linux/layer-shell/build.sh), else the system's, which may be an old one that crashes on tooltips. It is opened at run
+//! time and never a requirement of the .deb, or the update of an installed Cloudy would fail. Without it the desktop
+//! decides where the panel goes.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
@@ -28,14 +29,12 @@ fn library() -> Option<&'static Library> {
 
 fn open(shipped: Option<PathBuf>) -> Option<Library> {
     // SAFETY: a library without initialisers of its own; it is never closed.
-    unsafe {
-        Library::new("libgtk-layer-shell.so.0").or_else(|e| match shipped {
-            Some(file) => Library::new(file),
-            None => Err(e),
-        })
-    }
-    .inspect_err(|e| eprintln!("Cloudy: the tray panel cannot be placed on Wayland: {e}"))
-    .ok()
+    let library = |file: &std::path::Path| unsafe { Library::new(file) };
+    shipped
+        .and_then(|file| library(&file).ok())
+        .map_or_else(|| library("libgtk-layer-shell.so.0".as_ref()), Ok)
+        .inspect_err(|e| eprintln!("Cloudy: the tray panel cannot be placed on Wayland: {e}"))
+        .ok()
 }
 
 /// Makes the hidden, just made panel a layer surface. False: not on Wayland, or not possible there.

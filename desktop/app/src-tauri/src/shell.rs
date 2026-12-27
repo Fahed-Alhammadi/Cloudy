@@ -13,7 +13,9 @@ use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, Webvi
 #[cfg(not(target_os = "macos"))]
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_clipboard_manager::ClipboardExt as _;
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt as _;
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_opener::OpenerExt as _;
 use tokio::sync::watch;
 
@@ -38,6 +40,8 @@ pub struct Shell {
     quitting: AtomicBool,
     /// Set right before the app exits: an exit asked for now goes through.
     exiting: AtomicBool,
+    #[cfg(target_os = "linux")]
+    notifier: std::sync::OnceLock<Arc<crate::linux_session::Notifier>>,
     me: Weak<Shell>,
 }
 
@@ -70,6 +74,8 @@ impl Shell {
             version,
             quitting: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            notifier: Default::default(),
             me: me.clone(),
         }))
     }
@@ -118,6 +124,11 @@ impl Shell {
             crate::mac::notifications::set_up(Box::new(clicked));
             return;
         }
+        #[cfg(target_os = "linux")]
+        let _ = self.notifier.set(crate::linux_session::Notifier::new(
+            move |(page, account)| clicked(page, account),
+        ));
+        #[cfg(not(target_os = "linux"))]
         let _ = self.app.notification().on_action(move |a| {
             if a.action_id() != "tap" {
                 return;
@@ -422,20 +433,23 @@ impl Platform for Shell {
             crate::mac::notifications::post(&title, &body, page.as_deref(), account.as_deref());
             return;
         }
-        // Windows and Linux (and a Mac development run): the plugin; a click comes back through `on_action` with
-        // these extras (`listen_for_notification_clicks`).
-        let mut n = self
+        #[cfg(target_os = "linux")]
+        if let Some(n) = self.notifier.get() {
+            n.show(title, body, (page, account));
+        }
+        // Windows (and a Mac development run): the plugin; a click comes back through `on_action` with these extras
+        // (`listen_for_notification_clicks`).
+        #[cfg(not(target_os = "linux"))]
+        if let Err(e) = self
             .app
             .notification()
             .builder()
             .title(title)
             .body(body)
             .extra("page", page)
-            .extra("account", account);
-        if cfg!(target_os = "linux") {
-            n = n.icon("cloudy");
-        }
-        if let Err(e) = n.show() {
+            .extra("account", account)
+            .show()
+        {
             eprintln!("Cloudy: notification: {e}");
         }
     }
@@ -470,18 +484,29 @@ impl Platform for Shell {
             || url.starts_with("http://")
             || url.starts_with("ms-settings:")
             || url.starts_with("x-apple.systempreferences:");
+        #[cfg(target_os = "linux")]
+        if ok {
+            crate::linux_session::open(url);
+        }
+        #[cfg(not(target_os = "linux"))]
         if ok && let Err(e) = self.app.opener().open_url(url, None::<&str>) {
             eprintln!("Cloudy: open: {e}");
         }
     }
 
     fn show_in_file_manager(&self, path: String) {
+        #[cfg(target_os = "linux")]
+        crate::linux_session::show_in_file_manager(path);
+        #[cfg(not(target_os = "linux"))]
         if let Err(e) = self.app.opener().reveal_item_in_dir(&path) {
             eprintln!("Cloudy: show: {e}");
         }
     }
 
     fn open_path(&self, path: String) {
+        #[cfg(target_os = "linux")]
+        crate::linux_session::open(path);
+        #[cfg(not(target_os = "linux"))]
         if let Err(e) = self.app.opener().open_path(path, None::<&str>) {
             eprintln!("Cloudy: open: {e}");
         }

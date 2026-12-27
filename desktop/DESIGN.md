@@ -88,14 +88,19 @@ desktop/
   XFCE and LXQt never pass a right click on; GNOME hides an icon without a menu and draws the menu itself. The short
   menu is built from the core's `menu` model. The icon is a drawing the desktop paints in its bar's text colour.
 - **Panel on Wayland** (`layer.rs`): an app may not place its windows there, so the panel is a layer surface, through
-  GTK's layer-shell library (the system's, else the copy in the packages). It must never become a `depends` of the .deb:
+  GTK's layer-shell library (the copy in the packages, `linux/layer-shell/build.sh`, before the system's: older ones crash
+  when a tooltip appears just after the panel closed). It must never become a `depends` of the .deb:
   the updater installs with `dpkg -i`, which fails when a new requirement is missing.
 - **Tray panel** (`flyout.rs`): 380 px wide, height from the page (200–640), frameless, on top, hidden on blur; placed
   beside the icon inside the work area for any taskbar edge or the Mac's menu bar. It may cover the icon (Windows' hidden
   icons): a click on it right after it opened counts as the second one of a double click, never as a button.
 - **Notifications:** on macOS Apple's User Notifications framework (`mac::notifications`; the page and account travel
-  in the request identifier); on Windows and Linux the notification plugin's click event. A click opens the page the
-  notification is about (Conflicts), else the window.
+  in the request identifier); on Windows the notification plugin's click event; on Linux `linux_session.rs`. A click
+  opens the page the notification is about (Conflicts), else the window.
+- **One copy, notifications, opening things on Linux** (`linux_session.rs`): own code over D-Bus instead of Tauri's
+  plugins, which use an old zbus (RUSTSEC-2026-0724). The names on the bus are the plugins' own, so older copies are
+  still found. A program opened from the AppImage gets the desktop's paths back, or it loads the AppImage's libraries
+  and does not start.
 - **Login item:** macOS registers the app itself with Login Items (SMAppService); a login start is told apart by the
   login Apple event. Windows and Linux use the autostart entry.
 - **Sleep/wake:** Tauri has no power events; a thread notices the wall clock jumping and calls the core's `wake`.

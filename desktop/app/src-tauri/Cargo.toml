@@ -19,9 +19,6 @@ tauri-build = { version = "2", features = [] }
 cloudy-core = { path = "../../core" }
 tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
 tauri-plugin-clipboard-manager = "2"
-tauri-plugin-notification = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 # Native dialogs without the dialog plugin (see src/dialogs.rs); the same features the plugin uses.
 rfd = { version = "0.18", default-features = false, features = ["gtk3", "common-controls-v6"] }
@@ -33,6 +30,12 @@ tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sy
 trash = "5"
 url = "2"
 
+# On Linux src/linux_session.rs does what these do, with a current zbus.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+
 # Start at login on Windows and Linux; the Mac registers the app with Login Items itself (src/mac.rs).
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-autostart = "2"
@@ -43,12 +46,14 @@ windows-native-keyring-store = "1.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service-keyring-store = { version = "1.1", features = ["crypto-rust"] }
-# The tray icon on KDE and GNOME (src/linux_tray.rs); the notification plugin brings the same zbus.
+# The tray icon (src/linux_tray.rs), one copy, notifications (src/linux_session.rs).
 zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-util = "0.3"
 # The tray panel beside the icon on Wayland (src/layer.rs); gtk is the version Tauri uses.
 gtk = "0.19"
 libloading = "0.9"
+# Links and folders (xdg-open and the like).
+open = "5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
@@ -61,4 +66,9 @@ block2 = "0.6.2"
 [dev-dependencies]
 tempfile = "3"
 # Only for the test that reads a sign-in written by keyring 3 (Cloudy 3.0.0) with the new code.
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# keyring 3's store with its encryption. Named here, not as keyring's feature "crypto-rust": that one also puts an unused
+# crate with an old zbus into Cargo.lock.
+dbus-secret-service = { version = "4", features = ["crypto-rust"] }
