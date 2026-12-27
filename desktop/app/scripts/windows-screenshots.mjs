@@ -1,6 +1,6 @@
 // Screenshots of the desktop app for the README and the website, taken on the Windows test VM (claude-win-vm):
 // installs the newest release, signs in to a throwaway server with the fictional demo account (ios/appstore/seed.py),
-// waits for the first sync, and photographs the window's pages in the light theme. Then it removes everything it made.
+// waits for the first sync, and photographs the window's pages and the tray menu in the light theme. Then it removes everything it made.
 //
 // Same needs as windows-update-test.mjs: the VM's GUI helper and Playwright, and a server tunnelled to the VM.
 //   node desktop\app\scripts\windows-screenshots.mjs --server http://localhost:18096 --user sarah --password-file C:\work\Cloudy\_vm\pics-pw
@@ -98,6 +98,43 @@ try {
     if (await nav.count()) { await nav.click(); await shoot(name); }
   }
   await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+
+  // The menu at the tray icon: a real click on the icon (on the taskbar or among the hidden icons) opens it.
+  // Windows may close the hidden icons again before the click: a few tries. (The helper counts an exception as a failure
+  // even when the script catches it, so the elements are looked for without Find-GuiElement.)
+  desk(`$root = [Windows.Automation.AutomationElement]::RootElement
+$all = [Windows.Automation.Condition]::TrueCondition
+function Named($in, $name) {
+  foreach ($e in $in.FindAll('Descendants', $all)) {
+    if ($e.Current.Name -like $name -and $e.Current.BoundingRectangle.Width -gt 0) { return $e }
+  }
+}
+foreach ($try in 1..5) {
+  $bars = @($root.FindAll('Children', $all))
+  $bar = $bars | Where-Object { $_.Current.ClassName -eq 'Shell_TrayWnd' } | Select-Object -First 1
+  $icon = Named $bar '*Cloudy: *'
+  if (-not $icon) {
+    $more = Named $bar '*idden*'
+    if ($more) { Invoke-GuiElement $more; Start-Sleep -Milliseconds 800 }
+    foreach ($w in @($root.FindAll('Children', $all))) {
+      if (($w.Current.Name + $w.Current.ClassName) -like '*verflow*') { $icon = Named $w '*Cloudy: *' }
+    }
+  }
+  if ($icon) { break }
+  Start-Sleep 1
+}
+if (-not $icon) { throw 'no Cloudy icon in the tray' }
+Invoke-GuiClick $icon`);
+  const menu = await pageOf(browser, (p) => p.url().includes('flyout'));
+  await menu.getByText('Open Cloudy').first().waitFor({ timeout: 15_000 });
+  await sleep(1500);
+  const size = await menu.evaluate(() => ({ width: 380, height: Math.ceil(document.getElementById('panel').scrollHeight) }));
+  const mc = await menu.context().newCDPSession(menu);
+  await mc.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 2, mobile: false });
+  await sleep(800);
+  const { data } = await mc.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(shots, 'desktop-menu.png'), Buffer.from(data, 'base64'));
+  step(`took desktop-menu.png (${size.width} x ${size.height})`);
   await browser.close().catch(() => {});
   ok = true;
 } finally {
