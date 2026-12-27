@@ -164,7 +164,12 @@ struct AddMenu: ViewModifier {
         .accessibilityLabel(Text("Add"))
     }
 
+    /// A photo that comes from iCloud first takes a while: also when Cloudy is left meanwhile, for as long as iOS allows.
     private func uploadPhotos(_ items: [PhotosPickerItem]) async {
+        await BackgroundTime.hold("pick") { await readPhotos(items) }
+    }
+
+    private func readPhotos(_ items: [PhotosPickerItem]) async {
         let stamp = fileStamp.string(from: Date())
         var unread = 0
         for (i, item) in items.enumerated() {
@@ -192,19 +197,23 @@ struct AddMenu: ViewModifier {
     private func uploadFiles(_ urls: [URL]) {
         let folder = folder
         Task {
-            for url in urls {
-                do {
-                    let copy = try await Task.detached(priority: .userInitiated) { () throws -> URL in
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        let copy = FileCache.uploadCopyURL(url.lastPathComponent)
-                        try FileManager.default.copyItem(at: url, to: copy)
-                        return copy
-                    }.value
-                    uploads.start(copy, name: url.lastPathComponent, parentId: folder)
-                } catch {
-                    actions.error = errorText(error)
-                }
+            await BackgroundTime.hold("pick") { await copyFiles(urls, to: folder) }
+        }
+    }
+
+    private func copyFiles(_ urls: [URL], to folder: Int64) async {
+        for url in urls {
+            do {
+                let copy = try await Task.detached(priority: .userInitiated) { () throws -> URL in
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let copy = FileCache.uploadCopyURL(url.lastPathComponent)
+                    try FileManager.default.copyItem(at: url, to: copy)
+                    return copy
+                }.value
+                uploads.start(copy, name: url.lastPathComponent, parentId: folder)
+            } catch {
+                actions.error = errorText(error)
             }
         }
     }

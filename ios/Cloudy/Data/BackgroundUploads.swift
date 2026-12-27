@@ -373,6 +373,9 @@ enum LeavingApp {
                 try? await Task.sleep(for: .seconds(after))
                 guard !Task.isCancelled, UIApplication.shared.applicationState == .background else { return }
                 gone = true
+                #if DEBUG
+                NSLog("CLOUDY background: handing over")
+                #endif
                 Uploads.shared.handOver()
                 await Backup.shared.handOver()
             }

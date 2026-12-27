@@ -88,6 +88,7 @@ enum Screenshots {
             Task { @MainActor in
                 await BackgroundTime.hold("late") {
                     try? await Task.sleep(for: .seconds(late))
+                    NSLog("CLOUDY_UPLOAD_TEST late: %d files are ready", files.count)
                     for (url, name) in files { uploads.start(url, name: name, parentId: folder) }
                     try? await Task.sleep(for: .seconds(2))
                 }

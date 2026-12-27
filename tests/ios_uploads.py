@@ -102,6 +102,13 @@ def copies():
     return os.listdir(folder) if os.path.isdir(folder) else []
 
 
+def started(name, count):
+    """Waits until the app has its test files: a slow machine takes many seconds to get there, and an app left before that has nothing to send."""
+    data = simctl('get_app_container', DEVICE, 'io.cloudy.app', 'data').stdout.strip()
+    ours = lambda: len([f for f in os.listdir(os.path.join(data, 'tmp')) if f.startswith('upload-' + name)])
+    if not until(60, lambda: ours() >= count): print(f'  the app did not start its uploads within a minute ({ours()} of {count} files)', flush=True)
+
+
 def until(seconds, test):
     end = time.time() + seconds
     while time.time() < end:
@@ -117,7 +124,7 @@ simctl('install', DEVICE, APP)
 
 print('== uploads go on when the app is left')
 launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:6x2000000', CLOUDY_UPLOAD_NAME='left')
-time.sleep(5); shot('1-uploading')
+started('left', 6); time.sleep(3); shot('1-uploading')
 leave(); left = time.time()
 mine = lambda: {k: n for k, n in files(root).items() if k.startswith('left')}
 early = len(mine())
@@ -129,12 +136,12 @@ check('each with its size', all(n['size'] == 2_000_000 for n in mine().values())
 back(); time.sleep(4); shot('2-back')
 
 print('== a file that gets ready after the app was left')
-launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:4x3000000', CLOUDY_UPLOAD_NAME='late', CLOUDY_UPLOAD_LATE='9')
-time.sleep(4); leave()
+launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:4x3000000', CLOUDY_UPLOAD_NAME='late', CLOUDY_UPLOAD_LATE='12')
+started('late', 4); leave()
 late = lambda: {k: n for k, n in files(root).items() if k.startswith('late')}
 # What an app starts while it is closed, iOS sends when it sees fit (a minute later on a slow machine): so the hand-over
 # is checked with the app closed, and the arrival at the latest once it is open again.
-handed = until(30, lambda: len(copies()) + len(late()) >= 4)
+handed = until(40, lambda: len(copies()) + len(late()) >= 4)
 check('is given to iOS without the app', handed, (copies(), sorted(late())))
 until(45, lambda: len(late()) == 4)
 print(f'  ({len(late())} of 4 had arrived before the app was opened)')
@@ -168,7 +175,7 @@ else:
 print('== signing out')
 rate[0] = 100
 launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:2x3000000', CLOUDY_UPLOAD_NAME='out')
-time.sleep(4); leave()
+started('out', 2); time.sleep(1); leave()
 check('iOS has the files', until(20, lambda: len(copies()) == 2), copies())
 api('POST', '/api/auth/revoke')
 back()
