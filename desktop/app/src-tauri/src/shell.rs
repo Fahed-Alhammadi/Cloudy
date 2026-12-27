@@ -169,7 +169,8 @@ impl Shell {
             }
             me.updater.start_schedule();
             if dev_env("CLOUDY_DEV_FLYOUT").as_deref() == Some("open") {
-                flyout::toggle(&me, None);
+                let app = me.app.clone();
+                let _ = app.run_on_main_thread(move || flyout::toggle(&me, None));
             }
         });
     }

@@ -337,6 +337,9 @@ jobs:
       # Dolphin (KDE) plugin, built natively for this architecture in Debian 13 (linux/dolphin/build.sh).
       - name: Dolphin plugin
         run: desktop/linux/dolphin/build.sh ${{ matrix.arch }}
+      # The tray panel's place on Wayland (linux/layer-shell/get.sh).
+      - name: Layer-shell library
+        run: desktop/linux/layer-shell/get.sh ${{ matrix.arch }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -381,7 +384,7 @@ jobs:
           [ "$(basename "${debs[0]}")" = "Cloudy_${VERSION}_${DEB}.deb" ] || { echo "::error::${debs[0]} is not named for $VERSION/$DEB"; exit 1; }
           dpkg-deb -c "${debs[0]}" > "$RUNNER_TEMP/deb.txt"
           for f in usr/bin/cloudy usr/lib/Cloudy/linux/dolphin/cloudyoverlay.so usr/lib/Cloudy/linux/cloudy-badges.py \
-            usr/lib/Cloudy/linux/icons usr/lib/Cloudy/legal/third-party.txt usr/lib/Cloudy/legal/LICENSE.txt; do
+            usr/lib/Cloudy/linux/icons usr/lib/Cloudy/linux/libgtk-layer-shell.so.0 usr/lib/Cloudy/legal/third-party.txt usr/lib/Cloudy/legal/LICENSE.txt; do
             grep -qE "[ /]$f/?\$" "$RUNNER_TEMP/deb.txt" || { cat "$RUNNER_TEMP/deb.txt"; echo "::error::$f is not in the .deb"; exit 1; }
           done
           dpkg-deb -e "${debs[0]}" "$RUNNER_TEMP/control"

@@ -40,6 +40,7 @@ desktop/out/
 desktop/finder/build/
 desktop/explorer/build/
 desktop/linux/dolphin/build/
+desktop/linux/layer-shell/build/
 
 # Store listing images and videos (App Store, Google Play): large, rendered locally. The website keeps its own copies.
 Store/

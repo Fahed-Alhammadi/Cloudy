@@ -12,6 +12,8 @@ mod commands;
 mod dialogs;
 mod flyout;
 #[cfg(target_os = "linux")]
+mod layer;
+#[cfg(target_os = "linux")]
 mod linux_tray;
 #[cfg(target_os = "macos")]
 mod mac;

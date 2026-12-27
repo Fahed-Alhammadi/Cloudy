@@ -31,6 +31,9 @@ struct St {
     height: Option<f64>,
     /// Shown since it was made (it waits for the page's first height).
     shown: bool,
+    /// Linux: a Wayland layer surface (layer.rs), placed its own way.
+    #[cfg(target_os = "linux")]
+    layer: bool,
 }
 
 fn physical(rect: &Rect) -> (f64, f64, f64, f64) {
@@ -106,6 +109,12 @@ fn show(shell: &Shell) {
         Ok(w) => {
             #[cfg(target_os = "macos")]
             crate::mac::round_panel(&w);
+            #[cfg(target_os = "linux")]
+            {
+                let layer =
+                    crate::layer::set_up(&w, shell.resource("linux/libgtk-layer-shell.so.0"));
+                shell.flyout.st.lock().unwrap().layer = layer;
+            }
             let me = w.clone();
             w.on_window_event(move |e| {
                 if let WindowEvent::Focused(false) = e
@@ -156,6 +165,15 @@ pub fn height(shell: &Shell, px: Option<f64>) {
 fn place(shell: &Shell, w: &WebviewWindow) {
     let (icon, height) = {
         let st = shell.flyout.st.lock().unwrap();
+        #[cfg(target_os = "linux")]
+        if st.layer {
+            let (icon, height) = (st.icon.map(|i| (i.0, i.1)), st.height.unwrap_or(420.0));
+            let w = w.clone();
+            let _ = shell
+                .app
+                .run_on_main_thread(move || crate::layer::place(&w, icon, WIDTH, height));
+            return;
+        }
         (st.icon, st.height.unwrap_or(420.0))
     };
     let monitor = icon

@@ -18,8 +18,8 @@ Folders of two accounts may never be the same or one inside the other. The windo
 switcher; Accounts lists them all (add, sign out, profile picture: cropped to a square ≤ 512 px JPEG in the window,
 `PUT /api/me/avatar`; servers before 1.20 get a clear message). A left or right click on the tray (menu bar) icon opens a
 panel with the status, recent activity, Open folder, Open on web, Sync now, Pause and Settings (with several accounts,
-each has its own buttons); a double click opens the window. GNOME and other Linux desktops draw the menu themselves and
-get a short one. Signing in to an account that is already there (same server and username) updates it instead of adding
+each has its own buttons); a double click opens the window. GNOME draws the menu itself and gets a short one, as does a
+right click on XFCE and LXQt (table in DESIGN.md). Signing in to an account that is already there (same server and username) updates it instead of adding
 it twice. `core/src/accounts.rs` (tests: `core/tests/accounts.rs`) holds the settings format, the default
 folders and the move below.
 

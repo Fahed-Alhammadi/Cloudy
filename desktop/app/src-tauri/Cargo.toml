@@ -46,6 +46,9 @@ dbus-secret-service-keyring-store = { version = "1.1", features = ["crypto-rust"
 # The tray icon on KDE and GNOME (src/linux_tray.rs); the notification plugin brings the same zbus.
 zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-util = "0.3"
+# The tray panel beside the icon on Wayland (src/layer.rs); gtk is the version Tauri uses.
+gtk = "0.19"
+libloading = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0", features = ["keychain"] }

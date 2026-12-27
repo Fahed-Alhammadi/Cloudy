@@ -41,6 +41,7 @@ for (const g of groups) add(g.crates.join(', '), g.license, g.text);
 add('Inter (font)', 'SIL Open Font License 1.1', readFileSync(path.join(app, 'ui/fonts/Inter/LICENSE.txt'), 'utf8'));
 add('IBM Plex Sans Arabic (font)', 'SIL Open Font License 1.1', readFileSync(path.join(app, 'ui/fonts/OFL.txt'), 'utf8'));
 add('Lucide (icons)', 'ISC License', readFileSync(path.join(desktop, 'legal/lucide-LICENSE.txt'), 'utf8'));
+add('GTK Layer Shell (library in the Linux packages, https://github.com/wmww/gtk-layer-shell)', 'MIT License, parts LGPL-3.0-or-later', readFileSync(path.join(desktop, 'legal/gtk-layer-shell-LICENSE.txt'), 'utf8'));
 
 mkdirSync(out, { recursive: true });
 copyFileSync(path.resolve(desktop, '..', 'LICENSE'), path.join(out, 'LICENSE.txt'));
@@ -48,4 +49,4 @@ writeFileSync(path.join(out, 'third-party.txt'),
   'Cloudy for desktop includes the following third-party software and fonts. The window is drawn by the system\'s ' +
   'own web view (Microsoft Edge WebView2 on Windows, WebKitGTK on Linux), which is not part of Cloudy.\n\n' +
   parts.join('\n' + '-'.repeat(60) + '\n\n'));
-console.log(`legal/ written: ${groups.reduce((n, g) => n + g.crates.length, 0)} crate entries, two fonts and one icon set`);
+console.log(`legal/ written: ${groups.reduce((n, g) => n + g.crates.length, 0)} crate entries, two fonts, one icon set and one library`);

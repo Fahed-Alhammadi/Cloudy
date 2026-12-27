@@ -76,10 +76,20 @@ desktop/
   double-click time closes it and opens the window (`tray.rs` `Clicks`; the time spent making the panel does not count).
   Windows: the icon follows the taskbar's light/dark. macOS: a menu bar app (`LSUIElement`); the Dock icon shows only
   while the window is open; the app menu has About, Check for Updates…, Settings…, Edit and Window.
-- **Tray on Linux** (`linux_tray.rs`): Tauri's icon hears no clicks there. KDE asks an icon without a menu to show its
-  own, so both clicks work as elsewhere; on Wayland the panel opens in the middle of the screen (an app may not place its
-  windows). GNOME hides an icon without a menu and draws the menu itself: a short one, a double click opens the window.
-  Other desktops: Tauri's icon with the same short menu. The short menu is built from the core's `menu` model.
+- **Tray on Linux** (`linux_tray.rs`): Tauri's icon hears no clicks there, so Cloudy has its own over D-Bus.
+
+  | Desktop | Left | Right | Double |
+  |---|---|---|---|
+  | KDE, Cinnamon, MATE | panel | panel | window |
+  | XFCE, LXQt, others with such a tray | panel | short menu | window |
+  | GNOME | short menu | short menu | window |
+  | Only the old X11 tray (Tauri's icon) | short menu | short menu | |
+
+  XFCE and LXQt never pass a right click on; GNOME hides an icon without a menu and draws the menu itself. The short
+  menu is built from the core's `menu` model. The icon is a drawing the desktop paints in its bar's text colour.
+- **Panel on Wayland** (`layer.rs`): an app may not place its windows there, so the panel is a layer surface, through
+  GTK's layer-shell library (the system's, else the copy in the packages). It must never become a `depends` of the .deb:
+  the updater installs with `dpkg -i`, which fails when a new requirement is missing.
 - **Tray panel** (`flyout.rs`): 380 px wide, height from the page (200–640), frameless, on top, hidden on blur; placed
   beside the icon inside the work area for any taskbar edge or the Mac's menu bar. It may cover the icon (Windows' hidden
   icons): a click on it right after it opened counts as the second one of a double click, never as a button.

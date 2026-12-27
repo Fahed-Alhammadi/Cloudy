@@ -1,21 +1,28 @@
-//! Cloudy's own tray icon on KDE and GNOME (the StatusNotifierItem protocol over D-Bus): Tauri's hears no clicks on
-//! Linux.
-//!   KDE    asks an icon that has no menu to show its own, so both clicks open the tray panel (tray.rs `clicked`)
-//!   GNOME  (its AppIndicator extension) hides an icon without a menu and draws the menu itself: the short one is
-//!          served here (com.canonical.dbusmenu); a double click is reported and opens the window
-//! Other desktops keep Tauri's icon with the short menu.
+//! Cloudy's own tray icon on Linux (the StatusNotifierItem protocol over D-Bus): Tauri's hears no clicks there.
+//!   KDE, Cinnamon, MATE  ask an icon that has no menu to show its own: both clicks open the tray
+//!                        panel (tray.rs)
+//!   XFCE, LXQt           a left click opens the panel; a right click is never passed on, so it shows the short menu
+//!   GNOME                (its AppIndicator extension) hides an icon without a menu and draws the menu for both
+//!                        clicks: the short one; a double click is reported and opens the window
+//!   others               as XFCE when a tray of this kind is there at the start, else Tauri's icon (it also knows the
+//!                        old X11 tray) with the short menu
+//! The short menu is served here (com.canonical.dbusmenu).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use tauri::{PhysicalPosition, PhysicalSize, Rect};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, Rect};
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, ObjectPath, OwnedVariant, Structure, Variant, connection, fdo, interface};
 
 use crate::shell::Shell;
 use crate::tray::{self, menu, menu::Entry};
 
+/// The cloud as a drawing the desktop paints in its panel's own text colour (dark on a light panel). Its name must not
+/// begin with "cloudy-": for such names desktops also take "cloudy", the installed app's own icon.
+const SYMBOL: &str = "cloudytray-symbolic";
+const SYMBOL_SVG: &[u8] = include_bytes!("../../../assets/icons/cloudytray-symbolic.svg");
 const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/MenuBar";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -23,18 +30,41 @@ const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Desktop {
     Kde,
+    Cinnamon,
+    Mate,
+    Xfce,
     Gnome,
+    Other,
 }
 
-fn desktop(current: &str) -> Option<Desktop> {
-    let is = |name: &str| current.split(':').any(|d| d.eq_ignore_ascii_case(name));
-    if is("KDE") {
-        Some(Desktop::Kde)
-    } else if is("GNOME") || is("Unity") {
-        Some(Desktop::Gnome)
-    } else {
-        None
-    }
+fn desktop(current: &str) -> Desktop {
+    let known = current.split(':').find_map(|d| {
+        Some(match d.to_ascii_uppercase().as_str() {
+            "KDE" => Desktop::Kde,
+            "X-CINNAMON" | "CINNAMON" => Desktop::Cinnamon,
+            "MATE" => Desktop::Mate,
+            "XFCE" | "LXQT" => Desktop::Xfce,
+            "GNOME" | "UNITY" => Desktop::Gnome,
+            _ => return None,
+        })
+    });
+    known.unwrap_or(Desktop::Other)
+}
+
+/// Whether a tray of this kind runs now (asked for at most a second).
+fn tray_there() -> bool {
+    let ask = async {
+        let conn = Connection::session().await.ok()?;
+        let dbus = fdo::DBusProxy::new(&conn).await.ok()?;
+        dbus.name_has_owner(WATCHER.try_into().ok()?).await.ok()
+    };
+    // The timer needs the runtime around it, so it is made inside.
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(1), ask).await
+    })
+    .ok()
+    .flatten()
+        == Some(true)
 }
 
 /// (width, height, ARGB32 in network byte order), as the protocol wants it.
@@ -42,8 +72,10 @@ type Pixmap = (i32, i32, Vec<u8>);
 
 struct State {
     shell: Weak<Shell>,
-    gnome: bool,
+    desktop: Desktop,
     icon: Vec<Pixmap>,
+    /// The folder of the drawn icon; empty when it could not be written (the white picture is used then).
+    icon_dir: String,
     tip: Mutex<String>,
     entries: Mutex<Vec<Entry>>,
     revision: AtomicU32,
@@ -55,10 +87,13 @@ pub struct Handle {
     conn: Arc<tokio::sync::OnceCell<Connection>>,
 }
 
-/// None on other desktops, or without a session bus: Tauri's icon is used.
+/// None without a session bus, or on an unknown desktop without such a tray: Tauri's icon is used.
 pub fn create(shell: &Arc<Shell>) -> Option<Handle> {
-    let kind = desktop(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())?;
+    let kind = desktop(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default());
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS")?;
+    if kind == Desktop::Other && !tray_there() {
+        return None;
+    }
     let image = tray::icon().ok()?;
     let argb = image
         .rgba()
@@ -70,7 +105,8 @@ pub fn create(shell: &Arc<Shell>) -> Option<Handle> {
     let handle = Handle {
         state: Arc::new(State {
             shell: Arc::downgrade(shell),
-            gnome: kind == Desktop::Gnome,
+            desktop: kind,
+            icon_dir: write_symbol(shell, kind),
             icon: vec![(image.width() as i32, image.height() as i32, argb)],
             tip: Mutex::new("Cloudy".into()),
             entries: Mutex::new(menu::starting()),
@@ -85,6 +121,30 @@ pub fn create(shell: &Arc<Shell>) -> Option<Handle> {
         }
     });
     Some(handle)
+}
+
+/// Cinnamon paints an icon in its own colours only when it finds it by name among the user's icons; the others look in
+/// the folder the icon names.
+fn write_symbol(shell: &Shell, desktop: Desktop) -> String {
+    let paths = shell.app.path();
+    let dir = if desktop == Desktop::Cinnamon {
+        paths
+            .data_dir()
+            .map(|d| d.join("icons/hicolor/scalable/status"))
+    } else {
+        paths.app_data_dir().map(|d| d.join("tray"))
+    };
+    let Ok(dir) = dir else {
+        return String::new();
+    };
+    let file = dir.join(format!("{SYMBOL}.svg"));
+    let there = std::fs::read(&file).is_ok_and(|b| b == SYMBOL_SVG);
+    if there || (std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&file, SYMBOL_SVG).is_ok())
+    {
+        dir.to_string_lossy().into_owned()
+    } else {
+        String::new()
+    }
 }
 
 impl Handle {
@@ -148,6 +208,11 @@ async fn register(conn: &Connection) {
     }
 }
 
+fn on_wayland() -> bool {
+    use gtk::prelude::*;
+    gtk::gdk::Display::default().is_some_and(|d| d.backend().is_wayland())
+}
+
 struct Item(Arc<State>);
 
 impl Item {
@@ -155,20 +220,25 @@ impl Item {
         let Some(shell) = self.0.shell.upgrade() else {
             return;
         };
-        if self.0.gnome {
+        if self.0.desktop == Desktop::Gnome {
             // The extension calls Activate for a double click only (a single one shows the menu).
             shell.show_window();
             return;
         }
         let app = shell.app.clone();
         let _ = app.run_on_main_thread(move || {
-            // The protocol says where the click was, not where the icon is; (0, 0) is "not known" (Wayland).
-            let at = (x, y) != (0, 0);
-            let rect = Rect {
+            // The protocol says where the click was, not where the icon is, and MATE says it wrong. X11 knows where
+            // the pointer is; on Wayland only the desktop does ((0, 0): it did not say).
+            let pointer = (!on_wayland())
+                .then(|| shell.app.cursor_position().ok())
+                .flatten()
+                .map(|p| (p.x as i32, p.y as i32));
+            let at = pointer.or(((x, y) != (0, 0)).then_some((x, y)));
+            let rect = at.map(|(x, y)| Rect {
                 position: PhysicalPosition::new(x, y).into(),
                 size: PhysicalSize::new(1u32, 1u32).into(),
-            };
-            tray::clicked(&shell, right, at.then_some(&rect));
+            });
+            tray::clicked(&shell, right, rect.as_ref());
         });
     }
 }
@@ -217,15 +287,34 @@ impl Item {
         false
     }
 
-    /// KDE: no menu, so it calls ContextMenu.
+    /// Without a menu the desktop calls ContextMenu. MATE takes any path for a menu, so there it must not exist.
     #[zbus(property)]
-    fn menu(&self) -> ObjectPath<'static> {
-        ObjectPath::from_static_str_unchecked(if self.0.gnome { MENU } else { "/NO_DBUSMENU" })
+    fn menu(&self) -> fdo::Result<ObjectPath<'static>> {
+        Ok(ObjectPath::from_static_str_unchecked(
+            match self.0.desktop {
+                Desktop::Kde | Desktop::Cinnamon => "/NO_DBUSMENU",
+                Desktop::Mate => return Err(fdo::Error::UnknownProperty("no menu".into())),
+                Desktop::Xfce | Desktop::Gnome | Desktop::Other => MENU,
+            },
+        ))
     }
 
     #[zbus(property)]
     fn icon_name(&self) -> &str {
-        ""
+        if self.0.icon_dir.is_empty() {
+            ""
+        } else {
+            SYMBOL
+        }
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> String {
+        if self.0.desktop == Desktop::Cinnamon {
+            String::new()
+        } else {
+            self.0.icon_dir.clone()
+        }
     }
 
     #[zbus(property)]
@@ -423,10 +512,12 @@ mod tests {
 
     #[test]
     fn which_desktop() {
-        assert_eq!(desktop("KDE"), Some(Desktop::Kde));
-        assert_eq!(desktop("ubuntu:GNOME"), Some(Desktop::Gnome));
-        assert_eq!(desktop("XFCE"), None);
-        assert_eq!(desktop(""), None);
+        assert_eq!(desktop("KDE"), Desktop::Kde);
+        assert_eq!(desktop("XFCE"), Desktop::Xfce);
+        assert_eq!(desktop("X-Cinnamon"), Desktop::Cinnamon);
+        assert_eq!(desktop("ubuntu:GNOME"), Desktop::Gnome);
+        assert_eq!(desktop("sway"), Desktop::Other);
+        assert_eq!(desktop(""), Desktop::Other);
     }
 
     #[test]
