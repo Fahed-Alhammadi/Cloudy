@@ -59,10 +59,29 @@ fn can_install() -> bool {
             let p = p.to_string_lossy();
             !p.contains("/AppTranslocation/") && !p.starts_with("/Volumes/")
         }),
-        Some(BundleType::AppImage) => std::env::var_os("APPIMAGE")
-            .is_some_and(|p| std::fs::OpenOptions::new().append(true).open(p).is_ok()),
+        Some(BundleType::AppImage) => {
+            std::env::var_os("APPIMAGE").is_some_and(|p| replaceable(std::path::Path::new(&p)))
+        }
         _ => false,
     }
+}
+
+/// Whether the user may put another file in this one's place, as the updater does: that takes a folder they may write.
+/// (The file itself is no use to ask: while it runs, Linux refuses to open it for writing.)
+fn replaceable(file: &std::path::Path) -> bool {
+    let Some(folder) = file.parent().filter(|_| file.is_file()) else {
+        return false;
+    };
+    let probe = folder.join(format!(".cloudy-update-{}", std::process::id()));
+    let ok = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .is_ok();
+    if ok {
+        let _ = std::fs::remove_file(&probe);
+    }
+    ok
 }
 
 impl Updater {
@@ -267,5 +286,38 @@ impl Updater {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replaceable;
+
+    #[test]
+    fn a_file_in_a_folder_the_user_may_write_can_be_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Cloudy.AppImage");
+        assert!(!replaceable(&file), "not there");
+        std::fs::write(&file, "x").unwrap();
+        assert!(replaceable(&file));
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    /// The case that kept every AppImage from updating itself: the program is running.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_program_can_be_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("running");
+        std::fs::copy("/bin/sleep", &file).unwrap();
+        let mut child = std::process::Command::new(&file).arg("30").spawn().unwrap();
+        let busy = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .is_err();
+        let ok = replaceable(&file);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(busy && ok);
     }
 }
