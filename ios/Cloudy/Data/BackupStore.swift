@@ -34,6 +34,8 @@ struct BackupSettings: Codable, Equatable {
     /// (`PUT /api/nodes/{id}/files/{name}`), and up to which size a file is sent that way (larger ones in chunks).
     var uploadFile = false
     var oneRequest: Int64 = 0
+    /// "Check Again" was tapped and the server has not been looked at yet (a run without Wi-Fi leaves it for the next).
+    var recheck = false
 
     init() {}
 
@@ -51,6 +53,7 @@ struct BackupSettings: Codable, Equatable {
         account = try c.decodeIfPresent(Account.self, forKey: .account)
         uploadFile = try c.decodeIfPresent(Bool.self, forKey: .uploadFile) ?? false
         oneRequest = try c.decodeIfPresent(Int64.self, forKey: .oneRequest) ?? 0
+        recheck = try c.decodeIfPresent(Bool.self, forKey: .recheck) ?? false
     }
 }
 
@@ -65,7 +68,8 @@ struct BackupLedger {
         /// The file's own problem (unreadable, refused by the server, its original can't be fetched from iCloud), for
         /// the `count`th time: tried again some time after `at` (`BackupPlan.retryDelay`).
         case failed(count: Int, at: Int, reason: String)
-        /// Still to be uploaded: left over from the background uploads of iOS 1.24 to 1.30.
+        /// Still to be uploaded, whenever it was taken: not on the server any more ("Check Again"), or left over from
+        /// the background uploads of iOS 1.24 to 1.30.
         case waiting
         /// Being uploaded right now (since `at`).
         case claimed(at: Int)
@@ -86,6 +90,15 @@ struct BackupLedger {
         guard old != state, old != .done else { return }
         items[key] = state
         touched.insert(key)
+    }
+
+    /// Everything that counts as uploaded is uploaded again unless the server still has it ("Check Again"): `kept` says
+    /// so for a file by its key.
+    mutating func recheck(_ kept: (String) -> Bool) {
+        for (key, state) in items where state == .done && !kept(key) {
+            items[key] = .waiting
+            touched.insert(key)
+        }
     }
 
     // One line per file: key, a tab, a letter, and what belongs to it. Tens of thousands of lines for a large library,
@@ -343,11 +356,11 @@ enum BackupPlan {
 
     /// The upload of one file as one request: `PUT /api/nodes/<folder>/files/<name>?alt=<alt>` with the file as its
     /// body (servers that announce `uploadFile`). Safe to send twice: the same bytes under that name are not stored
-    /// again. `wifiOnly`: never over mobile data, a hotspot or in Low Data Mode.
-    static func destination(server: String, token: String, folder: Int64, name: String, alt: String, wifiOnly: Bool) -> URLRequest? {
+    /// again. Without `alt` a taken name becomes "name (2)". `wifiOnly`: never over mobile data, a hotspot or in Low Data Mode.
+    static func destination(server: String, token: String, folder: Int64, name: String, alt: String?, wifiOnly: Bool) -> URLRequest? {
         func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
         let base = server.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(base)/api/nodes/\(folder)/files/\(enc(name))?alt=\(enc(alt))"), url.scheme != nil, url.host != nil else {
+        guard let url = URL(string: "\(base)/api/nodes/\(folder)/files/\(enc(name))\(alt.map { "?alt=" + enc($0) } ?? "")"), url.scheme != nil, url.host != nil else {
             return nil
         }
         var request = URLRequest(url: url)

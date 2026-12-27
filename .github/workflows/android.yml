@@ -1,5 +1,5 @@
 # Android app (Google Play). Runs when android/ changes.
-#   - every push / pull request: debug build
+#   - every push / pull request: unit tests and debug build
 #   - tag android-X.Y.Z (must match versionName, scripts/version.py check): signed bundle → Play production track
 #     (full rollout; Google reviews it before it goes live). No GitHub release. A versionCode already on Play is skipped.
 # Secrets: ANDROID_KEYSTORE_BASE64 (base64 of android/cloudy-release.keystore), ANDROID_KEYSTORE_PASSWORD,
@@ -50,9 +50,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # The release build too (minified with R8, unsigned here): it used to be built for the first time after the
       # release tag was pushed, so a release-only build error stopped a release instead of a pull request.
-      - name: Build debug and release APKs
+      - name: Unit tests, debug and release APKs
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug assembleRelease
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
   publish:
     needs: build

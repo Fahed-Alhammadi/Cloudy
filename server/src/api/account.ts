@@ -2,7 +2,7 @@ import type { Router, Ctx } from '../http.ts';
 import { config } from '../config.ts';
 import { limits } from '../limits.ts';
 import { json, noContent, readJson, numId, HttpError } from '../http.ts';
-import { q, one } from '../db.ts';
+import { q, one, tx } from '../db.ts';
 import {
   login, createSession, destroySession, hashPassword, checkPasswordStrength,
   newToken, sha256, createAppToken, bearerToken, requirePassword, dropOtherSessions, attemptTotpSetup,
@@ -319,6 +319,24 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     if (!USER_ID_RE.test(id)) throw new HttpError(400, 'Invalid group name');
     // A group that exists already is said so (it was silently accepted).
     if (!(await one(`INSERT INTO groups (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id`, [id]))) throw new HttpError(409, 'A group with that name exists');
+    noContent(res);
+  }));
+
+  // Rename: the name is the group's id, so everything that names it moves along: its members, what is shared with it,
+  // and invitations not accepted yet. All or nothing.
+  r.patch('/api/admin/groups/:id', admin(async ({ req, res, params }, me) => {
+    const id = String((await readJson(req)).id ?? '').trim();
+    if (!USER_ID_RE.test(id)) throw new HttpError(400, 'Invalid group name');
+    await tx(async (db) => {
+      if (!(await one(`SELECT 1 FROM groups WHERE id = $1 FOR UPDATE`, [params.id], db))) throw new HttpError(404, 'No such group');
+      if (id === params.id) return;
+      if (!(await one(`INSERT INTO groups (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id`, [id], db))) throw new HttpError(409, 'A group with that name exists');
+      await q(`UPDATE group_members SET group_id = $2 WHERE group_id = $1`, [params.id, id], db);
+      await q(`UPDATE shares SET share_with = $2 WHERE type = 'group' AND share_with = $1`, [params.id, id], db);
+      await q(`UPDATE invitations SET groups = array_replace(groups, $1, $2) WHERE $1 = ANY(groups)`, [params.id, id], db);
+      await q(`DELETE FROM groups WHERE id = $1`, [params.id], db);
+    });
+    if (id !== params.id) logEvent({ kind: 'admin.group.renamed', actor: me.id, subject: id, detail: `was ${params.id}`, req });
     noContent(res);
   }));
 

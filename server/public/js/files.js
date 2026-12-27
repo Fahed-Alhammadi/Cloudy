@@ -168,6 +168,10 @@ function fileTable(opts) {
     for (const it of chosen().filter((i) => !i.favorite)) await post(`/api/nodes/${it.id}/favorite`).catch(showError);
     opts.reload();
   }) }, icon('star'), t('Add to favorites'));
+  const unfavoriteBtn = h('button', { class: 'btn ghost', onclick: busy(async () => {
+    for (const it of chosen().filter((i) => i.favorite)) await del(`/api/nodes/${it.id}/favorite`).catch(showError);
+    opts.reload();
+  }) }, icon('starOff'), t('Remove from favorites'));
   const moveBtn = h('button', { class: 'btn ghost', onclick: busy(() => moveCopy(chosen().filter((i) => opts.canModify(i)), opts)) }, icon('move'), t('Move or copy'));
   const deleteBtn = h('button', { class: 'btn ghost danger', onclick: busy(() => deleteChosen()) }, icon('trash'), t('Delete'));
   // Recent lists only: takes the files out of Recent and leaves them where they are (Delete is still beside it).
@@ -175,7 +179,7 @@ function fileTable(opts) {
   recentBtn.hidden = !opts.recent;
   bar.append(
     h('button', { class: 'icon-btn', 'aria-label': t('Clear selection'), title: t('Clear selection'), onclick: clearSelection }, icon('x')),
-    count, allBtn, downloadBtn, favoriteBtn, moveBtn, recentBtn, deleteBtn);
+    count, allBtn, downloadBtn, favoriteBtn, unfavoriteBtn, moveBtn, recentBtn, deleteBtn);
   const updateBar = () => {
     const items = chosen();
     const editable = items.some((i) => opts.canModify(i));
@@ -189,6 +193,7 @@ function fileTable(opts) {
     said.textContent = selected.size ? count.textContent : '';
     allBtn.hidden = selected.size >= opts.items.length;
     favoriteBtn.hidden = !items.some((i) => !i.favorite);
+    unfavoriteBtn.hidden = !items.some((i) => i.favorite);
     moveBtn.hidden = deleteBtn.hidden = !editable;
     if (focusLeaves && !bar.hidden) downloadBtn.focus();
   };

@@ -240,6 +240,7 @@ const EVENTS = {
   'admin.device.signedout': ['logout', 'Device signed out by an administrator'],
   'admin.browsers.signedout': ['logout', 'Browsers signed out by an administrator'],
   'admin.group.member': ['users', 'Group changed'],
+  'admin.group.renamed': ['users', 'Group renamed'],
 };
 
 /** What an event says: its icon, a line for lists ("Fahed changed the email settings") and the details. */
@@ -394,6 +395,11 @@ async function groupsPage(ctx, rerender) {
   const remove = (m) => async () => {
     await del(`/api/admin/groups/${encodeURIComponent(g.id)}/members/${encodeURIComponent(m.id)}`).then(() => { toast(t('Removed from {group}', { group: g.id })); rerender(); }, showError);
   };
+  const renameGroup = async () => {
+    const id = (await promptDialog(t('Rename group'), t('Group name (letters, digits and . _ -)'), g.id, t('Rename')))?.trim();
+    if (!id || id === g.id) return;
+    await patch(`/api/admin/groups/${encodeURIComponent(g.id)}`, { id }).then(() => { toast(t('Group renamed')); navigate(`/admin/groups?group=${encodeURIComponent(id)}`); }, showError);
+  };
   const deleteGroup = async () => {
     if (await confirmDialog(t('Delete group'), t('Delete group "{name}"? Shares with this group are removed.', { name: g.id }), t('Delete'), true)) {
       await del(`/api/admin/groups/${encodeURIComponent(g.id)}`).then(() => { toast(t('Group deleted')); navigate('/admin/groups'); }, showError);
@@ -403,6 +409,7 @@ async function groupsPage(ctx, rerender) {
     h('section', { class: 'a-card flush' },
       h('div', { class: 'a-group-head' }, h('span', { class: 'a-tile lg' }, icon('users')),
         h('div', { class: 'grow' }, h('h2', { dir: 'auto' }, g.id), h('small', { class: 'muted' }, t('{n} people', { n: g.members.length }))),
+        h('button', { class: 'btn', type: 'button', onclick: renameGroup }, icon('edit'), t('Rename…')),
         h('button', { class: 'btn danger-outline', type: 'button', onclick: deleteGroup }, icon('trash'), t('Delete group…'))),
       outside.length ? h('label', { class: 'a-add' }, icon('userPlus'), pick) : null,
       g.members.length ? h('table', { class: 'data-table a-table' },

@@ -3,6 +3,7 @@ import LocalAuthentication
 
 @main
 struct CloudyApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session = Session.shared
 
     init() {
@@ -70,12 +71,16 @@ struct RootView: View {
             if AppLock.isOn && !locked { locked = true; unlock() }
         }
         .onChange(of: phase) { _, p in
-            if p == .active { session.retryKeychain() }
+            if p == .active {
+                session.retryKeychain()
+                LeavingApp.back()
+            }
             // Lock on leaving the app; the lock screen also hides content in the app switcher.
             // Only prompt when coming back from the background: Face ID itself makes the app inactive.
             if p == .background {
                 wasBackground = true
                 if appLock { locked = true }
+                LeavingApp.left() // uploads go on without the app
                 OfflineRefresh.schedule() // keeps offline copies current while the app is closed
             }
             if p == .active && wasBackground {

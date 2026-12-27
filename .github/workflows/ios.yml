@@ -1,5 +1,5 @@
 # iOS app (App Store). Runs when ios/ changes.
-#   - every push / pull request: unsigned simulator build
+#   - every push / pull request: unsigned simulator build and the unit tests
 #   - tag ios-X.Y.Z (must match MARKETING_VERSION, scripts/version.py check): signed build uploaded to App Store Connect →
 #     TestFlight (submit it for App Review by hand). No GitHub release. A build already in App Store Connect is skipped.
 # Secrets: APPLE_TEAM_ID, APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8
@@ -56,6 +56,10 @@ jobs:
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
           ios/build.sh
+      - name: Unit tests
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in l if d["name"].startswith("iPhone")))')
+          SIMULATOR="id=$UDID" ios/build.sh test
 
   publish:
     needs: build

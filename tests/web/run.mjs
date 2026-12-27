@@ -375,6 +375,24 @@ console.log('== keyboard, Back, shared folders');
   await admin('DELETE', `/api/nodes/${secret.id}`);
 }
 
+console.log('== favorites of several files at once');
+{
+  await page.goto(`${BASE}/files/${invoices.id}`); await page.waitForSelector('.file-row');
+  const tick = (name) => page.locator('.file-row').filter({ has: page.getByText(name, { exact: true }) }).locator('input[type=checkbox]').check();
+  const add = page.locator('.selection-bar').getByRole('button', { name: 'Add to favorites' });
+  const remove = page.locator('.selection-bar').getByRole('button', { name: 'Remove from favorites' });
+  const starred = async () => (await api('GET', '/api/favorites')).body.filter((f) => /^Invoice [12]\.txt$/.test(f.name)).length;
+  await tick('Invoice 1.txt'); await tick('Invoice 2.txt');
+  check('files without a star offer only "Add to favorites"', await add.isVisible() && !(await remove.isVisible()));
+  await add.click(); await sleep(1000);
+  check('both get their star', (await starred()) === 2, await starred());
+  await page.goto(`${BASE}/files/${invoices.id}`); await page.waitForSelector('.file-row');
+  await tick('Invoice 1.txt'); await tick('Invoice 2.txt');
+  check('files with a star offer only "Remove from favorites"', await remove.isVisible() && !(await add.isVisible()));
+  await remove.click(); await sleep(1000);
+  check('both lose it again', (await starred()) === 0, await starred());
+}
+
 console.log('== an upload that ends keeps a selection');
 {
   await page.goto(`${BASE}/files/${invoices.id}`); await page.waitForSelector('.file-row');
@@ -707,6 +725,22 @@ console.log('== invitations');
     check('the old /admin/limits address opens Settings', new URL(ap.url()).pathname === '/admin/settings', ap.url());
     await ap.locator('.admin-nav a[data-view=back]').click(); await ap.waitForSelector('.files-view');
     check('"Back to files" shows the files sidebar again', await ap.locator('.files-nav').isVisible() && !(await ap.locator('.admin-nav').isVisible()));
+  }
+
+  console.log('== administration: a group gets another name');
+  {
+    const from = `team-${USER}`.slice(0, 40), to = `${from}.new`;
+    await admin('POST', '/api/admin/groups', { id: from });
+    await ap.goto(`${BASE}/admin/groups?group=${from}`); await ap.waitForSelector('.admin-groups .a-group-head');
+    await ap.getByRole('button', { name: 'Rename…' }).click();
+    const box = ap.locator('dialog[open] input');
+    check('the dialog starts with the name it has', (await box.inputValue()) === from, await box.inputValue());
+    await box.fill(to);
+    await ap.locator('dialog[open]').getByRole('button', { name: 'Rename', exact: true }).click();
+    const shown = await ap.waitForFunction((n) => document.querySelector('.a-group-head h2')?.textContent === n, to, { timeout: 5000 }).then(() => true, () => false);
+    const names = (await admin('GET', '/api/admin/groups')).body.map((g) => g.id);
+    check('the group is renamed and stays open', shown && names.includes(to) && !names.includes(from), names);
+    await admin('DELETE', `/api/admin/groups/${to}`);
   }
 
   console.log('== administration: link rules');

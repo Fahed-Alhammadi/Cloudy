@@ -12,6 +12,8 @@ struct BackupView: View {
     /// "Existing photos": everything, or only what is added from now on.
     @State private var asking = false
     @State private var picking = false
+    /// "Check Server Again" asks first: photos deleted or moved away on the server come back.
+    @State private var rechecking = false
     @State private var error: String?
     private let backup = Backup.shared
 
@@ -55,6 +57,8 @@ struct BackupView: View {
                 if on { status(settings) }
                 Button("Back Up Now") { backup.run(asked: true) }
                     .disabled(!on || backup.running)
+                Button("Check Server Again") { rechecking = true }
+                    .disabled(!on || backup.running)
             }
             .cloudyRows()
             // Always shown; they can be changed while backup is on, and are dimmed while it is off.
@@ -90,6 +94,12 @@ struct BackupView: View {
         } message: {
             Text("Also upload the photos and videos already on this iPhone?")
         }
+        .alert("Check Server Again?", isPresented: $rechecking) {
+            Button("Check Again") { backup.checkAgain() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Cloudy looks which backed-up photos are missing in the upload folder on your server, and uploads those again. This includes photos you deleted or moved there.")
+        }
         .sheet(isPresented: $picking) {
             FolderPicker(title: "Upload Location", action: "Upload Here") { id in choose(id) }
         }
@@ -117,7 +127,7 @@ struct BackupView: View {
         }
     }
 
-    private let explanation: LocalizedStringKey = "Photos are uploaded while Cloudy is open. Open it now and then to back up new ones."
+    private let explanation: LocalizedStringKey = "Backup starts when you open Cloudy, and goes on when you leave it or lock the iPhone. Open it now and then to back up new photos."
 
     /// The status card (board 11): what the backup is doing, when it last ran and what didn't go.
     @ViewBuilder
@@ -159,6 +169,7 @@ struct BackupView: View {
         }
         if let counts = backup.counts {
             if counts.done > 0 { LabeledContent("Backed Up") { Text(counts.done, format: .number) } }
+            if backup.inBackground > 0 { LabeledContent("Uploading in the Background") { Text(backup.inBackground, format: .number) } }
             if counts.waiting > 0 { LabeledContent("Waiting") { Text(counts.waiting, format: .number) } }
             if counts.failed > 0 {
                 Label {

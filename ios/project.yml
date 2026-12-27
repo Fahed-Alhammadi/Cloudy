@@ -49,6 +49,21 @@ targets:
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+    scheme:
+      testTargets: [CloudyTests]
+  # Unit tests of the app's own rules (what is uploaded, under which name, what an answer means): `./build.sh test`.
+  CloudyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CloudyTests
+    dependencies:
+      - target: Cloudy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cloudy.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
   # "Share to Cloudy" in other apps' share sheets: uploads the shared files with the app's device token.
   CloudyShare:
     type: app-extension

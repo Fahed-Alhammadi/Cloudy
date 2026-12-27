@@ -1,6 +1,7 @@
 #!/bin/sh
 # Generates the Xcode project and builds Cloudy for iOS.
 #   ./build.sh            → simulator build (no signing), checks that everything compiles
+#   ./build.sh test       → unit tests on a simulator (SIMULATOR = its name or id, default "Test iPhone")
 #   ./build.sh archive    → signed App Store archive in dist/Cloudy.xcarchive (needs DEVELOPMENT_TEAM)
 #   ./build.sh upload     → archive + upload to App Store Connect (TestFlight). Also used by CI.
 # Signing is automatic. With an App Store Connect API key (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH = the .p8 file)
@@ -42,6 +43,9 @@ EOF
   else
     echo "Archive: ios/dist/Cloudy.xcarchive — upload it from Xcode → Window → Organizer → Distribute App."
   fi
+elif [ "$1" = "test" ]; then
+  xcodebuild -project Cloudy.xcodeproj -scheme Cloudy -configuration Debug -derivedDataPath build \
+    -destination "platform=iOS Simulator,${SIMULATOR:-name=Test iPhone}" CODE_SIGNING_ALLOWED=NO test
 else
   xcodebuild -project Cloudy.xcodeproj -scheme Cloudy -configuration Debug -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | grep -E "error|warning: .*\.swift|BUILD" || true

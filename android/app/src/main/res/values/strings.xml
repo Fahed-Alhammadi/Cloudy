@@ -101,6 +101,11 @@
     <string name="backup_started">Backup started</string>
     <string name="backup_waits_wifi">Backup starts when Wi-Fi is connected</string>
     <string name="backup_now">Back up now</string>
+    <string name="backup_recheck">Check server again</string>
+    <string name="backup_recheck_title">Check server again?</string>
+    <string name="backup_recheck_text">Cloudy compares all photos and videos on this device with the upload folder on your server, and uploads what is missing. This includes photos you deleted or moved there.</string>
+    <string name="backup_recheck_text_new">Cloudy compares the photos and videos added since you turned on backup with the upload folder on your server, and uploads what is missing. This includes photos you deleted or moved there.</string>
+    <string name="backup_recheck_confirm">Check again</string>
     <string name="backup_existing_title">Existing photos</string>
     <string name="backup_existing_text">Also upload the photos and videos already on this device?</string>
     <string name="backup_upload_all">Upload all</string>

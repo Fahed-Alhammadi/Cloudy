@@ -3,7 +3,7 @@ import Observation
 import UIKit
 
 /// Uploads in progress, shown at the top of the folder they go to. Each one asks iOS for background
-/// time so a short upload finishes after the user leaves the app.
+/// time so a short upload finishes after the user leaves the app; what is left then goes on in `BackgroundUploads`.
 ///
 /// Small files that wait together go to the server in one request (`POST /api/uploads/batch`, server 2.3+) instead of
 /// two each; large files, and every file on older servers, keep the resumable one-by-one upload.
@@ -12,7 +12,7 @@ final class Uploads {
     static let shared = Uploads()
 
     struct Job: Identifiable {
-        let id = UUID()
+        var id = UUID()
         let name: String
         let parentId: Int64
         /// The file's size on this iPhone (known before anything is sent).
@@ -61,6 +61,8 @@ final class Uploads {
         var shown = 0.0
         /// The sign-in it was started under (`Uploads.generation`): a run from before a sign-out changes nothing.
         let generation: Int
+        /// Cancelled because iOS goes on with its files: they are not this run's any more.
+        var handedOver = false
         init(_ items: [Item], generation: Int) { self.items = items; self.generation = generation }
     }
 
@@ -68,6 +70,9 @@ final class Uploads {
     private var runs: [UUID: Run] = [:]
     /// Failed uploads, kept with their copy until they are tried again or dismissed (More → Transfers).
     private var failed: [UUID: Item] = [:]
+    /// Files iOS sends by itself since the app left the screen (`BackgroundUploads`), and those it gave back meanwhile.
+    private var handed: [UUID: Item] = [:]
+    private var returned: [BackgroundUploads.Job] = []
     private var pumpSoon: Task<Void, Never>?
     /// Goes up at each sign-out; runs started before it are stale.
     private var generation = 0
@@ -151,8 +156,11 @@ final class Uploads {
                 let node = try await API.shared.uploadNode(item.parentId, name: item.name, file: item.file, keepBoth: true) { sent, total in
                     DispatchQueue.main.async { self.update(item.id) { $0.sent = sent; $0.total = total } }
                 }
+                if run.handedOver { takeBack([item]) } // it was through at the same moment
                 if !stale(run) { stored([(item, node)]) }
                 done(item)
+            } catch where run.handedOver {
+                // iOS goes on with it.
             } catch is CancellationError {
                 jobs.removeAll { $0.id == item.id } // cancelled by the user
                 done(item)
@@ -164,6 +172,12 @@ final class Uploads {
             }
             ended(run)
         }
+    }
+
+    /// The server had these files after all when iOS was given them: iOS need not send them.
+    @MainActor
+    private func takeBack(_ items: [Item]) {
+        for item in items where handed.removeValue(forKey: item.id) != nil { BackgroundUploads.shared.cancel(item.id) }
     }
 
     @MainActor
@@ -186,6 +200,7 @@ final class Uploads {
                         }
                     }
                 }
+                if run.handedOver { takeBack(items) }
                 if stale(run) { items.forEach(done); ended(run); return }
                 var ok: [(Item, UploadedNode?)] = []
                 var again: [Item] = []
@@ -203,6 +218,7 @@ final class Uploads {
                 requeue(again, single: true)
                 stored(ok)
             } catch {
+                if run.handedOver { ended(run); return } // iOS goes on with them
                 if stale(run) { items.forEach(done); ended(run); return }
                 let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
                 let api = error as? APIError
@@ -260,6 +276,109 @@ final class Uploads {
         pumpShortly()
     }
 
+    // MARK: - Going on without the app
+
+    /// Cloudy has been off the screen for a moment: what waits and what is being sent goes to iOS, each file as one
+    /// request. A file too large for the way to this server stays, and continues when Cloudy is open.
+    @MainActor
+    func handOver() {
+        let s = Session.shared
+        guard let user = s.user?.id, let token = API.shared.token else { return }
+        var seen = Set<ObjectIdentifier>()
+        var going: [Item] = []
+        for run in runs.values where seen.insert(ObjectIdentifier(run)).inserted {
+            // All sent already, only the answer is missing: that comes in the time the app still has.
+            if run.items.count > 1, run.control.everythingSent { continue }
+            guard run.items.allSatisfy({ BackgroundUploads.takes(size: $0.size, server: s.server) }) else { continue }
+            run.handedOver = true
+            run.task?.cancel()
+            going += run.items.filter { !run.dismissed.contains($0.id) }
+        }
+        going += queue.filter { BackgroundUploads.takes(size: $0.size, server: s.server) }
+        let ids = Set(going.map(\.id))
+        queue.removeAll { ids.contains($0.id) }
+        for item in going {
+            let job = BackgroundUploads.Job(id: item.id, parentId: item.parentId, name: item.name, size: item.size, photo: nil,
+                                            server: sameServer(s.server), user: user)
+            guard let request = BackupPlan.destination(server: s.server, token: token, folder: item.parentId, name: item.name,
+                                                       alt: nil, wifiOnly: false),
+                  BackgroundUploads.shared.add(job, file: item.file, request: request) else {
+                queue.append(item)
+                continue
+            }
+            let old = item.file.deletingLastPathComponent()
+            if old.lastPathComponent.hasPrefix("upload-"), item.file != BackgroundUploads.file(item.id) { try? FileManager.default.removeItem(at: old) }
+            handed[item.id] = Item(id: item.id, file: BackgroundUploads.file(item.id), name: item.name, parentId: item.parentId,
+                                   size: item.size, bg: BackgroundTask(), single: true)
+            update(item.id) { $0.waiting = false; $0.sent = 0; $0.total = item.size }
+            item.bg.end()
+        }
+    }
+
+    /// An upload iOS went on with while the app was closed: it is in the list again.
+    @MainActor
+    func adopt(_ job: BackgroundUploads.Job) {
+        guard !has(job.id) else { return }
+        var row = Job(id: job.id, name: job.name, parentId: job.parentId, size: job.size)
+        row.total = job.size
+        row.waiting = false
+        jobs.append(row)
+        handed[job.id] = Item(id: job.id, file: BackgroundUploads.file(job.id), name: job.name, parentId: job.parentId,
+                              size: job.size, bg: BackgroundTask(), single: true)
+    }
+
+    func has(_ id: UUID) -> Bool { jobs.contains { $0.id == id } }
+
+    func backgroundProgress(_ id: UUID, _ sent: Int64, _ total: Int64) {
+        guard handed[id] != nil else { return }
+        update(id) { $0.sent = sent; $0.total = total }
+    }
+
+    /// How an upload ended that iOS was given.
+    @MainActor
+    func background(_ job: BackgroundUploads.Job, _ result: BackgroundUploads.Result) {
+        adopt(job) // the app was closed meanwhile
+        guard let item = handed[job.id] else { return }
+        switch result {
+        case .stored(let node, _):
+            handed[job.id] = nil
+            stored([(item, node)])
+            done(item)
+        case .refused(let error):
+            handed[job.id] = nil
+            fail(item, error)
+        case .tooLarge:
+            // In chunks, by the app itself: now if it is open, else when it is.
+            handed[job.id] = nil
+            update(job.id) { $0.waiting = true; $0.sent = 0 }
+            queue.append(item)
+            if UIApplication.shared.applicationState != .background { pumpShortly() }
+        case .again:
+            if job.tries >= 5 {
+                handed[job.id] = nil
+                return fail(item, APIError(status: 0, message: String(localized: "Can't reach the server")))
+            }
+            update(job.id) { $0.sent = 0 }
+            returned.append(job)
+            if UIApplication.shared.applicationState == .active { cameBack() }
+        }
+    }
+
+    /// Cloudy is on the screen again: files iOS could not send get another try, and what stayed here goes on.
+    @MainActor
+    func cameBack() {
+        let again = returned
+        returned = []
+        for job in again where handed[job.id] != nil {
+            Task { @MainActor in
+                // A moment apart, so that a server that is down is not asked five times in a second.
+                try? await Task.sleep(for: .seconds(Double(1 << min(job.tries, 5))))
+                if handed[job.id] != nil { BackgroundUploads.shared.retry(job) }
+            }
+        }
+        if !queue.isEmpty { pumpShortly() }
+    }
+
     /// Signing out: every upload of the account ends now, with its copy. Running ones are cancelled (they must not go on
     /// with the next account's token) and whatever they answer later is ignored.
     @MainActor
@@ -274,6 +393,9 @@ final class Uploads {
         queue = []
         for item in failed.values { done(item) }
         failed = [:]
+        handed = [:]
+        returned = []
+        BackgroundUploads.shared.signedOut()
         jobs = []
         quiet?.cancel()
     }
@@ -308,7 +430,7 @@ final class Uploads {
     private func ended(_ run: Run) {
         for item in run.items where runs[item.id] === run { runs[item.id] = nil }
         running -= 1
-        pump()
+        if !run.handedOver { pump() } // else what is left waits for the app to be open again
     }
 
     /// Removes a failed upload from the list, or stops one that is waiting or running.
@@ -319,6 +441,10 @@ final class Uploads {
             let item = queue.remove(at: i)
             jobs.removeAll { $0.id == id }
             done(item)
+        } else if handed.removeValue(forKey: id) != nil {
+            returned.removeAll { $0.id == id }
+            jobs.removeAll { $0.id == id }
+            BackgroundUploads.shared.cancel(id)
         } else if let run = runs[id] {
             if run.items.count == 1 {
                 run.task?.cancel()

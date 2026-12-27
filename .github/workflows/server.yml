@@ -20,6 +20,7 @@ on:
       - 'tests/passkeys.mjs'
       - 'tests/web/**'
       - 'tests/docker_smoke.sh'
+      - 'tests/upgrade.sh'
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - '.github/workflows/server.yml'
@@ -51,12 +52,17 @@ jobs:
       - name: Type-check and unit tests
         working-directory: server
         run: npm ci && npm run typecheck && npm test
+      # Known holes in the packages the server ships, and in those the browser tests run with.
+      - name: Dependency audit
+        run: |
+          npm audit --prefix server --audit-level=low
+          npm audit --prefix tests/web --audit-level=high
       - name: Compose files and entrypoint
         run: |
           cp .env.example .env
           docker compose config -q
           docker compose -f deploy/docker-compose.yml config -q
-          shellcheck server/docker/entrypoint.sh tests/docker_smoke.sh
+          shellcheck server/docker/entrypoint.sh tests/docker_smoke.sh tests/upgrade.sh
       - name: Start stack (.env.example with a real admin password, hardened flags)
         run: |
           sed -i 's/^CLOUDY_ADMIN_PASSWORD=.*/CLOUDY_ADMIN_PASSWORD=ci-admin-password/' .env
@@ -79,6 +85,8 @@ jobs:
           python3 tests/e2e.py http://localhost:8080 admin ci-admin-password
       - name: Container smoke test (PUID, capabilities, restart, stop, old .env files)
         run: tests/docker_smoke.sh cloudy:local
+      - name: Update from the published version (the data survives)
+        run: tests/upgrade.sh ghcr.io/fahed-alhammadi/cloudy:latest cloudy:local
       - name: Logs on failure
         if: failure()
         run: '[ ! -f .env ] || docker compose -f deploy/docker-compose.yml logs cloudy'

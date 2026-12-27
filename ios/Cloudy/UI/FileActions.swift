@@ -168,16 +168,25 @@ final class FileActions {
     }
 
     /// Runs `work` on each file, then ends the selection and reloads; reports how many failed.
-    /// `counting`: the haptic counter to bump when at least one file went through.
+    /// `counting`: the haptic counter to bump when at least one file went through. `leaving`: the files leave the
+    /// screen's list with it (a star removed under Favorites), at once; a file it failed for comes back.
     @MainActor
-    func runEach(_ nodes: [FileNode], counting: ReferenceWritableKeyPath<FileActions, Int>? = nil,
+    func runEach(_ nodes: [FileNode], counting: ReferenceWritableKeyPath<FileActions, Int>? = nil, leaving: Bool = false,
                  _ work: @escaping (FileNode) async throws -> Void) {
         endSelection()
+        if leaving { withAnimation { gone.formUnion(nodes.map(\.id)) } }
         Task {
             var failed = 0
             var reason = ""
             for n in nodes {
-                do { try await work(n) } catch { failed += 1; reason = actionErrorText(error) }
+                do {
+                    try await work(n)
+                    if leaving { confirmed.insert(n.id) }
+                } catch {
+                    failed += 1
+                    reason = actionErrorText(error)
+                    if leaving { withAnimation { _ = gone.remove(n.id) } }
+                }
             }
             if failed > 0 { self.error = nodes.count == 1 ? reason : String(localized: "\(failed) failed: \(reason)") }
             if let counting, failed < nodes.count { self[keyPath: counting] += 1 }
@@ -562,8 +571,15 @@ private struct SelectionBar: View {
                     actions.transferring = FileActions.Transfer(nodes: chosen, copy: true)
                 }
             }
-            item("Favorite", "star", enabled: chosen.contains { !$0.isFavorite }) {
-                actions.runEach(chosen.filter { !$0.isFavorite }, counting: \.starred) { try await API.shared.setFavorite($0.id, true) }
+            // Everything chosen has its star already: the same place takes the stars away.
+            if !chosen.isEmpty, chosen.allSatisfy(\.isFavorite) {
+                item("Unfavorite", "star.slash", enabled: true) {
+                    actions.runEach(chosen, leaving: actions.unstarredLeave) { try await API.shared.setFavorite($0.id, false) }
+                }
+            } else {
+                item("Favorite", "star", enabled: !chosen.isEmpty) {
+                    actions.runEach(chosen.filter { !$0.isFavorite }, counting: \.starred) { try await API.shared.setFavorite($0.id, true) }
+                }
             }
             item("Delete", "trash", tint: CloudyColor.dangerText, enabled: !modifiable.isEmpty) { actions.trash(modifiable) }
         }

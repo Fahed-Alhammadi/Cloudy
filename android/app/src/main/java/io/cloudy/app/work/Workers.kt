@@ -50,6 +50,15 @@ class BackupSettings(context: Context) {
     var lastAdded: Long
         get() = prefs.getLong("lastAdded", 0)
         set(v) = prefs.edit().putLong("lastAdded", v).apply()
+    /** Where the backup began: 0 = everything on the phone, else only what was added after it (seconds). Not known (0) for
+     *  a backup switched on before 1.33. */
+    var startedAt: Long
+        get() = prefs.getLong("startedAt", 0)
+        set(v) = prefs.edit().putLong("startedAt", v).apply()
+    /** "Check the server again" was tapped: the next run looks at every photo since [startedAt] again. */
+    var recheck: Boolean
+        get() = prefs.getBoolean("recheck", false)
+        set(v) = prefs.edit().putBoolean("recheck", v).apply()
     var lastRun: Long
         get() = prefs.getLong("lastRun", 0)
         set(v) = prefs.edit().putLong("lastRun", v).apply()
@@ -79,7 +88,7 @@ class BackupSettings(context: Context) {
     /** Forgets how far the backup got (another account or server signed in): the next run looks at every photo again. */
     fun forgetProgress() {
         prefs.edit().putLong("lastAdded", 0).remove("failed").remove("pending").remove("lastResult")
-            .remove("lastFailed").apply()
+            .remove("lastFailed").remove("startedAt").remove("recheck").apply()
     }
 }
 
@@ -213,6 +222,15 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val folder = root.children.orEmpty().firstOrNull { it.isDir && it.name == settings.folder }
                 ?: api.mkdir(rootId, settings.folder)
             val existing = api.node(folder.id).children.orEmpty().associate { it.name to it.size }.toMutableMap()
+
+            // "Check the server again" (the server was set up anew, the folder was emptied): from the start once more.
+            // What the folder still has, by name and size, is not sent again. Only here, with the folder's list at hand.
+            if (settings.recheck) {
+                settings.lastAdded = settings.startedAt
+                settings.failed = emptyMap()
+                settings.pending = ""
+                settings.recheck = false
+            }
 
             val kinds = listOfNotNull("i" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 if (settings.includeVideos) "v" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI else null)

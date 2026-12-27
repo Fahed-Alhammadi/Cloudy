@@ -119,6 +119,7 @@ fun BackupScreen(nav: NavController) {
     var folder by remember { mutableStateOf(settings.folder) }
     var askExisting by rememberSaveable { mutableStateOf(false) }
     var editFolder by rememberSaveable { mutableStateOf(false) }
+    var askRecheck by rememberSaveable { mutableStateOf(false) }
     /** The user said no to photo access (here, or in the system settings since): the card stays until access is given. */
     var denied by rememberSaveable { mutableStateOf(false) }
     var access by remember { mutableStateOf(Jobs.hasMediaPermission(context)) }
@@ -259,6 +260,8 @@ fun BackupScreen(nav: NavController) {
                 apply(); Jobs.backupNow(context)
                 toast(context, context.getString(if (Jobs.waitsForWifi(context)) R.string.backup_waits_wifi else R.string.backup_started))
             }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) { Text(stringResource(R.string.backup_now)) }
+            TextButton(enabled = on && !run.running, onClick = { askRecheck = true },
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp)) { Text(stringResource(R.string.backup_recheck)) }
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp), verticalAlignment = Alignment.Top) {
                 Icon(Icons.Outlined.Info, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 Text(stringResource(R.string.backup_note), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodySmall,
@@ -268,12 +271,22 @@ fun BackupScreen(nav: NavController) {
     }
     if (editFolder) TextPrompt(stringResource(R.string.backup_folder), folder, confirm = stringResource(R.string.save), keepExtension = false,
         onDismiss = { editFolder = false }) { name -> editFolder = false; folder = name; apply() }
+    if (askRecheck) AlertDialog(
+        onDismissRequest = { askRecheck = false },
+        title = { Text(stringResource(R.string.backup_recheck_title)) },
+        text = { Text(stringResource(if (settings.startedAt > 0) R.string.backup_recheck_text_new else R.string.backup_recheck_text)) },
+        confirmButton = { TextButton(onClick = {
+            askRecheck = false; settings.recheck = true; apply(); Jobs.backupNow(context)
+            toast(context, context.getString(if (Jobs.waitsForWifi(context)) R.string.backup_waits_wifi else R.string.backup_started))
+        }) { Text(stringResource(R.string.backup_recheck_confirm)) } },
+        dismissButton = { TextButton(onClick = { askRecheck = false }) { Text(stringResource(R.string.cancel)) } },
+    )
     if (askExisting) AlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.backup_existing_title)) },
         text = { Text(stringResource(R.string.backup_existing_text)) },
-        confirmButton = { TextButton(onClick = { askExisting = false; settings.lastAdded = 0; settings.failed = emptyMap(); apply(); Jobs.backupNow(context) }) { Text(stringResource(R.string.backup_upload_all)) } },
-        dismissButton = { TextButton(onClick = { askExisting = false; settings.lastAdded = System.currentTimeMillis() / 1000; settings.failed = emptyMap(); apply() }) { Text(stringResource(R.string.backup_only_new)) } },
+        confirmButton = { TextButton(onClick = { askExisting = false; settings.lastAdded = 0; settings.startedAt = 0; settings.failed = emptyMap(); apply(); Jobs.backupNow(context) }) { Text(stringResource(R.string.backup_upload_all)) } },
+        dismissButton = { TextButton(onClick = { askExisting = false; settings.lastAdded = System.currentTimeMillis() / 1000; settings.startedAt = settings.lastAdded; settings.failed = emptyMap(); apply() }) { Text(stringResource(R.string.backup_only_new)) } },
     )
 }
 
