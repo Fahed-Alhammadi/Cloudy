@@ -1,5 +1,6 @@
 # iOS app (App Store). Runs when ios/ changes.
-#   - every push / pull request: unsigned simulator build and the unit tests
+#   - every push / pull request: unsigned simulator build, the unit tests, and uploads
+#     on iOS 18 when the app is left (tests/ios_uploads.py)
 #   - tag ios-X.Y.Z (must match MARKETING_VERSION, scripts/version.py check): signed build uploaded to App Store Connect →
 #     TestFlight (submit it for App Review by hand). No GitHub release. A build already in App Store Connect is skipped.
 # Secrets: APPLE_TEAM_ID, APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8
@@ -27,6 +28,7 @@ on:
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - 'scripts/appstore-whatsnew.mjs'
+      - 'tests/ios_uploads.py'
       - '.github/workflows/ios.yml'
   pull_request:
     paths: *paths
@@ -60,9 +62,66 @@ jobs:
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in l if d["name"].startswith("iPhone")))')
           SIMULATOR="id=$UDID" ios/build.sh test
+      # Signed to run locally (no certificate): iOS wakes only a signed app for its background uploads.
+      - name: Build for the test on an older iOS
+        run: |
+          xcodebuild -project ios/Cloudy.xcodeproj -scheme Cloudy -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build-signed CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build | grep -E "error:|BUILD"
+          tar -C ios/build-signed/Build/Products/Debug-iphonesimulator -czf Cloudy.app.tar.gz Cloudy.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-app
+          path: Cloudy.app.tar.gz
+          retention-days: 3
+
+  # The newest iOS 18 on GitHub's older image: the app starts there, and uploads go on when it is left. (iOS 17, the
+  # oldest one Cloudy supports, is on no GitHub image any more.)
+  older-ios:
+    name: Uploads on iOS 18
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: simulator-app
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Start a Cloudy server
+        run: |
+          brew install --quiet postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U cloudy --auth=trust >/dev/null
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -o "-c unix_socket_directories=" -w start
+          "$PG/createdb" -h localhost -U cloudy cloudy
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy@localhost:5432/cloudy \
+            ADMIN_USER=admin ADMIN_PASSWORD=ci-admin-password nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs http://localhost:8080/api/auth/options >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Uploads and Camera Backup when the app is left
+        run: |
+          tar -xzf Cloudy.app.tar.gz
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS-18" in r for d in l if d["name"].startswith("iPhone 16")))')
+          xcrun simctl list devices | grep -B30 "$UDID" | grep -E "^--|$UDID" | tail -2
+          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" | tail -1
+          python3 tests/ios_uploads.py "$UDID" Cloudy.app http://127.0.0.1:8080 admin ci-admin-password shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-18-pictures
+          path: shots
+          retention-days: 7
 
   publish:
-    needs: build
+    needs: [build, older-ios]
     if: github.ref_type == 'tag'
     runs-on: xcode-27
     timeout-minutes: 90 # a stuck step ends here instead of holding a runner for six hours

@@ -57,6 +57,7 @@ What the image adds, and what you miss without it:
 | --- | --- |
 | Android | `cd android && ./gradlew assembleDebug` ([android/README.md](android/README.md)) |
 | iPhone | `ios/build.sh` builds for the simulator ([ios/README.md](ios/README.md)) |
+| iPhone uploads when the app is left | `tests/ios_uploads.py` (its first lines say how; needs a server and a signed simulator build) |
 | Desktop | `cd desktop && cargo run -p cloudy-desktop`; the Mac app with its Finder extension: `desktop/app/macos/build.sh` ([desktop/README.md](desktop/README.md)) |
 
 ## Check your change
