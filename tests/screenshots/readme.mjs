@@ -3,7 +3,7 @@
 //   node tests/screenshots/readme.mjs
 // Sources: screenshots/web/app/ (web.mjs), Website/screenshots/{android,ios,desktop}/ (the apps' own capture scripts).
 import { createRequire } from 'node:module'
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const { chromium } = createRequire(new URL('../web/', import.meta.url))('playwright')
 const root = fileURLToPath(new URL('../../', import.meta.url)), url = (p) => pathToFileURL(root + p).href
@@ -61,6 +61,10 @@ await draw(`<style>#c{display:flex;gap:40px;justify-content:center;width:880px;p
 #c img{width:260px;border-radius:26px;border:1px solid #CBD5E1;display:block}</style>
 <div id="c"><img src="${url('Website/screenshots/android/phone/home.png')}"><img src="${url('Website/screenshots/ios/photos.jpg')}"><img src="${url('Website/screenshots/ios/share.jpg')}"></div>`, 'phones.png', small)
 
-// The desktop app's window is already cut to the window.
-copyFileSync(root + 'Website/screenshots/desktop/desktop.png', root + 'docs/assets/desktop.png')
+// The desktop app: its window, and in front of it the menu at the tray icon, as they stand on a desktop.
+await draw(`<style>#c{position:relative;width:1160px;height:750px;zoom:.92}
+img{position:absolute;display:block;border:1px solid #CBD5E1}
+.w{left:0;top:0;width:1010px;border-radius:12px}
+.m{right:0;bottom:0;width:348px;border-radius:12px;box-shadow:0 24px 60px -12px rgba(15,23,42,.45)}</style>
+<div id="c"><img class="w" src="${url('Website/screenshots/desktop/desktop.png')}"><img class="m" src="${url('Website/screenshots/desktop/menu.png')}"></div>`, 'desktop.png', small)
 await browser.close()

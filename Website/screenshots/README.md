@@ -22,7 +22,8 @@ Website/screenshots/
 │   ├── tablet-7-inch/    1200×1920 PNG raw captures (files, grid, more, dark)
 │   └── framed/           540×960 JPEG copies of the Play phone set (site's Android band + README)
 ├── ios/                  iPhone, 460×1000 JPEG (scaled from Store/Apple Store/raw/)
-└── desktop/              Cloudy's own Mac/Windows/Linux app: desktop.png (Overview) and settings.png (Settings → Sync)
+└── desktop/              Cloudy's own Mac/Windows/Linux app: desktop.png (Overview), menu.png (the menu at the tray
+                          icon) and settings.png (Settings → Sync)
 ```
 
 ## Taking the Android captures
@@ -76,8 +77,8 @@ sheet dragged up to reach "Share".
 
 - **iOS** (`ios/*.jpg`): made by `ios/appstore/render.py` from `Store/Apple Store/raw/` (`sips -Z 1000 -s format jpeg`).
   How to take the captures: `ios/appstore/README.md`.
-- **Desktop** (`desktop/desktop.png` = Overview, `desktop/settings.png` = Settings → Sync): taken from the newest release
-  on the Windows test VM by `desktop/app/scripts/windows-screenshots.mjs` (it installs the release, signs in to a server
+- **Desktop** (`desktop/desktop.png` = Overview, `desktop/menu.png` = the menu at the tray icon, `desktop/settings.png` =
+  Settings → Sync): taken from the newest release on the Windows test VM by `desktop/app/scripts/windows-screenshots.mjs` (it installs the release, signs in to a server
   filled by `ios/appstore/seed.py`, switches to the light theme, captures 1100×760 at 2× through the WebView, then
   uninstalls the app and removes its data and saved sign-in). How to run it: `desktop/app/README.md`.
 - **README pictures** (`docs/assets/`): run `node tests/screenshots/readme.mjs` after any of the captures above or the

@@ -35,6 +35,8 @@ to reset it.
 - **Mac, Windows and Linux:** the app checks for new versions once a day and downloads them by itself; choose
   *Restart to update* in the menu to install one.
   *Settings → Check for updates* checks right away, and the switch below it turns the daily check off.
+  A Linux AppImage older than 3.2.2 cannot update itself: download the newest one once from the
+  [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases/latest).
 - **Server:** run `docker compose pull && docker compose up -d`. Read [what changed](https://github.com/Fahed-Alhammadi/Cloudy/blob/main/CHANGELOG.md)
   first: some versions ask you to change a setting.
 
@@ -49,7 +51,7 @@ Recent lists the files you opened, added or changed lately. To take files off it
 - **Android:** choose *Remove from Recent* in a file's menu, or select several files. *Clear Recent* is in the Recent
   page's menu.
 - **Mac, Windows and Linux:** the desktop app's *Activity* page has *Clear activity*, and *Remove from list* in each
-  entry's menu. This also empties the Recent part of the menu bar or tray menu.
+  entry's menu. This also empties *Recent activity* in the menu at Cloudy's icon.
 
 The files themselves stay where they are, on your devices and on the server. A file shows up in Recent again when it is
 opened, added or changed later. *Delete* is still in each file's menu, and moves the file itself to Deleted files. The

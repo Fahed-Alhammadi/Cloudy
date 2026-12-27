@@ -108,9 +108,10 @@ Open `http://YOUR_SERVER:8080` and sign in as `admin`. Then get the apps and sig
 
 ### A folder that stays in sync
 
-<img src="docs/assets/desktop.png" alt="The desktop app's overview: everything up to date, synced files, local size, the server, the sync folders and recent activity" width="100%">
+<img src="docs/assets/desktop.png" alt="The desktop app: its window with the sync status and the sync folders, and in front of it the menu at the tray icon with recent activity, Open folder, Open on web, Sync now and Pause" width="100%">
 
-- One app for Mac, Windows and Linux, in the menu bar or the system tray
+- One app for Mac, Windows and Linux: click its icon for the status, recent files and the main actions, double-click it
+  for the window
 - Pick folders and subfolders; several accounts at once
 - Edits made in two places keep both copies; deletions go to the trash
 - Badges in Finder, File Explorer and Linux file managers show what is synced
@@ -191,7 +192,7 @@ keep the copy on another disk.
 </details>
 
 The web app pictures come from server 2.14.0, the iPhone pictures from 1.31, the Android pictures from 1.32 and the
-desktop picture from 3.1 on Windows, all with a fictional demo account. More are on the [website](https://fahed-alhammadi.github.io/Cloudy/#screenshots).
+desktop picture from 3.2 on Windows, all with a fictional demo account. More are on the [website](https://fahed-alhammadi.github.io/Cloudy/#screenshots).
 
 ## Development
 

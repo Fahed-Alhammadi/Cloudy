@@ -42,11 +42,15 @@ needs it.
 ## Mac, Windows and Linux
 
 One app for every computer, built with Tauri on one sync engine written in Rust, so syncing works the same everywhere.
-The download is about 15 MB on a Mac and 6 MB on Windows.
+The download is about 19 MB for the Mac, 6 MB for Windows and 9 MB as a Linux `.deb`. The `.AppImage` is 87 MB, because
+it brings its own libraries and runs on most Linux systems.
 
-Cloudy lives in the menu bar (Mac) or the system tray (Windows, Linux). Click its icon for the status, recent activity
-and the main actions; double-click it for the window with the overview, folders, transfers, activity, conflicts and
-settings. On GNOME a click shows a short menu.
+Cloudy lives in the menu bar (Mac) or the system tray (Windows, Linux). Click its icon, with the left or the right
+button, for the status, recent activity, *Open folder*, *Open on web*, *Sync now* and *Pause*. Double-click it for the
+window with the overview, folders, transfers, activity, conflicts and settings. With several accounts, each has its own
+buttons.
+
+Some Linux desktops draw such menus themselves: on GNOME both buttons show a short menu, on XFCE and LXQt the right one.
 
 - Pick which folders to sync, also subfolders one by one. Changes go up and down within seconds.
 - Renames and moves are not transferred again. Edits in two places keep both copies. Deletions go to the trash.
@@ -64,7 +68,7 @@ then *Run anyway*. If the computer has no Microsoft Edge WebView2 yet, the insta
   for the beta).
 - **The desktop app** checks GitHub once a day for a new version and downloads it in the background; choose *Restart to
   update* in the menu. *Settings → Check for updates* checks right away, and the switch below it turns the daily check
-  off.
+  off. A Linux AppImage older than 3.2.2 cannot do this: download the newest one once by hand.
 
 Every desktop update is checked before it is installed: each package must carry Cloudy's Ed25519 signature (Tauri's
 updater), and the Mac app is also signed with Cloudy's Apple Developer ID and notarized. A changed or swapped download is
