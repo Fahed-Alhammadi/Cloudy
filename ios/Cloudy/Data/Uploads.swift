@@ -115,6 +115,8 @@ final class Uploads {
         pumpSoon = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(150))
             pumpSoon = nil
+            // Picked before the app was left, ready only now (a photo that came from iCloud first).
+            if LeavingApp.gone { handOver() }
             pump()
         }
     }

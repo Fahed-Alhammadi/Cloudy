@@ -113,12 +113,21 @@ check('long after iOS suspended the app (30 seconds)', took > 32, f'{took:.0f} s
 check('each with its size', all(n['size'] == 2_000_000 for n in mine().values()), mine())
 back(); time.sleep(4); shot('2-back')
 
+print('== a file that gets ready after the app was left')
+launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:4x3000000', CLOUDY_UPLOAD_NAME='late', CLOUDY_UPLOAD_LATE='9')
+time.sleep(4); leave()
+late = lambda: {k: n for k, n in files(root).items() if k.startswith('late')}
+check('goes up without the app too', until(90, lambda: len(late()) == 4), sorted(late()))
+back(); time.sleep(2)
+
 print('== photos go on when the app is left')
 rate[0] = 1500
+simctl('terminate', DEVICE, 'io.cloudy.app', quiet=True)
 simctl('privacy', DEVICE, 'grant', 'photos', 'io.cloudy.app')
+time.sleep(3)
 launch(CLOUDY_BACKUP_LOT='3', CLOUDY_SCRIPT='1:route:backup;2:backup:on:all')
 photos = lambda: (lambda f: files(f['id']) if f else {})(files(root).get('Camera Uploads'))
-if until(12, lambda: 'Camera Uploads' in files(root)):
+if until(25, lambda: 'Camera Uploads' in files(root)):
     leave(); before = len(photos()); time.sleep(20); away = len(photos())
     back()
     until(60, lambda: len(photos()) >= 6); time.sleep(5); shot('3-photos')
@@ -135,10 +144,10 @@ else:
 print('== signing out')
 rate[0] = 100
 launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:2x3000000', CLOUDY_UPLOAD_NAME='out')
-time.sleep(4); leave(); time.sleep(6)
+time.sleep(4); leave()
 data = simctl('get_app_container', DEVICE, 'io.cloudy.app', 'data').stdout.strip()
 copies = lambda: os.listdir(os.path.join(data, 'Library/Application Support/BackgroundUploads'))
-check('iOS has the files', len(copies()) == 2, copies())
+check('iOS has the files', until(20, lambda: len(copies()) == 2), copies())
 api('POST', '/api/auth/revoke')
 back()
 check('no copy stays after signing out', until(15, lambda: not copies()), copies())

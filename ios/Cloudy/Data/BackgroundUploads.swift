@@ -356,6 +356,8 @@ extension BackgroundUploads: URLSessionDataDelegate {
 @MainActor
 enum LeavingApp {
     private static var soon: Task<Void, Never>?
+    /// The uploads were handed over and the app is still closed: a file that gets ready now goes to iOS as well.
+    private(set) static var gone = false
 
     private static var after: TimeInterval {
         #if DEBUG
@@ -370,6 +372,7 @@ enum LeavingApp {
             await BackgroundTime.hold("handover") {
                 try? await Task.sleep(for: .seconds(after))
                 guard !Task.isCancelled, UIApplication.shared.applicationState == .background else { return }
+                gone = true
                 Uploads.shared.handOver()
                 await Backup.shared.handOver()
             }
@@ -380,6 +383,7 @@ enum LeavingApp {
     static func back() {
         soon?.cancel()
         soon = nil
+        gone = false
         Uploads.shared.cameBack()
         BackgroundUploads.shared.takeBackPhotos()
     }

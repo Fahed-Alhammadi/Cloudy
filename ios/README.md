@@ -133,8 +133,9 @@ add pictures with `xcrun simctl addmedia <device> <files>` (they keep their file
 `SIMCTL_CHILD_CLOUDY_METERED=1` shows "Waiting for Wi-Fi". The settings and the list of uploaded files are in the App
 Group's `Backup/` folder (`settings.json`, `ledger.txt`); an unsigned simulator build has no App Group and keeps them
 in the app's `Library/Application Support/Backup/`.
-Uploads without the app: `SIMCTL_CHILD_CLOUDY_HANDOVER=<seconds>` replaces the 8 seconds after leaving, and
-`SIMCTL_CHILD_CLOUDY_BACKUP_LOT=<n>` the 500 photos of a lot. Leave the app with `xcrun simctl launch <device>
+Uploads without the app: `SIMCTL_CHILD_CLOUDY_HANDOVER=<seconds>` replaces the 8 seconds after leaving,
+`SIMCTL_CHILD_CLOUDY_UPLOAD_LATE=<seconds>` starts the test uploads only then, and `SIMCTL_CHILD_CLOUDY_BACKUP_LOT=<n>` replaces the
+500 photos of a lot. Leave the app with `xcrun simctl launch <device>
 com.apple.Preferences`. **Only a signed build is woken by iOS** (below); slow the server down with a proxy to see it.
 The background refresh (`BGProcessingTask` `io.cloudy.app.offline`) cannot be tried on a simulator ("BGTaskScheduler is not
 available on this platform"); on an iPhone attached to Xcode, pause the app in the background and run

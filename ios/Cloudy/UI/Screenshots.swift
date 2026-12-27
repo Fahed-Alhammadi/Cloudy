@@ -83,6 +83,17 @@ enum Screenshots {
             return (url, name)
         }
         let started = Date()
+        // `CLOUDY_UPLOAD_LATE=<seconds>`: the files get ready only then, also when the app was left meanwhile.
+        if let late = env["CLOUDY_UPLOAD_LATE"].flatMap(Double.init) {
+            Task { @MainActor in
+                await BackgroundTime.hold("late") {
+                    try? await Task.sleep(for: .seconds(late))
+                    for (url, name) in files { uploads.start(url, name: name, parentId: folder) }
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
+            return
+        }
         for (url, name) in files { uploads.start(url, name: name, parentId: folder) }
         // `CLOUDY_UPLOAD_DISMISS=<n>`: taps ✕ on the n-th file's row a second later.
         if let n = env["CLOUDY_UPLOAD_DISMISS"].flatMap(Int.init), n >= 1, n <= files.count {
