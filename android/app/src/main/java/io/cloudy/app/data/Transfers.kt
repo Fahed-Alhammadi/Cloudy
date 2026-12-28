@@ -40,6 +40,11 @@ class Transfer(val upload: Boolean, name: String, private val knownMime: String?
     var retry by mutableStateOf<(() -> Unit)?>(null)
     /** Called when the entry leaves the list (Clear, or removing a failed one): e.g. deletes a copy kept for Retry. */
     var onForget: (() -> Unit)? = null
+    /** An upload's note on disk ([KeptUpload.id]), and what to do with it once the server has the file or it was cancelled. */
+    @Volatile var kept: String? = null
+    var onOver: (() -> Unit)? = null
+    /** It failed only for want of a connection: tried again by itself ([io.cloudy.app.work.UploadWorker]). */
+    var again = false
 
     /** The job moving this file's bytes, while it runs on its own (so it can be stopped without stopping others). */
     @Volatile internal var job: Job? = null
@@ -79,7 +84,7 @@ class Transfer(val upload: Boolean, name: String, private val knownMime: String?
     fun end(s: Status) {
         status = s; rate = 0; endedAt = System.currentTimeMillis()
         pause = null; resume = null; cancel = null
-        if (s != Status.FAILED) retry = null
+        if (s != Status.FAILED) { retry = null; onOver?.invoke() }
     }
 
     private companion object {

@@ -43,7 +43,7 @@ a document, download it and upload the new version: Cloudy keeps the old one und
 ## On your phone
 
 - Android and iPhone apps with five tabs: Home, Files, Photos, Shared and More.
-- *Share to Cloudy* from any app, and whole-folder uploads.
+- *Share to Cloudy* from any app, and whole-folder uploads. An upload goes on when the phone closed the app in between.
 - Document scanner to PDF, offline files and folders, a Transfers screen, light or dark, app lock.
 - On the iPhone, Cloudy in Apple's Files app.
 - Sign in with a password or a passkey (server 2.7 or newer).

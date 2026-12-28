@@ -3,11 +3,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Observation
 
-/// "Share to Cloudy": collects the shared files into a temporary folder, then shows `ShareView`, which uploads
+/// "Share to Cloudy": collects the shared files into a folder of its own (`SharePlan.directory`), then shows `ShareView`, which uploads
 /// them with the app's device token (shared Keychain) to a folder on the server the app is signed in to.
 /// With the app lock on it first asks for Face ID, Touch ID or the passcode, like the app itself.
 final class ShareViewController: UIViewController {
-    private let work = FileManager.default.temporaryDirectory.appendingPathComponent("share-\(UUID().uuidString)")
+    private let work = SharePlan.directory.appendingPathComponent("share-\(UUID().uuidString)", isDirectory: true)
     private var finished = false
     private let model = ShareModel()
     private var askedToUnlock = false
@@ -42,13 +42,15 @@ final class ShareViewController: UIViewController {
         Task { await unlock() }
     }
 
-    /// Copies left by a sheet that iOS ended before `finish()`: anything older than an hour (another sheet may be open).
+    /// Copies left by a sheet that iOS ended before Upload was tapped: anything older than an hour (another sheet may be
+    /// open). Those with a plan wait for the app. Sheets before 1.32.1 kept theirs in tmp.
     private func sweepOldCopies() {
-        let fm = FileManager.default, tmp = fm.temporaryDirectory
-        for name in (try? fm.contentsOfDirectory(atPath: tmp.path)) ?? [] where name.hasPrefix("share-") {
-            let old = tmp.appendingPathComponent(name)
-            let made = (try? fm.attributesOfItem(atPath: old.path))?[.creationDate] as? Date ?? .distantPast
-            if Date().timeIntervalSince(made) > 3600 { try? fm.removeItem(at: old) }
+        let fm = FileManager.default
+        for dir in [SharePlan.directory, fm.temporaryDirectory] {
+            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasPrefix("share-") {
+                let old = dir.appendingPathComponent(name)
+                if !SharePlan.exists(old), Date().timeIntervalSince(SharePlan.lastSign(old)) > 3600 { try? fm.removeItem(at: old) }
+            }
         }
     }
 
@@ -66,7 +68,7 @@ final class ShareViewController: UIViewController {
     }
 
     private func present(_ model: ShareModel) {
-        let host = UIHostingController(rootView: ShareView(model: model) { [weak self] in
+        let host = UIHostingController(rootView: ShareView(model: model, work: work) { [weak self] in
             self?.finish()
         })
         addChild(host)

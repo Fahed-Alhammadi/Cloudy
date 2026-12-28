@@ -72,3 +72,23 @@ final class KeptUploadsTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(BackgroundUploads.Job.self, from: Data(old.utf8)).handed)
     }
 }
+
+/// What the share sheet leaves for the app when iOS ends it.
+final class SharePlanTests: XCTestCase {
+    func testAPlanIsReadBackAndTellsWhetherTheSheetLives() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("share-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertFalse(SharePlan.exists(dir)) // Upload was not tapped: nothing is sent
+        let plan = SharePlan(server: "https://a.example.com", target: 5, folders: [.init(key: "k", name: "Trip", parent: nil, id: 9, asked: nil)],
+                             files: [.init(path: "in-1/Trip/a.jpg", name: "a.jpg", size: 3, folder: "k")])
+        plan.write(dir)
+        XCTAssertEqual(SharePlan.read(dir), plan)
+        XCTAssertLessThan(Date().timeIntervalSince(SharePlan.lastSign(dir)), 5)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)],
+                                              ofItemAtPath: dir.appendingPathComponent(".cloudy-share-plan-7c1e.json").path)
+        XCTAssertGreaterThan(Date().timeIntervalSince(SharePlan.lastSign(dir)), SharePlan.silence)
+        SharePlan.alive(dir)
+        XCTAssertLessThan(Date().timeIntervalSince(SharePlan.lastSign(dir)), 5)
+    }
+}

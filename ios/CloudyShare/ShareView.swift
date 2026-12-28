@@ -3,6 +3,8 @@ import SwiftUI
 /// The sheet shown by "Share to Cloudy": the files, the destination folder (remembered), and Upload.
 struct ShareView: View {
     let model: ShareModel
+    /// The sheet's own folder with the copies.
+    let work: URL
     let done: () -> Void
 
     @State private var folder = Folder.remembered()
@@ -24,6 +26,9 @@ struct ShareView: View {
     @State private var makingFolders = false
     @State private var task: Task<Void, Never>?
     @State private var closed = false
+    /// A `SharePlan` was written.
+    @State private var noted = false
+    @State private var handed = false
 
     private var items: [SharedItem] { model.items ?? [] }
     private var signedIn: Bool { model.account == .signedIn }
@@ -111,12 +116,15 @@ struct ShareView: View {
                     if finished {
                         Button("Done", action: close)
                     } else {
-                        Button(action: upload) { Text("Upload").bold() }.disabled(!signedIn || model.locked || nothing || uploading)
+                        Button(action: upload) { Text("Upload").bold() }.disabled(!signedIn || model.locked || nothing || uploading || handed)
                     }
                 }
             }
             .overlay {
-                if uploading {
+                if handed {
+                    Label("Cloudy goes on with the upload", systemImage: "arrow.up.circle.fill").font(.headline)
+                        .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else if uploading {
                     VStack(spacing: 12) {
                         if makingFolders {
                             ProgressView()
@@ -133,6 +141,17 @@ struct ShareView: View {
                         .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
+        }
+    }
+
+    /// The app has the files now and sends them.
+    private func handOver() {
+        uploading = false
+        makingFolders = false
+        handed = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            close()
         }
     }
 
@@ -159,6 +178,17 @@ struct ShareView: View {
         error = nil
         let count = Double(max(items.count, 1))
         task = Task {
+            // Says every few seconds that the sheet is alive (iOS stops this too when it stops the sheet).
+            let beat = Task {
+                while !Task.isCancelled {
+                    // Back after iOS had stopped the sheet, and the app has the files: a request still open here ends, or
+                    // its files would be stored twice.
+                    if takenOver { task?.cancel(); return }
+                    SharePlan.alive(work)
+                    try? await Task.sleep(for: .seconds(SharePlan.beat))
+                }
+            }
+            defer { beat.cancel() }
             do {
                 refused = [:]
                 let todo = items.enumerated().filter { !uploaded.contains($0.element.id) }
@@ -171,11 +201,18 @@ struct ShareView: View {
                 }
                 let target = folder.id == 0 ? me?.rootId ?? 0 : folder.id
                 let limits = API.shared.batchLimits(me?.uploadBatch)
+                note(target)
+                noted = true
                 // The shared folders first, each with everything inside it, parents before their contents.
                 makingFolders = true
                 for f in model.folders where made[f.key] == nil {
                     guard let parent = f.parent.map({ made[$0] }) ?? target else { continue }
-                    made[f.key] = try await makeFolder(f, in: parent)
+                    made[f.key] = try await API.shared.makeShared(f.name, in: parent, inside: f.parent != nil, asked: unanswered[f.key]) {
+                        unanswered[f.key] = $0
+                        if !takenOver { note(target) }
+                    }
+                    if takenOver { return handOver() }
+                    note(target)
                 }
                 makingFolders = false
                 var k = 0
@@ -191,8 +228,17 @@ struct ShareView: View {
                         }
                     }
                     k += group.count
-                    if group.count > 1, try await sendBatch(group, to: target, count: count) { continue }
-                    for (i, item) in group { try await sendOne(i, item, to: target, count: count) }
+                    if takenOver { return handOver() }
+                    if group.count > 1, try await sendBatch(group, to: target, count: count) {
+                        if takenOver { return handOver() }
+                        note(target)
+                        continue
+                    }
+                    for (i, item) in group {
+                        try await sendOne(i, item, to: target, count: count)
+                        if takenOver { return handOver() }
+                        note(target)
+                    }
                 }
                 if !refused.isEmpty {
                     let lines = items.compactMap { item in refused[item.id].map { "\(item.name): \($0)" } }
@@ -206,6 +252,8 @@ struct ShareView: View {
                 // Close by itself once the result was seen; "Done" also works.
                 try? await Task.sleep(for: .seconds(1.2))
                 close()
+            } catch where takenOver && !closed {
+                return handOver()
             } catch is CancellationError {
             } catch let e as URLError where e.code == .cancelled {
             } catch let e as APIError where e.status == 401 {
@@ -226,49 +274,17 @@ struct ShareView: View {
         }
     }
 
-    /// The folder on the server for a shared folder: at the top under its own name, or "Name (2)", "(3)"… when that name
-    /// is taken (nothing is mixed into a folder that already exists). Inside a folder made here a name can only be taken
-    /// when an earlier try made it and its answer was lost: that folder is used.
-    private func makeFolder(_ f: SharedFolder, in parent: Int64) async throws -> Int64 {
-        if f.parent != nil {
-            do {
-                return try await API.shared.mkdir(parent, f.name).id
-            } catch let e as APIError where e.status == 409 {
-                let listing = try await API.shared.node(parent)
-                if let same = listing.children?.first(where: { $0.isDir && $0.name.localizedCaseInsensitiveCompare(f.name) == .orderedSame }) {
-                    return same.id
-                }
-                throw e
-            }
-        }
-        var n = 1
-        while true {
-            let name = n == 1 ? f.name : "\(f.name) (\(n))"
-            do {
-                let id = try await API.shared.mkdir(parent, name).id
-                unanswered[f.key] = nil
-                return id
-            } catch let e as APIError where e.status == 409 && n < 1000 {
-                if unanswered[f.key] == name, let id = try await emptyFolder(named: name, in: parent) {
-                    unanswered[f.key] = nil
-                    return id
-                }
-                n += 1
-            } catch let e as APIError where e.status < 500 {
-                throw e
-            } catch {
-                // No answer (network, a 5xx from a proxy): the folder may exist now.
-                unanswered[f.key] = name
-                throw error
-            }
-        }
+    /// Notes what is still to be sent, for the app to go on with when this sheet ends early.
+    private func note(_ target: Int64) {
+        SharePlan(server: API.shared.server, target: target,
+                  folders: model.folders.map { .init(key: $0.key, name: $0.name, parent: $0.parent, id: made[$0.key], asked: unanswered[$0.key]) },
+                  files: items.filter { !uploaded.contains($0.id) && refused[$0.id] == nil }.map {
+                      .init(path: String($0.url.standardizedFileURL.path.dropFirst(work.standardizedFileURL.path.count + 1)), name: $0.name, size: $0.size, folder: $0.folder)
+                  }).write(work)
     }
 
-    /// The folder of that name in `parent` when it is empty, else nil.
-    private func emptyFolder(named name: String, in parent: Int64) async throws -> Int64? {
-        guard let folder = try await API.shared.node(parent).children?.first(where: { $0.isDir && $0.name == name }) else { return nil }
-        return (try await API.shared.node(folder.id).children ?? []).isEmpty ? folder.id : nil
-    }
+    /// The app took the rest over while iOS had stopped this sheet.
+    private var takenOver: Bool { noted && !SharePlan.exists(work) }
 
     /// A refusal that concerns this one file only (its name, its type, its size), so the others still go. Sign-in,
     /// permission, a missing folder and a full server stop the whole upload.

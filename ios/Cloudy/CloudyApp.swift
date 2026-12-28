@@ -74,6 +74,7 @@ struct RootView: View {
             if p == .active {
                 session.retryKeychain()
                 LeavingApp.back()
+                ShareLeftovers.takeOver()
             }
             // Lock on leaving the app; the lock screen also hides content in the app switcher.
             // Only prompt when coming back from the background: Face ID itself makes the app inactive.

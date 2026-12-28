@@ -26,7 +26,9 @@ A native iPhone app (Swift, SwiftUI) for your Cloudy server. It needs iOS 17 or 
   handed to iOS (`BackgroundUploads`), which sends them and wakes the app for the next lot. What the app hands over while
   it is closed, iOS sends when it sees fit; opened again, the app sends it itself. "Check Server Again" looks which uploaded
   photos the folder no longer has. A file picked by hand is kept in
-  `Application Support/BackgroundUploads` from the start, so the next start goes on with it if the app ends meanwhile. PhotoKit's background upload extension (iOS 1.24 to 1.30) was removed on
+  `Application Support/BackgroundUploads` from the start, so the next
+  start goes on with it if the app ends meanwhile; what the share sheet had not sent when iOS ended it, the app sends
+  (`ShareLeftovers`). PhotoKit's background upload extension (iOS 1.24 to 1.30) was removed on
   2026-12-22, because iOS validates its uploads against one address fixed in the app (`BackgroundUploadURLBase`) and
   every user has their own server. A file the server already has
   is never stored twice. Signing out switches backup off; the list of what was uploaded stays on the iPhone until

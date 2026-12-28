@@ -7,6 +7,8 @@ A native Android app (Kotlin, Jetpack Compose) for your Cloudy server. Requires 
   files to Cloudy.
 - Preview images, video, audio, PDF and text; open other files with any installed app.
 - Rename, move, copy, delete and favorite files, and use the trash.
+- An upload is noted on the phone until the server has the file (`KeptUploads`): it goes on when Android ended the app, by
+  itself (`UploadWorker`) or at the next start. Files shared from other apps are copied until then.
 - Share by public link (with optional password) or with people and groups.
 - Keep files and folders **available offline**. They're downloaded and refreshed when they change.
 - **Photo backup:** new camera-roll photos and videos upload to a folder (default `Camera Uploads`), Wi-Fi only

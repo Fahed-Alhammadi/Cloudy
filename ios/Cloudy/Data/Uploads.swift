@@ -116,6 +116,17 @@ final class Uploads {
         return kept
     }
 
+    /// A file "Share to Cloudy" was still sending when its sheet ended. The server may have it already, so it goes the way
+    /// that is safe to send twice (`BackgroundUploads`), where the server offers it.
+    @MainActor
+    func takeOver(_ file: URL, name: String, size: Int64, parentId: Int64) {
+        let s = Session.shared
+        guard let user = s.user?.id else { return }
+        let job = BackgroundUploads.Job(parentId: parentId, name: name, size: size, photo: nil, server: sameServer(s.server), user: user)
+        guard BackgroundUploads.keep(job, file: file) != nil else { return start(file, name: name, parentId: parentId) }
+        BackgroundUploads.shared.goOn(job)
+    }
+
     private static func backgroundTime() -> BackgroundTask {
         let bg = BackgroundTask()
         bg.id = UIApplication.shared.beginBackgroundTask(withName: "upload") { bg.end() }
@@ -422,6 +433,7 @@ final class Uploads {
         handed = [:]
         returned = []
         BackgroundUploads.shared.signedOut()
+        ShareLeftovers.signedOut()
         jobs = []
         quiet?.cancel()
     }

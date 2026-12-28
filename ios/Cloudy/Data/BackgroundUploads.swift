@@ -184,20 +184,25 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
                 guard let id = UUID(uuidString: String(name.dropFirst("upload-".count))), !known.contains(id),
                       !Uploads.shared.has(id) else { continue }
                 guard let data = try? Data(contentsOf: Self.note(id)), let job = try? JSONDecoder().decode(Job.self, from: data),
-                      job.photo == nil, FileManager.default.fileExists(atPath: Self.file(id).path), let request = request(job) else {
+                      job.photo == nil, FileManager.default.fileExists(atPath: Self.file(id).path), request(job) != nil else {
                     // A photo is in the library still, and another account's file goes.
                     Self.remove(id)
                     continue
                 }
-                guard Session.shared.user?.uploadFile == true, Self.takes(size: job.size, server: job.server) else {
-                    Uploads.shared.resume(job)
-                    continue
-                }
-                Uploads.shared.adopt(job)
-                send(job, request)
+                goOn(job)
             }
             Backup.shared.backgroundChanged()
         }
+    }
+
+    /// Sends a kept file (`keep`) that may be on the server already: by iOS, else by the app itself.
+    @MainActor
+    func goOn(_ job: Job) {
+        guard Session.shared.user?.uploadFile == true, Self.takes(size: job.size, server: job.server), let request = request(job) else {
+            return Uploads.shared.resume(job)
+        }
+        Uploads.shared.adopt(job)
+        send(job, request)
     }
 
     /// Cloudy is on the screen again: what did not get through is given to iOS once more.

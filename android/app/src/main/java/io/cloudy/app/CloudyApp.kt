@@ -18,9 +18,12 @@ import kotlinx.coroutines.SupervisorJob
 
 /** Process-wide singletons. */
 object Services {
+    lateinit var app: Application
     lateinit var session: Session
     lateinit var api: Api
     lateinit var offline: Offline
+    /** The uploads that are not on the server yet, on disk. */
+    lateinit var kept: io.cloudy.app.data.KeptUploads
     /** For work that must outlive a screen (e.g. a request that must finish after the screen closes). */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 }
@@ -30,16 +33,22 @@ class CloudyApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // Debug builds log any disk or network access on the UI thread (the cause of ANRs in Play's Android vitals).
         if (BuildConfig.DEBUG) StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
+        Services.app = this
         Services.session = Session(this)
         Services.api = Api(Services.session)
         Services.offline = Offline(this, Services.api) { Services.session.user.value?.id?.takeIf { it.isNotEmpty() } }
+        Services.kept = io.cloudy.app.data.KeptUploads(java.io.File(filesDir, "uploads"))
         io.cloudy.app.ui.Appearance.init(this)
         // A rejected token (revoked under Devices on the web, account deleted) signs out, also when only a background
         // job (photo backup, offline sync) is running; set here so it never holds on to an old activity.
         val main = android.os.Handler(mainLooper)
         Services.session.onSignOut = { io.cloudy.app.ui.forgetAccount(); forgetCopies() }
         Services.api.onUnauthorized = { main.post { if (Services.session.token != null) Services.session.signOut() } }
-        if (Services.session.isLoggedIn) Jobs.schedule(this) // runs in the background
+        if (Services.session.isLoggedIn) {
+            Jobs.schedule(this) // runs in the background
+            // Uploads that were not finished when the app ended.
+            Services.appScope.launch { io.cloudy.app.ui.Uploads.resume(this@CloudyApp) }
+        }
         // Load the small settings files now, off the UI thread, so screens never wait for the disk on first use.
         Services.appScope.launch(Dispatchers.IO) { listOf("view", "backup", "applock").forEach { getSharedPreferences(it, MODE_PRIVATE).all } }
     }
@@ -54,7 +63,7 @@ class CloudyApp : Application(), SingletonImageLoader.Factory {
         loader.memoryCache?.clear()
         Services.appScope.launch(Dispatchers.IO) {
             loader.diskCache?.clear()
-            listOf("open", "pdf", "video-frames", "drafts", MainActivity.INCOMING).forEach { java.io.File(cacheDir, it).deleteRecursively() }
+            listOf("open", "pdf", "video-frames", "drafts", "shared", MainActivity.INCOMING).forEach { java.io.File(cacheDir, it).deleteRecursively() }
         }
     }
 

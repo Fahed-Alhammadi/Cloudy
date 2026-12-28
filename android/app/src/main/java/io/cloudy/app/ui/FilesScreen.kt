@@ -162,6 +162,7 @@ import io.cloudy.app.data.BatchFile
 import io.cloudy.app.data.BatchPlan
 import io.cloudy.app.data.Connection
 import io.cloudy.app.data.FileNode
+import io.cloudy.app.data.KeptUpload
 import io.cloudy.app.data.ListCache
 import io.cloudy.app.data.Live
 import io.cloudy.app.data.NodeListing
@@ -334,7 +335,8 @@ private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, sta
     t.cancel = { t.end(Transfer.Status.CANCELLED); job.cancel() }
     try {
         // Resumed after a pause that came while the last chunk was on its way: the server may have stored the file
-        // meanwhile. Asked first, else a new upload session would add it a second time as "name (2)".
+        // meanwhile. Asked first, else a new upload session would add it a second time as "name (2)". The same when
+        // the app was ended at that moment.
         if (p.item.resumeId != null && Uploads.storedAlready(t)) { t.done(); return true }
         // Unknown size: copy to cache first so the server gets an exact length.
         var source: () -> java.io.InputStream = { p.open(context) }
@@ -376,9 +378,12 @@ private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, sta
             } else Uploads.discard(t)
             return false
         }
-        Uploads.discard(t)
+        // For want of a connection, or while the server still holds a piece sent before the app ended: what is there stays,
+        // and the next try goes on from it.
+        val again = Services.api.passes(e)
+        if (!again) Uploads.discard(t)
         keepCopy = true
-        Uploads.failed(context, parentId, p.item, name, e.message)
+        Uploads.failed(context, parentId, p.item, name, e.message, again)
         toast(context, "$name: ${e.message}")
         return false
     } finally {
@@ -411,6 +416,7 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
         // A file inside a running batch can't be stopped on its own (the batch reads its copy): no buttons for it.
         files.forEach { val t = it.item.transfer; t.started(); t.pause = null; t.cancel = null }
         var shown = 0
+        Uploads.batched(files.map { it.item.transfer to it.size })
         val results = Services.api.uploadBatch(files.map { p -> BatchFile(parentId, p.name, p.size, keepBoth = true) { p.open(context) } }) { i, sent ->
             if (i != shown) { shown = i; state.name = files[i].name }
             state.progress = if (total > 0) sent.toFloat() / total else 1f
@@ -468,9 +474,20 @@ object Uploads {
     /** Folder ids whose upload batch finished (their screens reload, also without live updates). */
     val finished = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 8)
     private val queue = kotlinx.coroutines.sync.Mutex()
-    /** Names this process's folder of copies in the cache; whatever an earlier process left there is removed. */
-    private val session = System.nanoTime().toString()
-    private val copies = java.util.concurrent.atomic.AtomicLong()
+    /** The notes on disk are written one after the other. */
+    private val disk = Dispatchers.IO.limitedParallelism(1)
+    /** What an earlier run of the app left was taken up. */
+    private var resumed = false
+    private val resuming = kotlinx.coroutines.sync.Mutex()
+    /** Uploads being prepared (their entries wait already). */
+    private var preparing = 0
+
+    /** Something is waiting, being prepared or on its way. */
+    val busy get() = preparing > 0 || Transfers.all.any { it.upload && (it.status == Transfer.Status.WAITING || it.status == Transfer.Status.ACTIVE) }
+    /** Some failed only for want of a connection. */
+    val lostConnection get() = Transfers.all.any { it.upload && it.status == Transfer.Status.FAILED && it.again }
+
+    fun retryLost() = Transfers.all.filter { it.upload && it.status == Transfer.Status.FAILED && it.again }.reversed().forEach { it.retry?.invoke() }
     /** Each transfer's ticket (see [UploadItem.ticket]) and the server's upload session of a running or paused upload. */
     private val tickets = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private val sessions = java.util.concurrent.ConcurrentHashMap<Long, String>()
@@ -482,13 +499,150 @@ object Uploads {
      * Nothing is asked of the server any more (the token is gone); it drops unfinished uploads a day later.
      */
     fun signedOut() {
-        sessions.clear(); lastSent.clear(); tickets.clear()
+        sessions.clear(); lastSent.clear(); tickets.clear(); unsure.clear()
         for (t in Transfers.all.toList()) {
             if (!t.ended) { t.end(Transfer.Status.CANCELLED); t.job?.cancel() }
             Transfers.forget(t)
         }
         Transfers.all.clear()
         state.name = null
+        val app = Services.app
+        io.cloudy.app.work.Jobs.stopUploads(app)
+        Services.appScope.launch(disk) { Services.kept.clear().forEach { release(app, it) } }
+    }
+
+    // ---- kept on disk, so that an upload survives the end of the app
+
+    /** Changes what is kept of [t] on disk. */
+    private fun note(t: Transfer, change: (KeptUpload) -> KeptUpload) {
+        val id = t.kept ?: return
+        Services.appScope.launch(disk) { runCatching { Services.kept.update(id, change) } }
+    }
+
+    /** [t] is stored or was cancelled or removed: nothing of it stays on the phone. */
+    private fun over(t: Transfer) {
+        val id = t.kept ?: return
+        t.kept = null
+        Services.appScope.launch(disk) { Services.kept.drop(id)?.let { release(Services.app, it) } }
+    }
+
+    private fun attach(t: Transfer, id: String) {
+        t.kept = id
+        t.onOver = { over(t) }
+    }
+
+    private fun release(app: Context, grant: String) {
+        runCatching { app.contentResolver.releasePersistableUriPermission(Uri.parse(grant), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
+    /** Lets a later run of the app read [uri] too. Android allows 512 such permissions; a few are left for others. */
+    private fun mayReadLater(app: Context, uri: Uri): Boolean = uri.scheme == "content" && runCatching {
+        app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }.isSuccess
+
+    private fun newNote(parentId: Long, t: Transfer, uri: Uri, name: String?) = Services.session.user.value?.let {
+        KeptUpload(server = Services.session.server, user = it.id, parentId = parentId, folder = t.folder, uri = uri.toString(), name = name)
+    }
+
+    /**
+     * Notes a picked file before anything is sent. The picker's own permission to read it ends with the app: a lasting one
+     * is asked for, and where there is none (a scan, too many files) the content is copied.
+     */
+    private fun keep(app: Context, parentId: Long, uri: Uri, name: String?, t: Transfer, lasting: Boolean): UploadItem {
+        val plain = UploadItem(uri, name, transfer = t)
+        val note = newNote(parentId, t, uri, name) ?: return plain
+        if (t.status == Transfer.Status.CANCELLED) return plain
+        return runCatching {
+            if (lasting && mayReadLater(app, uri)) {
+                attach(t, Services.kept.save(note.copy(grant = uri.toString())).id)
+                return plain
+            }
+            val (given, size) = queryName(app, uri)
+            // No room for a copy: it is sent as before, for as long as the app lives.
+            if (size > app.filesDir.usableSpace / 2) return plain
+            val copy = File(Services.kept.copies.apply { mkdirs() }, note.id)
+            val copied = runCatching { app.contentResolver.openInputStream(uri)!!.use { i -> copy.outputStream().use { i.copyTo(it) } } }
+            if (copied.isFailure) { copy.delete(); return plain }
+            attach(t, Services.kept.save(note.copy(name = name ?: given, copy = copy.path)).id)
+            UploadItem(uri, name ?: given, copy, t)
+        }.getOrDefault(plain)
+    }
+
+    /** These go together in one request: its answer can get lost with the app. */
+    internal suspend fun batched(files: List<Pair<Transfer, Long>>) = withContext(disk) {
+        val now = System.currentTimeMillis()
+        for ((t, size) in files) t.kept?.let { id -> runCatching { Services.kept.update(id) { it.copy(batch = now, size = size) } } }
+    }
+
+    /**
+     * Goes on with the uploads that were not through when the app ended: paused ones stay paused, those that failed for a
+     * reason of their own are listed with it. Runs once, before any new upload is noted. Main thread.
+     */
+    suspend fun resume(context: Context) = resuming.withLock {
+        if (resumed) return@withLock
+        val user = Services.session.user.value?.id ?: return@withLock
+        val app = context.applicationContext
+        val server = Services.session.server
+        val generation = Services.session.generation
+        resumed = true
+        val found = withContext(disk) {
+            val all = Services.kept.load()
+            val trees = all.filter { it.tree }.mapNotNull { it.grant }.toSet()
+            // Another account's. And files of a folder that was still being listed: its listing starts again.
+            val (mine, gone) = all.partition { it.server == server && it.user == user && (it.tree || it.grant == null || it.grant !in trees) }
+            gone.forEach { e -> Services.kept.drop(e.id)?.let { release(app, it) } }
+            mine
+        }
+        if (found.isEmpty() || generation != Services.session.generation) return@withLock
+        found.filter { it.tree }.forEach { folder(app, it.parentId, Uri.parse(it.uri), it, later = true) }
+        val files = found.filter { !it.tree }
+        val transfers = Transfers.addAll(files.map { Transfer(upload = true, it.name ?: it.shown ?: Uri.parse(it.uri).lastPathSegment?.substringAfterLast('/') ?: "file", null, it.folder) })
+        val open = files.mapIndexedNotNull { i, e ->
+            val t = transfers[i]
+            attach(t, e.id)
+            t.size = e.size
+            e.session?.let { sessions[t.id] = it }
+            if (e.batch > 0) unsure[t.id] = e.batch
+            if (e.last) lastSent += t.id
+            val item = UploadItem(Uri.parse(e.uri), e.name, e.copy?.let { File(it) }, t, 0, e.session)
+            when {
+                e.paused -> { t.status = Transfer.Status.PAUSED; paused(app, e.parentId, item, t.name); null }
+                e.failed != null && !e.again -> { failed(app, e.parentId, item, t.name, e.failed); null }
+                else -> { waiting(app, e.parentId, item); e to item }
+            }
+        }
+        if (open.isEmpty()) return@withLock
+        state.remaining += open.size
+        io.cloudy.app.work.Jobs.uploads(app)
+        Services.appScope.launch {
+            for ((parentId, group) in open.groupBy { it.first.parentId }) run(app, parentId, group.map { it.second })
+        }
+    }
+
+    /** Sent in one request with others when the app ended, and when: their answer never came. */
+    private val unsure = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+
+    /** The folder tells which of the [unsure] ones arrived. Without a connection they wait: sent again they would be there twice. */
+    private suspend fun settle(app: Context, parentId: Long, items: List<UploadItem>) {
+        for ((started, group) in items.filter { it.current && unsure.containsKey(it.transfer.id) }.groupBy { unsure.getValue(it.transfer.id) }) {
+            val there = try {
+                Services.api.node(parentId)
+                val files = group.map { item ->
+                    val name = item.name ?: withContext(Dispatchers.IO) { queryName(app, item.uri).first }
+                    BatchFile(parentId, name, item.transfer.size, keepBoth = true) { throw IOException() }
+                }
+                Services.api.landed(files, started)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                val again = Services.api.passes(e)
+                group.forEach { failed(app, parentId, it, it.transfer.name, e.message, again) }
+                continue
+            }
+            group.forEachIndexed { i, item ->
+                unsure.remove(item.transfer.id)
+                if (there[i] != null && item.current) item.transfer.done()
+            }
+        }
     }
 
     /** Transfers whose last chunk has been sent: stopping them now may come too late (see [storedAlready]). */
@@ -496,9 +650,14 @@ object Uploads {
 
     internal fun session(t: Transfer, id: String?) {
         if (id == null) { sessions.remove(t.id); lastSent.remove(t.id) } else sessions[t.id] = id
+        if (id != null) note(t) { it.copy(session = id, last = false, batch = 0) }
     }
 
-    internal fun lastChunk(t: Transfer) { lastSent += t.id }
+    /** Called on a background thread: written down before the chunk goes, or a resumed upload would be stored twice. */
+    internal fun lastChunk(t: Transfer) {
+        lastSent += t.id
+        t.kept?.let { id -> runCatching { Services.kept.update(id) { it.copy(session = sessions[t.id], last = true, batch = 0) } } }
+    }
 
     /**
      * True when [t] was paused or cancelled after its last chunk had gone out and the server stored the file anyway
@@ -519,6 +678,7 @@ object Uploads {
     /** Removes the server's partial upload of [t], if there is one (cancelled, failed). */
     internal suspend fun discard(t: Transfer) {
         lastSent.remove(t.id)
+        note(t) { it.copy(session = null, last = false) }
         val id = sessions.remove(t.id) ?: return
         withContext(kotlinx.coroutines.NonCancellable) { runCatching { Services.api.discardUpload(id) } }
     }
@@ -549,6 +709,7 @@ object Uploads {
         val t = item.transfer
         t.rate = 0
         t.pause = null
+        note(t) { it.copy(paused = true) }
         t.resume = { again(app, parentId, item, name, sessions[t.id]) }
         t.cancel = {
             t.end(Transfer.Status.CANCELLED)
@@ -562,14 +723,17 @@ object Uploads {
     }
 
     /** [t] failed: Retry sends it again from the start; removing it from the list drops the copy kept for that. */
-    internal fun failed(app: Context, parentId: Long, item: UploadItem, name: String, why: String?) {
+    internal fun failed(app: Context, parentId: Long, item: UploadItem, name: String, why: String?, again: Boolean = false) {
         val t = item.transfer
-        t.retry = { again(app, parentId, item, name, null) }
+        t.again = again
+        note(t) { it.copy(failed = why ?: "", again = again) }
+        t.retry = { again(app, parentId, item, name, if (t.again) sessions[t.id] else null) }
         t.onForget = { forgetCopy(item) }
         t.failed(why)
     }
 
     private fun forgetCopy(item: UploadItem) {
+        over(item.transfer)
         item.copy?.let { f -> Services.appScope.launch(Dispatchers.IO) { f.delete() } }
     }
 
@@ -578,9 +742,12 @@ object Uploads {
         val t = item.transfer
         val ticket = ticket(t) + 1
         tickets[t.id] = ticket
+        t.again = false
+        note(t) { it.copy(paused = false, failed = null, again = false) }
         val next = UploadItem(item.uri, name, item.copy, t, ticket, resumeId)
         waiting(app, parentId, next)
         state.remaining++
+        io.cloudy.app.work.Jobs.uploads(app)
         Services.appScope.launch { run(app, parentId, listOf(next)) }
     }
 
@@ -590,21 +757,32 @@ object Uploads {
         val app = context.applicationContext
         val names = uris.map(nameFor)
         val transfers = newTransfers(app, parentId, uris, names)
-        val items = uris.mapIndexed { i, uri -> UploadItem(uri, names[i], transfer = transfers[i]) }
-        items.forEach { waiting(app, parentId, it) }
-        state.remaining += items.size
-        // Their real names and sizes for the Transfers screen at once (the upload looks them up again when it gets to them).
-        Services.appScope.launch(Dispatchers.IO) {
-            for (item in items) if (item.name == null && item.transfer.status == Transfer.Status.WAITING)
-                runCatching { queryName(app, item.uri) }.getOrNull()?.let { (n, size) -> item.transfer.name = n; item.transfer.size = size }
+        transfers.forEach { t -> t.cancel = { t.end(Transfer.Status.CANCELLED) } } // until they are noted
+        state.remaining += uris.size
+        preparing++
+        Services.appScope.launch {
+            val items = try {
+                resume(app)
+                withContext(Dispatchers.IO) {
+                    val free = 480 - app.contentResolver.persistedUriPermissions.size
+                    uris.mapIndexed { i, uri -> keep(app, parentId, uri, names[i], transfers[i], lasting = i < free) }
+                }
+            } finally { preparing-- }
+            for (item in items) if (item.transfer.status == Transfer.Status.CANCELLED) forgetCopy(item) else waiting(app, parentId, item)
+            io.cloudy.app.work.Jobs.uploads(app)
+            // Their real names and sizes for the Transfers screen at once (the upload looks them up again when it gets to them).
+            launch(Dispatchers.IO) {
+                for (item in items) if (item.name == null && item.transfer.status == Transfer.Status.WAITING)
+                    runCatching { queryName(app, item.uri) }.getOrNull()?.let { (n, size) -> item.transfer.name = n; item.transfer.size = size; note(item.transfer) { it.copy(shown = n, size = size) } }
+            }
+            run(app, parentId, items)
         }
-        Services.appScope.launch { run(app, parentId, items) }
     }
 
     /**
      * Files another app handed over ("Share to Cloudy"). Android lets us read them only as long as the screen that
      * received them is open: after Back, the rest of a batch failed with permission errors. So their content is
-     * copied into the cache right away and the uploads read the copies. Files picked in the app don't need this.
+     * copied right away and the uploads read the copies. Files picked in the app don't need this.
      */
     fun startShared(context: Context, parentId: Long, uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -612,11 +790,16 @@ object Uploads {
         val transfers = newTransfers(app, parentId, uris, uris.map { null })
         transfers.forEach { t -> t.cancel = { t.end(Transfer.Status.CANCELLED) } } // until the copies are made
         state.remaining += uris.size
+        preparing++
         Services.appScope.launch {
-            val items = withContext(Dispatchers.IO) { copyShared(app, uris, transfers) }
+            val items = try {
+                resume(app)
+                withContext(Dispatchers.IO) { copyShared(app, parentId, uris, transfers) }
+            } finally { preparing-- }
             for (item in items) {
                 if (item.transfer.status == Transfer.Status.CANCELLED) forgetCopy(item) else waiting(app, parentId, item)
             }
+            io.cloudy.app.work.Jobs.uploads(app)
             run(app, parentId, items)
         }
     }
@@ -630,11 +813,36 @@ object Uploads {
     fun startFolder(context: Context, parentId: Long, tree: Uri) {
         val app = context.applicationContext
         Services.appScope.launch {
+            preparing++
+            val note = try {
+                resume(app)
+                withContext(Dispatchers.IO) {
+                    val user = Services.session.user.value?.id
+                    if (user == null || !mayReadLater(app, tree)) null
+                    else runCatching { Services.kept.save(KeptUpload(server = Services.session.server, user = user, parentId = parentId, uri = tree.toString(), grant = tree.toString(), tree = true)) }.getOrNull()
+                }
+            } finally { preparing-- }
+            folder(app, parentId, tree, note)
+        }
+    }
+
+    /**
+     * [note]: what is kept of it on disk; with [KeptUpload.top] when an earlier run of the app made the folder already.
+     * [later]: nobody just asked for it, so without a connection it waits for the next start of the app.
+     */
+    private fun folder(app: Context, parentId: Long, tree: Uri, note: KeptUpload?, later: Boolean = false) {
+        preparing++
+        io.cloudy.app.work.Jobs.uploads(app)
+        // Kept until its files have notes of their own; not after a failure the user is told about.
+        suspend fun noted() { if (note != null) withContext(disk) { Services.kept.drop(note.id)?.let { release(app, it) } } }
+        var ready = false
+        Services.appScope.launch {
             val generation = Services.session.generation
             val walked = try {
                 withContext(Dispatchers.IO) { walkTree(app, tree) }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                noted()
                 toast(app, app.getString(R.string.cannot_read, e.message ?: "")); return@launch
             }
             toast(app, app.getString(R.string.upload_folder_started, walked.folders.first().name))
@@ -644,16 +852,21 @@ object Uploads {
                 for (f in walked.folders) {
                     if (generation != Services.session.generation) return@launch
                     val parent = f.parent?.let { made.getValue(it).id } ?: parentId
-                    made[f.docId] = if (f.parent == null) makeTopFolder(parent, f.name) else makeFolderIn(parent, f.name)
+                    made[f.docId] = if (f.parent != null) makeFolderIn(parent, f.name)
+                        else note?.top?.takeIf { it != 0L }?.let { madeBefore(it) }
+                            ?: makeTopFolder(parent, f.name, note?.asked) { name -> noteFolder(note) { it.copy(asked = name) } }
+                                .also { top -> noteFolder(note) { it.copy(top = top.id) } }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (later && Services.api.passes(e)) return@launch
+                noted()
                 if (made.isNotEmpty()) finished.tryEmit(parentId)
                 toast(app, e.message ?: app.getString(R.string.failed)); return@launch
             }
             val top = made.getValue(walked.folders.first().docId)
             finished.tryEmit(parentId)
-            if (walked.files.isEmpty()) { toast(app, app.getString(R.string.upload_folder_done, top.name)); return@launch }
+            if (walked.files.isEmpty()) { noted(); toast(app, app.getString(R.string.upload_folder_done, top.name)); return@launch }
             val groups = walked.files.groupBy { it.folder }.map { (folder, files) ->
                 val node = made.getValue(folder)
                 val transfers = Transfers.addAll(files.map { Transfer(upload = true, it.name, null, node.name) })
@@ -662,8 +875,18 @@ object Uploads {
                     UploadItem(f.uri, f.name, transfer = transfers[i]).also { waiting(app, node.id, it) }
                 }
             }
+            withContext(disk) {
+                if (note != null) for ((folderId, items) in groups) for (item in items) runCatching {
+                    val t = item.transfer
+                    if (t.status != Transfer.Status.CANCELLED) newNote(folderId, t, item.uri, item.name)
+                        ?.let { attach(t, Services.kept.save(it.copy(size = t.size, grant = note.grant)).id) }
+                }
+            }
+            noted()
             val total = walked.files.size
             state.remaining += total
+            ready = true
+            preparing--
             var n = 0
             queue.withLock {
                 for ((folderId, items) in groups) {
@@ -674,17 +897,32 @@ object Uploads {
             }
             if (generation != Services.session.generation) return@launch
             toast(app, app.getString(R.string.uploaded_n_of_m, n, total))
-        }
+        }.invokeOnCompletion { Services.appScope.launch { if (!ready) preparing-- } }
     }
 
-    /** The picked folder at the top: its own name, or the next free "Name (n)". */
-    private suspend fun makeTopFolder(parentId: Long, name: String): FileNode {
+    /** The folder an earlier run of the app made for this upload; null when it was deleted since. */
+    private suspend fun madeBefore(id: Long): FileNode? =
+        try { Services.api.node(id).node } catch (e: ApiException) { if (e.status == 404 && e.said) null else throw e }
+
+    private suspend fun noteFolder(note: KeptUpload?, change: (KeptUpload) -> KeptUpload) {
+        if (note != null) withContext(disk) { runCatching { Services.kept.update(note.id, change) } }
+    }
+
+    /**
+     * The picked folder at the top: its own name, or the next free "Name (n)". [asked]: the name an earlier run of the app
+     * sent without hearing the answer; a folder of that name that is still empty is the one made then. [asking] notes it.
+     */
+    private suspend fun makeTopFolder(parentId: Long, name: String, asked: String?, asking: suspend (String) -> Unit): FileNode {
         var n = 1
         while (true) {
+            val candidate = if (n == 1) name else "$name ($n)"
             try {
-                return Services.api.mkdir(parentId, if (n == 1) name else "$name ($n)")
+                asking(candidate)
+                return Services.api.mkdir(parentId, candidate)
             } catch (e: ApiException) {
                 if (e.status != 409 || n >= 1000) throw e
+                if (candidate == asked) Services.api.node(parentId).children.orEmpty().firstOrNull { it.isDir && it.name == candidate }
+                    ?.takeIf { Services.api.node(it.id).children.isNullOrEmpty() }?.let { return it }
                 n++
             }
         }
@@ -703,7 +941,7 @@ object Uploads {
 
     private suspend fun run(app: Context, parentId: Long, items: List<UploadItem>) {
         val generation = Services.session.generation
-        val n = queue.withLock { if (generation == Services.session.generation) uploadUris(app, parentId, items, state) else 0 }
+        val n = queue.withLock { if (generation == Services.session.generation) { settle(app, parentId, items); uploadUris(app, parentId, items, state) } else 0 }
         if (generation != Services.session.generation) return // signed out meanwhile: nothing to report
         finished.tryEmit(parentId)
         // A single file resumed or retried from the Transfers screen says so there; no toast for it.
@@ -718,11 +956,13 @@ object Uploads {
         return f.takeIf { it.canonicalPath.startsWith(incoming) && it.isFile }
     }
 
-    private fun copyShared(app: Context, uris: List<Uri>, transfers: List<Transfer>): List<UploadItem> {
-        val all = File(app.cacheDir, "shared")
-        all.listFiles()?.forEach { if (it.name != session) it.deleteRecursively() }
-        val dir = File(all, session).apply { mkdirs() }
+    private fun copyShared(app: Context, parentId: Long, uris: List<Uri>, transfers: List<Transfer>): List<UploadItem> {
+        val dir = Services.kept.copies.apply { mkdirs() }
         val out = ArrayList<UploadItem>()
+        fun noted(uri: Uri, name: String?, copy: File, t: Transfer) {
+            val note = newNote(parentId, t, uri, name ?: t.name) ?: return
+            runCatching { attach(t, Services.kept.save(note.copy(copy = copy.path)).id) }
+        }
         // A group at a time is opened first and copied after: an open file stays readable when the permission ends,
         // and opening takes a moment where copying videos can take long.
         for ((g, group) in uris.chunked(50).withIndex()) {
@@ -735,18 +975,19 @@ object Uploads {
                 val t = transfers[g * 50 + i]
                 // Copied when it was shared (MainActivity.keepCopies): moved into this upload's folder, not copied again.
                 keptCopy(app, uri)?.let { kept ->
-                    val copy = File(dir, copies.incrementAndGet().toString())
+                    val copy = File(dir, java.util.UUID.randomUUID().toString())
                     val ok = t.status != Transfer.Status.CANCELLED && kept.renameTo(copy)
                     if (name != null) t.name = name
+                    if (ok) noted(uri, name, copy, t)
                     out += UploadItem(uri, name, copy.takeIf { ok }, t)
                     continue
                 }
                 name?.let { t.name = it }
                 // The banner already names what is being prepared, unless it is busy showing another batch.
                 if (name != null && !queue.isLocked) { state.name = name; state.progress = 0f }
-                val copy = File(dir, copies.incrementAndGet().toString())
+                val copy = File(dir, java.util.UUID.randomUUID().toString())
                 val ok = t.status != Transfer.Status.CANCELLED && input != null && runCatching { input.use { i -> copy.outputStream().use { i.copyTo(it) } } }.isSuccess
-                if (!ok) { copy.delete(); runCatching { input?.close() } }
+                if (!ok) { copy.delete(); runCatching { input?.close() } } else noted(uri, name, copy, t)
                 // No copy (unreadable, or no room for it): the upload tries the original and says what is wrong.
                 out += UploadItem(uri, name, copy.takeIf { ok }, t)
             }

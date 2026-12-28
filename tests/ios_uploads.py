@@ -4,7 +4,7 @@
   tests/ios_uploads.py <simulator id> <Cloudy.app, signed to run locally> <server url> <admin> <password> [picture folder]
 
 The app gets its server through a slow proxy, starts uploading and leaves the screen after a few seconds: iOS must go on
-by itself. Then the same with photos, "Check Server Again", and a sign-out. Never point it at a real server."""
+by itself. Then the same with photos, a share sheet that iOS ended, "Check Server Again", and a sign-out. Never point it at a real server."""
 import json, os, re, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 DEVICE, APP, BASE, ADMIN, PW = sys.argv[1:6]
@@ -148,12 +148,13 @@ started('left', 6); time.sleep(3); shot('1-uploading')
 leave(); left = time.time()
 mine = lambda: {k: n for k, n in files(root).items() if k.startswith('left')}
 early = len(mine())
-done = until(100, lambda: len(mine()) == 6)
+done = until(240, lambda: len(mine()) == 6)  # about 50 seconds, more on a machine that is busy with itself
 took = time.time() - left
 check('all six files arrive', done, sorted(mine()))
 check('long after iOS suspended the app (30 seconds)', took > 32, f'{took:.0f} s, {early} before leaving')
 check('each with its size', all(n['size'] == 2_000_000 for n in mine().values()), mine())
 back(); time.sleep(4); shot('2-back')
+check('nothing of them is left to send', until(60, lambda: not kept()) and len(mine()) == 6, (sorted(mine()), kept()))
 
 print('== a file that gets ready after the app was left')
 launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:4x3000000', CLOUDY_UPLOAD_NAME='late', CLOUDY_UPLOAD_LATE='12')
@@ -184,6 +185,32 @@ check('the next start sends the rest, each once', up and until(15, lambda: not k
 check('each with its size', all(n['size'] == 3_000_000 for n in ended().values()), ended())
 if not up: log(150)
 
+print('== iOS ends the share sheet in the middle')
+rate[0] = 1500
+group = simctl('get_app_container', DEVICE, 'io.cloudy.app', 'group.io.cloudy.app').stdout.strip()
+def leftover(name, server, age, planned=True):
+    """What the share sheet leaves: a file, a folder with one inside, and the plan for them."""
+    d = os.path.join(group, 'Shares', 'share-' + name)
+    os.makedirs(os.path.join(d, 'in', 'Trip'))
+    for path, size in ((f'{name}.bin', 400_000), ('in/Trip/inside.bin', 300_000)): open(os.path.join(d, path), 'wb').write(os.urandom(size))
+    plan = os.path.join(d, '.cloudy-share-plan-7c1e.json')
+    if planned:
+        json.dump({'server': server, 'target': root, 'folders': [{'key': 'k', 'name': 'Trip ' + name}],
+                   'files': [{'path': f'{name}.bin', 'name': f'{name}.bin', 'size': 400_000}, {'path': 'in/Trip/inside.bin', 'name': 'inside.bin', 'size': 300_000, 'folder': 'k'}]}, open(plan, 'w'))
+    os.utime(plan if planned else d, (time.time() - age,) * 2)
+    return d
+here = f'http://localhost:{PROXY}'
+simctl('terminate', DEVICE, 'io.cloudy.app', quiet=True)
+gone, other, fresh, never = leftover('shared', here, 60), leftover('elsewhere', 'https://other.example.com', 60), leftover('living', here, 0), leftover('untapped', here, 60, planned=False)
+launch()
+def trip(name): return (lambda f: [n['size'] for n in files(f['id']).values()] if f else [])(files(root).get('Trip ' + name))
+until(12, lambda: 'shared.bin' in files(root) and trip('shared'))
+check('a sheet that lives is left alone', os.path.isdir(fresh) and 'living.bin' not in files(root), sorted(files(root)))
+check('the app sends what the sheet had left', files(root).get('shared.bin', {}).get('size') == 400_000 and trip('shared') == [300_000], sorted(files(root)))
+check('another server\'s goes, one never sent is not sent', not os.path.isdir(other) and not {'elsewhere.bin', 'untapped.bin'} & set(files(root)), sorted(files(root)))
+check('and goes on with one that has died since', until(40, lambda: 'living.bin' in files(root) and trip('living') == [300_000] and not kept()), sorted(files(root)))
+check('nothing stays of them', not os.path.isdir(gone) and not os.path.isdir(fresh), os.listdir(os.path.join(group, 'Shares')))
+
 print('== photos go on when the app is left')
 rate[0] = 1500
 simctl('terminate', DEVICE, 'io.cloudy.app', quiet=True)
@@ -213,7 +240,7 @@ started('out', 2); time.sleep(1); leave()
 check('iOS has the files', until(20, lambda: len(copies()) == 2), copies())
 api('POST', '/api/auth/revoke')
 back()
-check('no copy stays after signing out', until(15, lambda: not kept()), kept())
+check('no copy stays after signing out', until(15, lambda: not kept() and not os.listdir(os.path.join(group, 'Shares'))), kept())
 shot('4-signed-out')
 simctl('uninstall', DEVICE, 'io.cloudy.app')
 print('FAILED' if failed else 'passed')

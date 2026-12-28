@@ -545,7 +545,7 @@ class Api(private val session: Session) {
      * found (also ones the server refused on their own) are null: they go one by one. When the folders can't be
      * read either, all are null (a duplicate "name (2)" is better than a lost file).
      */
-    private suspend fun landed(files: List<BatchFile>, started: Long): List<BatchResult?> {
+    suspend fun landed(files: List<BatchFile>, started: Long): List<BatchResult?> {
         val out = arrayOfNulls<BatchResult>(files.size)
         for (parentId in files.map { it.parentId }.distinct()) {
             var attempt = 0
@@ -626,6 +626,17 @@ class Api(private val session: Session) {
                 error("unreachable")
             }
         }
+    }
+
+    /**
+     * A failure that passes by itself: the connection, a server that is starting or busy with this very upload, or an
+     * answer that is not Cloudy's own (a proxy, a Wi-Fi sign-in page). Not a proxy's 413: it takes no request of that size.
+     */
+    fun passes(e: Exception) = when (e) {
+        is SourceException -> false
+        is IOException -> true
+        is ApiException -> e.status in setOf(502, 503, 504) || (e.status == 409 && e.message in RETRY_409) || (!e.said && e.status != 413)
+        else -> false
     }
 
     /**

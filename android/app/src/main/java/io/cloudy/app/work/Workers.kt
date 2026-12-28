@@ -143,6 +143,24 @@ object Jobs {
         }
     }
 
+    /**
+     * Uploads were started: Android keeps the app running for them after it was left, and starts it again when it was
+     * ended (also with the connection back). A run already there is followed by one more, which ends at once if all is done.
+     */
+    fun uploads(context: Context) {
+        val app = context.applicationContext
+        Services.appScope.launch(inOrder) {
+            WorkManager.getInstance(app).enqueueUniqueWork("uploads", ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<UploadWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+        }
+    }
+
+    fun stopUploads(context: Context) {
+        val app = context.applicationContext
+        Services.appScope.launch(inOrder) { WorkManager.getInstance(app).cancelUniqueWork("uploads") }
+    }
+
     /** "Back up now" will not start yet: only Wi-Fi is allowed, and the phone is on mobile data (or has no network). */
     fun waitsForWifi(context: Context): Boolean = BackupSettings(context).wifiOnly &&
         runCatching { context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered }.getOrDefault(false)
@@ -169,6 +187,19 @@ class OfflineWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         } catch (e: java.io.IOException) {
             Result.retry()
         }
+    }
+}
+
+/** Stays with the uploads the user started until they are through ([io.cloudy.app.ui.Uploads] does the work). */
+class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = kotlinx.coroutines.withContext(Dispatchers.Main) {
+        if (!Services.session.isLoggedIn) return@withContext Result.success()
+        val uploads = io.cloudy.app.ui.Uploads
+        uploads.resume(applicationContext) // this job can be the first thing in a new process
+        if (runAttemptCount > 0) uploads.retryLost()
+        while (uploads.busy) kotlinx.coroutines.delay(500)
+        // Android waits a little longer before each further try; the next start of the app tries again too.
+        if (uploads.lostConnection && runAttemptCount < 10) Result.retry() else Result.success()
     }
 }
 
