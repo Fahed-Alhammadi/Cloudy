@@ -98,8 +98,22 @@ final class Uploads {
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
         let job = Job(name: name, parentId: parentId, size: size)
         jobs.append(job)
+        let file = keep(job, file)
         queue.append(Item(id: job.id, file: file, name: name, parentId: parentId, size: size, bg: Self.backgroundTime()))
         pumpShortly()
+    }
+
+    /// From here on the file is not lost when the app ends (iOS ends a closed app when it likes, the user may swipe it
+    /// away): the next start finds it and goes on.
+    @MainActor
+    private func keep(_ job: Job, _ file: URL) -> URL {
+        let s = Session.shared
+        guard let user = s.user?.id,
+              let kept = BackgroundUploads.keep(.init(id: job.id, parentId: job.parentId, name: job.name, size: job.size, photo: nil,
+                                                      server: sameServer(s.server), user: user), file: file) else { return file }
+        let old = file.deletingLastPathComponent()
+        if old.lastPathComponent.hasPrefix("upload-") { try? FileManager.default.removeItem(at: old) }
+        return kept
     }
 
     private static func backgroundTime() -> BackgroundTask {
@@ -327,6 +341,16 @@ final class Uploads {
         jobs.append(row)
         handed[job.id] = Item(id: job.id, file: BackgroundUploads.file(job.id), name: job.name, parentId: job.parentId,
                               size: job.size, bg: BackgroundTask(), single: true)
+    }
+
+    /// An upload that was under way when the app ended, which iOS can't send: the app sends it, now or once it is open.
+    @MainActor
+    func resume(_ job: BackgroundUploads.Job) {
+        guard !has(job.id) else { return }
+        jobs.append(Job(id: job.id, name: job.name, parentId: job.parentId, size: job.size))
+        queue.append(Item(id: job.id, file: BackgroundUploads.file(job.id), name: job.name, parentId: job.parentId, size: job.size,
+                          bg: Self.backgroundTime(), single: true))
+        if UIApplication.shared.applicationState != .background { pumpShortly() }
     }
 
     func has(_ id: UUID) -> Bool { jobs.contains { $0.id == id } }

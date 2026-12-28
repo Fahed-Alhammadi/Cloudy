@@ -11,6 +11,7 @@ import UIKit
 ///
 /// Each file waits in a folder of its own, `Application Support/BackgroundUploads/upload-<id>/`, beside `job.json`: what
 /// it is, for an app that iOS ended meanwhile. No folder means nobody wants the answer any more (cancelled, signed out).
+/// A file the user picked is there from the start (`keep`): whenever the app ends, the next start goes on with it.
 final class BackgroundUploads: NSObject, @unchecked Sendable {
     static let shared = BackgroundUploads()
 
@@ -27,6 +28,8 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
         var user: String
         /// How often it ended without an answer from the server.
         var tries = 0
+        /// iOS was given it (nil: so far only the app itself is sending it).
+        var handed: Bool?
     }
 
     enum Result {
@@ -100,13 +103,30 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
 
     // MARK: - Handing over
 
+    /// Moves a file the user just picked here, before anything is sent. Returns where it is now; nil: it could not be
+    /// moved and is where it was.
+    static func keep(_ job: Job, file: URL) -> URL? {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: folder(job.id), withIntermediateDirectories: true)
+            try JSONEncoder().encode(job).write(to: note(job.id), options: .atomic)
+            try fm.moveItem(at: file, to: self.file(job.id))
+            return self.file(job.id)
+        } catch {
+            remove(job.id)
+            return nil
+        }
+    }
+
     /// Moves `file` here and gives it to iOS. False: it could not be (nothing was changed).
     func add(_ job: Job, file: URL, request: URLRequest) -> Bool {
         let fm = FileManager.default
+        var job = job
+        job.handed = true
         do {
             try fm.createDirectory(at: Self.folder(job.id), withIntermediateDirectories: true)
             try JSONEncoder().encode(job).write(to: Self.note(job.id), options: .atomic)
-            // (A file that failed here once and was tried again by the open app is in its place already.)
+            // (A file the user picked is in its place already.)
             if file.standardizedFileURL != Self.file(job.id).standardizedFileURL { try fm.moveItem(at: file, to: Self.file(job.id)) }
         } catch {
             if !fm.fileExists(atPath: Self.file(job.id).path) { Self.remove(job.id) }
@@ -148,7 +168,8 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
         return Set(sending).union(noted)
     }
 
-    /// The app started: the files iOS still has show up in Transfers again, and those it lost are given to it again.
+    /// The app started: the files iOS still has show up in Transfers again. Those it lost, and those the app was still
+    /// sending itself when it ended, are given to iOS (or go the app's own way when iOS can't send them to this server).
     /// (Sent twice they are stored once.)
     @MainActor
     func start() {
@@ -163,9 +184,13 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
                 guard let id = UUID(uuidString: String(name.dropFirst("upload-".count))), !known.contains(id),
                       !Uploads.shared.has(id) else { continue }
                 guard let data = try? Data(contentsOf: Self.note(id)), let job = try? JSONDecoder().decode(Job.self, from: data),
-                      job.photo == nil, let request = request(job) else {
+                      job.photo == nil, FileManager.default.fileExists(atPath: Self.file(id).path), let request = request(job) else {
                     // A photo is in the library still, and another account's file goes.
                     Self.remove(id)
+                    continue
+                }
+                guard Session.shared.user?.uploadFile == true, Self.takes(size: job.size, server: job.server) else {
+                    Uploads.shared.resume(job)
                     continue
                 }
                 Uploads.shared.adopt(job)

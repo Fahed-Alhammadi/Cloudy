@@ -43,3 +43,32 @@ final class BackgroundUploadsTests: XCTestCase {
         XCTAssertNotEqual(sameServer("https://a.example.com"), sameServer("http://a.example.com"))
     }
 }
+
+/// A picked file is kept with its note from the start, so that an app that ends loses nothing.
+final class KeptUploadsTests: XCTestCase {
+    private func job() -> BackgroundUploads.Job { .init(parentId: 7, name: "a.txt", size: 3, photo: nil, server: "https://a.example.com", user: "u") }
+
+    func testAPickedFileIsKeptWithItsNote() throws {
+        let job = job()
+        let picked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("abc".utf8).write(to: picked)
+        let kept = try XCTUnwrap(BackgroundUploads.keep(job, file: picked))
+        defer { try? FileManager.default.removeItem(at: kept.deletingLastPathComponent()) }
+        XCTAssertEqual(try Data(contentsOf: kept), Data("abc".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: picked.path))
+        let note = try Data(contentsOf: kept.deletingLastPathComponent().appendingPathComponent("job.json"))
+        XCTAssertEqual(try JSONDecoder().decode(BackgroundUploads.Job.self, from: note), job)
+    }
+
+    func testNothingStaysWhenTheFileIsGone() {
+        let job = job()
+        XCTAssertNil(BackgroundUploads.keep(job, file: URL(fileURLWithPath: "/nowhere/at/all")))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: BackgroundUploads.file(job.id).deletingLastPathComponent().path))
+    }
+
+    /// Notes written before there was `handed`.
+    func testAnOlderNoteIsRead() throws {
+        let old = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","parentId":7,"name":"a","size":3,"server":"s","user":"u","tries":0}"#
+        XCTAssertNil(try JSONDecoder().decode(BackgroundUploads.Job.self, from: Data(old.utf8)).handed)
+    }
+}

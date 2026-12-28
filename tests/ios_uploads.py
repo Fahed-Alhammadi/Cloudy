@@ -95,17 +95,36 @@ def shot(name):
 def files(folder): return {n['name']: n for n in api('GET', f'/api/nodes/{folder}')['children']}
 
 
-def copies():
-    """What the app gave to iOS and has no answer for yet."""
+def kept():
+    """The uploads the app has on disk: from the moment a file is picked until the server has it."""
     data = simctl('get_app_container', DEVICE, 'io.cloudy.app', 'data').stdout.strip()
     folder = os.path.join(data, 'Library/Application Support/BackgroundUploads')
-    return os.listdir(folder) if os.path.isdir(folder) else []
+    jobs = []
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        try: jobs.append(json.load(open(os.path.join(folder, name, 'job.json'))))
+        except (OSError, ValueError): pass  # just ended, or not written yet
+    return jobs
+
+
+def copies():
+    """What the app gave to iOS and has no answer for yet."""
+    return [j['name'] for j in kept() if j.get('handed')]
+
+
+def alive(): return 'UIKitApplication:io.cloudy.app[' in simctl('spawn', DEVICE, 'launchctl', 'list').stdout
+
+
+def calm(limit=300):
+    """A simulator that just started keeps a small machine so busy that a closed app gets no time at all, and iOS ends it."""
+    start, cores = time.time(), os.cpu_count() or 1
+    quiet = until(limit, lambda: os.getloadavg()[0] < cores * 1.5)
+    print(f"  ({'quiet' if quiet else 'still busy'} after {time.time() - start:.0f} s, load {os.getloadavg()[0]:.1f} on {cores} cores)", flush=True)
 
 
 def started(name, count):
     """Waits until the app has its test files: a slow machine takes many seconds to get there, and an app left before that has nothing to send."""
     data = simctl('get_app_container', DEVICE, 'io.cloudy.app', 'data').stdout.strip()
-    ours = lambda: len([f for f in os.listdir(os.path.join(data, 'tmp')) if f.startswith('upload-' + name)])
+    ours = lambda: len([f for f in os.listdir(os.path.join(data, 'tmp')) if f.startswith('upload-' + name)]) + len([j for j in kept() if j['name'].startswith(name)])
     if not until(60, lambda: ours() >= count): print(f'  the app did not start its uploads within a minute ({ours()} of {count} files)', flush=True)
 
 
@@ -121,6 +140,7 @@ token = api('POST', '/api/auth/token', {'user': ADMIN, 'password': PW, 'deviceNa
 root = api('GET', '/api/me')['rootId']
 threading.Thread(target=slow_proxy, daemon=True).start()
 simctl('install', DEVICE, APP)
+calm()
 
 print('== uploads go on when the app is left')
 launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:6x2000000', CLOUDY_UPLOAD_NAME='left')
@@ -142,13 +162,27 @@ late = lambda: {k: n for k, n in files(root).items() if k.startswith('late')}
 # What an app starts while it is closed, iOS sends when it sees fit (a minute later on a slow machine): so the hand-over
 # is checked with the app closed, and the arrival at the latest once it is open again.
 handed = until(40, lambda: len(copies()) + len(late()) >= 4)
-check('is given to iOS without the app', handed, (copies(), sorted(late())))
+if handed or alive(): check('is given to iOS without the app', handed, (kept(), sorted(late())))
+else: print('  (iOS ended the app before: its files must arrive all the same)')
 until(45, lambda: len(late()) == 4)
 print(f'  ({len(late())} of 4 had arrived before the app was opened)')
 back()
 up = until(90, lambda: len(late()) == 4)
-check('and all arrive, each once', up and until(15, lambda: not copies()), (sorted(late()), copies()))
+check('and all arrive, each once', up and until(15, lambda: not kept()), (sorted(late()), kept()))
 if not (handed and up): log(200)
+
+print('== the app ends in the middle of its uploads')
+launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:4x3000000', CLOUDY_UPLOAD_NAME='ended')
+started('ended', 4); time.sleep(3)
+simctl('terminate', DEVICE, 'io.cloudy.app')
+ended = lambda: {k: n for k, n in files(root).items() if k.startswith('ended')}
+before = len(ended())
+check('it ended with files left', before < 4, before)
+time.sleep(2); launch()
+up = until(120, lambda: len(ended()) == 4)
+check('the next start sends the rest, each once', up and until(15, lambda: not kept()) and len(ended()) == 4, (sorted(ended()), kept()))
+check('each with its size', all(n['size'] == 3_000_000 for n in ended().values()), ended())
+if not up: log(150)
 
 print('== photos go on when the app is left')
 rate[0] = 1500
@@ -179,7 +213,7 @@ started('out', 2); time.sleep(1); leave()
 check('iOS has the files', until(20, lambda: len(copies()) == 2), copies())
 api('POST', '/api/auth/revoke')
 back()
-check('no copy stays after signing out', until(15, lambda: not copies()), copies())
+check('no copy stays after signing out', until(15, lambda: not kept()), kept())
 shot('4-signed-out')
 simctl('uninstall', DEVICE, 'io.cloudy.app')
 print('FAILED' if failed else 'passed')
