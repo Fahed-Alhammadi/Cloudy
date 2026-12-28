@@ -38,16 +38,22 @@ on:
       - 'scripts/github-release.sh'
       - 'scripts/tauri-update-key.mjs'
       - '.github/workflows/desktop.yml'
+      - 'scripts/ci-proof*.sh'
+      # The guides and the scripts run by hand on the Windows test machine are not in the app.
+      - '!desktop/**/*.md'
+      - '!desktop/app/scripts/windows-update-test.mjs'
+      - '!desktop/app/scripts/windows-screenshots.mjs'
   pull_request:
+    branches: [main]
     paths: *paths
   schedule:
     - cron: '29 5 * * 1' # Monday: the audit only, for advisories published since the last change
   workflow_dispatch:
 
-# Check runs on a branch replace each other; a release (tag) run is never cancelled.
+# Check runs on a branch replace each other; a release or a run by hand is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-desktop-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 # Read-only token by default; jobs that need more ask for it themselves.
 permissions:
@@ -59,9 +65,33 @@ env:
   AWS_LC_SYS_PREBUILT_NASM: 1
 
 jobs:
+  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag and a
+  # run by hand always run everything.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # which runs passed
+    outputs:
+      tested: ${{ steps.proof.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history and the tags
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: scripts/ci-proof-test.sh
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-proof.sh same-files desktop.yml 'desktop-[0-9]*'
+
   core:
     name: Core and checks (Linux)
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: github.event_name != 'schedule' && needs.plan.outputs.tested == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 60 # a stuck step ends here instead of holding a runner for six hours
     services:
@@ -153,6 +183,8 @@ jobs:
           sh -n app/src-tauri/packaging/linux/postinst.sh && sh -n app/src-tauri/packaging/linux/postrm.sh
 
   audit:
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # a stuck step ends here instead of holding a runner for six hours
     permissions:
@@ -208,7 +240,8 @@ jobs:
 
   windows:
     name: Windows (tests, NSIS x64)
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: github.event_name != 'schedule' && needs.plan.outputs.tested == 'false'
     runs-on: windows-2025
     timeout-minutes: 120 # a stuck step ends here instead of holding a runner for six hours
     defaults:
@@ -230,6 +263,7 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag' # a release is built from nothing
         with:
           workspaces: desktop
       # Settings → About lists the Rust crates' licenses (desktop/app/scripts/notices.mjs).
@@ -321,7 +355,8 @@ jobs:
 
   linux:
     name: Linux ${{ matrix.arch }} (AppImage, .deb)
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: github.event_name != 'schedule' && needs.plan.outputs.tested == 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -369,6 +404,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag' # a release is built from nothing
         with:
           workspaces: desktop
           key: ${{ matrix.arch }}
@@ -458,7 +494,8 @@ jobs:
   # Both start the packaged app with throwaway data and home folders and check that it keeps running.
   mac:
     name: macOS (universal app, dmg, update files)
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: github.event_name != 'schedule' && needs.plan.outputs.tested == 'false'
     # Xcode 27 like ios.yml (the Finder extension is Swift).
     runs-on: xcode-27
     timeout-minutes: 90 # a stuck step ends here instead of holding a runner for six hours
@@ -480,6 +517,7 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag' # a release is built from nothing
         with:
           workspaces: desktop
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3

@@ -18,23 +18,57 @@ on:
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - '.github/workflows/android.yml'
+      - 'scripts/ci-proof*.sh'
+      # The readme and the store pictures are not in the app.
+      - '!android/README.md'
+      - '!android/playstore/**'
   pull_request:
+    branches: [main]
     paths: *paths
   workflow_dispatch:
 
+# A newer commit replaces the run of the older one. A release or a run by hand is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-android-${{ github.ref }}
+  group: ${{ github.workflow }}-android-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 # Read-only token by default; publish/release jobs ask for more themselves.
 permissions:
   contents: read
 
 jobs:
+  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag and a
+  # run by hand always run everything.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # which runs passed
+    outputs:
+      tested: ${{ steps.proof.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history and the tags
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: scripts/ci-proof-test.sh
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-proof.sh same-files android.yml 'android-[0-9]*'
+
   build:
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Release tag matches the version in the files
         if: github.ref_type == 'tag'
         run: python3 scripts/version.py check "$GITHUB_REF_NAME"
@@ -63,6 +97,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The Play key is handed only to the two steps that talk to Google Play. It used to be in the environment of
       # the whole job, where the Gradle build (and every plugin and library it runs) could read it. Secrets can't be
       # tested in `if` directly, so this step only notes whether the key exists.
@@ -105,7 +141,7 @@ jobs:
         run: |
           echo "$KEYSTORE" | base64 -d > cloudy-release.keystore
           printf 'storeFile=cloudy-release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PW" "$ALIAS" "$KEY_PW" > keystore.properties
-          ./gradlew --no-daemon bundleRelease
+          ./gradlew --no-daemon --no-build-cache bundleRelease # built from nothing
           cp app/build/outputs/bundle/release/app-release.aab "Cloudy-${{ steps.v.outputs.version }}.aab"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.done.outputs.skip != 'true'

@@ -1,7 +1,7 @@
 # Server (container image). Runs when server files change.
 #   - every push / pull request: type-check, compose files + entrypoint lint, browser tests of the web app (tests/web,
 #     Playwright) and end-to-end tests against the built container (started from .env.example with the hardened flags),
-#     container smoke test (tests/docker_smoke.sh)
+#     container smoke test (tests/docker_smoke.sh), and the desktop app's sync tests against this server
 #   - tag server-X.Y.Z (scripts/version.py bump X.Y.Z server, CHANGELOG.md section, commit, tag, push): the tests, then
 #     image ghcr.io/<owner>/cloudy:X.Y.Z and :latest. No GitHub release: what changed for admins is in CHANGELOG.md.
 #     The tag must match server/package.json (scripts/version.py check). An image that is already there is not rebuilt.
@@ -16,6 +16,7 @@ on:
       - 'deploy/**'
       - 'docker-compose.yml'
       - '.env.example'
+      - 'LICENSE' # a test compares it with the web app's copy
       - 'tests/e2e.py'
       - 'tests/passkeys.mjs'
       - 'tests/web/**'
@@ -24,23 +25,54 @@ on:
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - '.github/workflows/server.yml'
+      - 'scripts/ci-proof*.sh'
   pull_request:
+    branches: [main]
     paths: *paths
   workflow_dispatch:
 
+# A newer commit replaces the run of the older one. A release or a run by hand is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-server-${{ github.ref }}
+  group: ${{ github.workflow }}-server-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 # Read-only token by default; publish/release jobs ask for more themselves.
 permissions:
   contents: read
 
 jobs:
+  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag and a
+  # run by hand always run everything.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # which runs passed
+    outputs:
+      tested: ${{ steps.proof.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history and the tags
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: scripts/ci-proof-test.sh
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-proof.sh same-files server.yml 'server-[0-9]*'
+
   test:
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Release tag matches the version in the files
         if: github.ref_type == 'tag'
         run: python3 scripts/version.py check "$GITHUB_REF_NAME"
@@ -91,8 +123,65 @@ jobs:
         if: failure()
         run: '[ ! -f .env ] || docker compose -f deploy/docker-compose.yml logs cloudy'
 
+  # The desktop app's sync tests use this server: a change here must not break them (desktop.yml runs them too, for
+  # changes in desktop/).
+  desktop-sync:
+    name: Desktop sync tests
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40 # a stuck step ends here instead of holding a runner for six hours
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cloudy
+          POSTGRES_PASSWORD: cloudy
+          POSTGRES_DB: cloudy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cloudy" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch, 2026-12-10)
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+      - name: Start a Cloudy server
+        run: |
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy:cloudy@localhost:5432/cloudy \
+            ADMIN_USER=admin ADMIN_PASSWORD=ci-admin-password nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs http://localhost:8080/api/auth/options >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      # The tests skip themselves without a server; that would be no test, so it fails here.
+      - name: Core tests against this server
+        working-directory: desktop
+        timeout-minutes: 25 # a hanging test ends here, with its output in the log
+        env:
+          CLOUDY_TEST_URL: http://localhost:8080
+          CLOUDY_TEST_USER: admin
+          CLOUDY_TEST_PASSWORD: ci-admin-password
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/core-tests.log"
+          if ! cargo test -p cloudy-core --locked -- --nocapture 2>&1 | tee "$log"; then
+            echo "--- server log"; tail -50 "$RUNNER_TEMP/server.log"; exit 1
+          fi
+          if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
+
   publish:
-    needs: test
+    needs: [test, desktop-sync]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 60 # a stuck step ends here instead of holding a runner for six hours
@@ -101,6 +190,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: v
         run: |
           echo "version=$(scripts/version.py get server)" >> "$GITHUB_OUTPUT"
@@ -127,6 +218,8 @@ jobs:
           context: server
           platforms: linux/amd64,linux/arm64
           push: true
+          pull: true # built from nothing, with the system packages of the day
+          no-cache: true
           build-args: APP_VERSION=${{ steps.v.outputs.version }}
           tags: |
             ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}

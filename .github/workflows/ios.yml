@@ -30,12 +30,19 @@ on:
       - 'scripts/appstore-whatsnew.mjs'
       - 'tests/ios_uploads.py'
       - '.github/workflows/ios.yml'
+      - 'scripts/ci-proof*.sh'
+      # The readme and the store pictures are not in the app.
+      - '!ios/README.md'
+      - '!ios/appstore/**'
   pull_request:
+    branches: [main]
     paths: *paths
   workflow_dispatch:
 
+# A newer commit replaces the run of the older one. A release or a run by hand is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-ios-${{ github.ref }}
+  group: ${{ github.workflow }}-ios-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 # Read-only token by default; publish/release jobs ask for more themselves.
 permissions:
@@ -45,11 +52,38 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 jobs:
+  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag and a
+  # run by hand always run everything.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # which runs passed
+    outputs:
+      tested: ${{ steps.proof.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history and the tags
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: scripts/ci-proof-test.sh
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-proof.sh same-files ios.yml 'ios-[0-9]*'
+
   build:
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
     runs-on: xcode-27
     timeout-minutes: 45 # a stuck step ends here instead of holding a runner for six hours
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: xcodebuild -version
       - name: Release tag matches the version in the files
         if: github.ref_type == 'tag'
@@ -129,6 +163,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Secrets
         env:
           ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
