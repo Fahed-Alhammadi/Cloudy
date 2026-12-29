@@ -2,9 +2,10 @@
 // parallel, patterns that froze the server on crafted input, characters names cannot hold.  Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import nodemailer from 'nodemailer';
 import { requestUrl, checkName } from '../src/http.ts';
 import { attempt, checkRate } from '../src/auth.ts';
-import { validEmail } from '../src/mail.ts';
+import { validEmail, mayUseEmail } from '../src/mail.ts';
 
 /** Milliseconds `fn` takes. */
 function timed(fn: () => unknown): number {
@@ -61,6 +62,35 @@ test('email check is linear and still right', () => {
   // "a@" + many dots took minutes; it is answered at once now (also because nothing over 254 characters is tested).
   assert.ok(timed(() => validEmail('a@' + '.'.repeat(200) + ' x')) < 50);
   assert.ok(timed(() => validEmail('a@' + '.'.repeat(1_000_000) + ' x')) < 50);
+});
+
+test('email check accepts nothing that nodemailer refuses to send to', async () => {
+  // nodemailer 11 refuses some addresses that 10 repaired: such an account would get no email and nobody would be told.
+  const mail = nodemailer.createTransport({ jsonTransport: true });
+  const sends = (to: string) => mail.sendMail({ from: 'x@example.com', to, text: 'x' }).then((i) => i.envelope.to.length === 1, () => false);
+  const places = [(c: string) => `${c}ab@example.com`, (c: string) => `a${c}b@example.com`, (c: string) => `ab${c}@example.com`,
+    (c: string) => `a@${c}ab.com`, (c: string) => `a@a${c}b.com`, (c: string) => `a@ab${c}.com`, (c: string) => `a@ab.${c}com`, (c: string) => `a@ab.com${c}`];
+  const refused: string[] = [];
+  // Latin, general punctuation, CJK punctuation, full-width forms (a full-width "@" or "." is read as the plain one).
+  for (const [from, to] of [[0, 0x17f], [0x2000, 0x206f], [0x3000, 0x303f], [0xff00, 0xffef]]) {
+    for (let c = from!; c <= to!; c++) {
+      for (const place of places) {
+        const address = place(String.fromCharCode(c));
+        if (validEmail(address) && !(await sends(address))) refused.push(JSON.stringify(address));
+      }
+    }
+  }
+  assert.deepEqual(refused, []);
+  for (const good of ["o'brien@example.com", 'a=b/c_d-e@example.co.uk', 'jöhn@exämple.com', '用户@例子.广告', 'john@home.local']) {
+    assert.ok(validEmail(good) && (await sends(good)), good);
+  }
+});
+
+test('an address from before a stricter check never blocks saving the profile', () => {
+  assert.ok(mayUseEmail('.old@example.com', '.old@example.com')); // sent along unchanged with a new name
+  assert.ok(!mayUseEmail('.new@example.com', '.old@example.com'));
+  assert.ok(mayUseEmail('new@example.com', '.old@example.com'));
+  assert.ok(mayUseEmail('', '.old@example.com')); // taking the address away
 });
 
 test('names: control and non-characters are refused, normal names pass', () => {

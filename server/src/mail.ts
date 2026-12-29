@@ -31,9 +31,17 @@ export interface MailConfig {
 }
 
 const RESET_MINUTES = 60;
-const EMAIL_PATTERN = /^[^\s@<>()",;:]+@(?:[^\s@<>()",;:.]+\.)+[^\s@<>()",;:.]+$/;
-/** An email address (at most 254 characters). Linear: the old pattern backtracked for minutes on a long run of dots. */
-export const validEmail = (s: string) => s.length <= 254 && EMAIL_PATTERN.test(s);
+// Never in an address: spaces, control characters, invisible marks (zero-width, text direction) and punctuation with a meaning of its own.
+const NOT_IN_EMAIL = String.raw`\s\p{Cc}\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069@<>()[\]\\",;:`;
+const EMAIL_PATTERN = new RegExp(String.raw`^(?!\.)[^${NOT_IN_EMAIL}]+@(?:[^${NOT_IN_EMAIL}.]+\.)+[^${NOT_IN_EMAIL}.]+$`, 'u');
+/**
+ * An email address (at most 254 characters). Linear: the old pattern backtracked for minutes on a long run of dots.
+ * It accepts nothing that nodemailer refuses to send to (a test compares them). nodemailer reads look-alikes such as a
+ * full-width "@" or "." as the plain character, so they are read that way here too.
+ */
+export const validEmail = (s: string) => s.length <= 254 && EMAIL_PATTERN.test(s.normalize('NFKC').replaceAll('\u3002', '.'));
+/** Whether an account may get this address. The one it has stays usable: the profile sends it along with every save. */
+export const mayUseEmail = (next: string, current: string) => !next || next === current || validEmail(next);
 
 /**
  * Origin for links in emails. The Host header of an unauthenticated request (password reset) must not decide
