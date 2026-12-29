@@ -2,9 +2,12 @@
 #   - every push / pull request: type-check, compose files + entrypoint lint, browser tests of the web app (tests/web,
 #     Playwright) and end-to-end tests against the built container (started from .env.example with the hardened flags),
 #     container smoke test (tests/docker_smoke.sh), and the desktop app's sync tests against this server
-#   - tag server-X.Y.Z (scripts/version.py bump X.Y.Z server, CHANGELOG.md section, commit, tag, push): the tests, then
-#     image ghcr.io/<owner>/cloudy:X.Y.Z and :latest. No GitHub release: what changed for admins is in CHANGELOG.md.
-#     The tag must match server/package.json (scripts/version.py check). An image that is already there is not rebuilt.
+#   - tag server-X.Y.Z (scripts/version.py bump X.Y.Z server, CHANGELOG.md section, commit, tag, push): the tests, and
+#     beside them the image is built once and pushed without a version tag (job image), so nobody gets it yet; exactly
+#     that image is started and checked on Intel and ARM (job check); only when all of it passed do the tags
+#     ghcr.io/<owner>/cloudy:X.Y.Z and :latest point at it, without a new build (job publish). No GitHub release: what
+#     changed for admins is in CHANGELOG.md. The tag must match server/package.json (scripts/version.py check).
+#     A job that failed for an outside reason: re-run the failed jobs. A real fault: fix it, use the next version number.
 name: Server
 
 on:
@@ -113,7 +116,8 @@ jobs:
       - name: End-to-end tests
         run: |
           # The email tests run a fake SMTP server on this machine; the container reaches it via its network gateway.
-          export CLOUDY_TEST_SMTP_HOST=$(docker inspect cloudy -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
+          CLOUDY_TEST_SMTP_HOST=$(docker inspect cloudy -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
+          export CLOUDY_TEST_SMTP_HOST
           python3 tests/e2e.py http://localhost:8080 admin ci-admin-password
       - name: Container smoke test (PUID, capabilities, restart, stop, old .env files)
         run: tests/docker_smoke.sh cloudy:local
@@ -180,48 +184,126 @@ jobs:
           fi
           if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
 
-  publish:
-    needs: [test, desktop-sync]
+  # A release: the image is built once, from nothing, and pushed by its digest only. Without a version tag nobody gets it.
+  image:
+    needs: plan
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 60 # a stuck step ends here instead of holding a runner for six hours
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      name: ${{ steps.v.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: v
         run: |
+          python3 scripts/version.py check "$GITHUB_REF_NAME"
           echo "version=$(scripts/version.py get server)" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cloudy" >> "$GITHUB_OUTPUT"
-      - name: Already published? (a re-run after a partly failed release)
-        id: done
+          echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cloudy" >> "$GITHUB_OUTPUT"
+      - name: Not published yet (a published version is never built again)
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          rc=0; GHCR_IMAGE="${GITHUB_REPOSITORY_OWNER,,}/cloudy" node scripts/published.mjs server "${{ steps.v.outputs.version }}" || rc=$?
-          [ $rc != 2 ] || exit 1
-          [ $rc != 0 ] || echo "skip=true" >> "$GITHUB_OUTPUT"
+          rc=0; GHCR_IMAGE="${GITHUB_REPOSITORY_OWNER,,}/cloudy" node scripts/published.mjs server "$VERSION" || rc=$?
+          [ $rc = 1 ] || { echo "::error::$VERSION is already published, or ghcr.io did not answer"; exit 1; }
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        if: steps.done.outputs.skip != 'true'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.done.outputs.skip != 'true'
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: steps.done.outputs.skip != 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        if: steps.done.outputs.skip != 'true'
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: server
           platforms: linux/amd64,linux/arm64
-          push: true
+          outputs: type=image,name=${{ steps.v.outputs.name }},push-by-digest=true,name-canonical=true,push=true
           pull: true # built from nothing, with the system packages of the day
           no-cache: true
+          provenance: true
+          sbom: true
           build-args: APP_VERSION=${{ steps.v.outputs.version }}
-          tags: |
-            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
-            ${{ steps.v.outputs.image }}:latest
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+
+  # Exactly that image, on both kinds of processor: started as in README.md, everything through the API with an email that
+  # arrives, the hardened container, and an update from the published version with its data.
+  check:
+    name: Check the image (${{ matrix.arch }})
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ needs.image.outputs.name }}@${{ needs.image.outputs.digest }}
+      VERSION: ${{ needs.image.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start it with docker-compose.yml
+        run: |
+          sed 's/^CLOUDY_ADMIN_PASSWORD=.*/CLOUDY_ADMIN_PASSWORD=ci-admin-password/' .env.example > .env
+          printf 'services:\n  cloudy:\n    image: %s\n' "$IMAGE" > "$RUNNER_TEMP/image.yml"
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/image.yml" up -d --wait
+          [ "$(docker inspect cloudy -f '{{.Config.Image}}')" = "$IMAGE" ]
+          status=$(curl -fsS http://localhost:8080/status); echo "$status"
+          grep -qF "\"$VERSION\"" <<<"$status"
+      - name: End-to-end tests
+        run: |
+          CLOUDY_TEST_SMTP_HOST=$(docker inspect cloudy -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
+          export CLOUDY_TEST_SMTP_HOST
+          python3 tests/e2e.py http://localhost:8080 admin ci-admin-password
+      - name: Container smoke test
+        run: tests/docker_smoke.sh "$IMAGE"
+      - name: Update from the published version (the data survives)
+        run: tests/upgrade.sh ghcr.io/fahed-alhammadi/cloudy:latest "$IMAGE"
+      - name: Logs on failure
+        if: failure()
+        run: docker logs cloudy
+
+  # The tags point at the image that was checked. Nothing is built here. All jobs above must really have passed.
+  publish:
+    needs: [test, desktop-sync, image, check]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      packages: write
+    env:
+      NAME: ${{ needs.image.outputs.name }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      VERSION: ${{ needs.image.outputs.version }}
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the checked image
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] && [ -n "$VERSION" ] || { echo "::error::no checked image"; exit 1; }
+          docker buildx imagetools create --tag "$NAME:$VERSION" --tag "$NAME:latest" "$NAME@$DIGEST"
+          for tag in "$VERSION" latest; do
+            got=$(docker buildx imagetools inspect "$NAME:$tag" --format '{{json .Manifest}}' | jq -r .digest)
+            [ "$got" = "$DIGEST" ] || { echo "::error::$tag is $got, the checked image is $DIGEST"; exit 1; }
+            echo "$NAME:$tag is $DIGEST"
+          done

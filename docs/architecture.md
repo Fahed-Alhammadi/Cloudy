@@ -155,7 +155,8 @@ Each product has its own version and is released by pushing its tag: `server-X.Y
 desktop app gets GitHub releases; server changes are in [CHANGELOG.md](../CHANGELOG.md). Releases from before the
 products were split (1.1.0–1.10.0, server and Android together) carry both a `server-` and an `android-` tag.
 
-- **Server:** `ghcr.io/fahed-alhammadi/cloudy:X.Y.Z` and `:latest`. `docker compose pull && docker compose up -d`
+- **Server:** `ghcr.io/fahed-alhammadi/cloudy:X.Y.Z` and `:latest`. A release is built once, that exact
+  image is started and tested on Intel and ARM, and only then it gets these two tags. `docker compose pull && docker compose up -d`
   updates it. `/status` reports the running version. The database and `/data` live in volumes, and the schema is
   applied idempotently at every start.
 - **Android and iPhone:** updated by Google Play and the App Store (TestFlight during the beta). The apps have no
