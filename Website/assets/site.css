@@ -14,7 +14,7 @@
     radial-gradient(50% 48% at 14% 100%, #c2d6ff, transparent 72%);
   --surface: rgb(255 255 255 / 0.64);
   --solid: #fbfcff;                    /* for people who ask for less transparency */
-  --bar: rgb(255 255 255 / 0.6);
+  --bar: rgb(255 255 255 / 0.82);      /* not clearer: dark pictures pass below the menu (5.9:1 at worst) */
   --well: rgb(255 255 255 / 0.5);
   --soft: rgb(37 99 235 / 0.1);        /* only the "kept on your server" column */
   --edge: rgb(255 255 255 / 0.95);
@@ -51,7 +51,7 @@
       radial-gradient(52% 48% at 90% 10%, rgb(14 165 233 / 0.22), transparent 66%),
       radial-gradient(52% 48% at 78% 96%, rgb(37 99 235 / 0.22), transparent 68%),
       radial-gradient(46% 44% at 14% 98%, rgb(56 130 246 / 0.16), transparent 68%);
-    --surface: rgb(22 34 60 / 0.62); --solid: #101a2f; --bar: rgb(14 24 46 / 0.62); --well: rgb(8 15 30 / 0.45); --soft: rgb(47 124 246 / 0.16);
+    --surface: rgb(22 34 60 / 0.62); --solid: #101a2f; --bar: rgb(14 24 46 / 0.84); --well: rgb(8 15 30 / 0.45); --soft: rgb(47 124 246 / 0.16);
     --edge: rgb(255 255 255 / 0.13); --line: rgb(255 255 255 / 0.1); --line-2: rgb(255 255 255 / 0.2); --fill: rgb(160 190 255 / 0.12); --fill-2: rgb(160 190 255 / 0.2);
     --ink: #f2f6fd; --ink-2: #b1bfd6; --ink-3: #9babc4; --blue-ink: #83bbff;
     --glass: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 20px 44px -22px rgb(0 0 0 / 0.75);
@@ -91,6 +91,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round
 .top { position: sticky; top: 12px; z-index: 10; margin-top: 12px; }
 .top .wrap { display: flex; align-items: center; gap: 24px; width: min(1152px, 100% - 24px); min-height: 56px; padding: 0 24px 0 12px; border: 1px solid var(--edge); border-radius: 28px; background: var(--bar); box-shadow: var(--float);
   -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6); }
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) { .top .wrap { background: var(--solid); } }
 @media (prefers-reduced-transparency: reduce) { .top .wrap { -webkit-backdrop-filter: none; backdrop-filter: none; } }
 .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 1.125rem; }
 .brand img { height: 32px; width: 32px; border-radius: 9px; }
