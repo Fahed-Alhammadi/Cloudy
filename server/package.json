@@ -1,6 +1,6 @@
 {
   "name": "cloudy",
-  "version": "2.15.0",
+  "version": "2.15.1",
   "private": true,
   "type": "module",
   "description": "Self-hosted file cloud with sharing — Node.js server with an HTML5 web app.",
@@ -13,7 +13,7 @@
     "test": "node test/run.mjs"
   },
   "dependencies": {
-    "nodemailer": "11.2.0",
+    "nodemailer": "11.4.1",
     "pg": "8.23.1",
     "qrcode": "1.5.4"
   },

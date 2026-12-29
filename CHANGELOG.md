@@ -11,13 +11,14 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
-## Unreleased
+## 2.15.1 (2026-12-29)
 
 **Email addresses that no email can be sent to are refused.** Nothing to do before updating.
 
 - The library that sends email is updated (nodemailer 11). It no longer sends to a few malformed addresses, such as one that
   starts with a dot or contains `[`, `]` or `\`. Cloudy now refuses them when they are entered. An account that already has
   one can still be used, but gets no email until its address is changed.
+- Every release is now started and tested as the exact image you download, on Intel and ARM, before it gets its version tag.
 
 ## 2.15.0 (2026-12-27)
 
