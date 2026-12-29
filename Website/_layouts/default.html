@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ page.title }} — Cloudy</title>
 {% if page.description %}<meta name="description" content="{{ page.description }}">{% endif %}
-<meta name="theme-color" content="#062b66">
+<meta name="theme-color" content="#e9f1fd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#080f1e" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="{{ '/logo.svg' | relative_url }}">
 <link rel="preload" href="{{ '/assets/fonts/ibm-plex-sans-latin-400-normal.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{ '/assets/fonts/ibm-plex-sans-latin-600-normal.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
