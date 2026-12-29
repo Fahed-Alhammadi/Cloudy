@@ -12,7 +12,7 @@ import { createUser, deleteUser, setGroups, userJson, quotaValue, USER_ID_RE } f
 import { rootOf } from '../files.ts';
 import { newSecret, otpauthUri, verifyTotp, newRecoveryCodes, normalizeRecoveryCode } from '../totp.ts';
 import QRCode from 'qrcode';
-import { notifyPasswordChanged, notifyEmailChanged, validEmail } from '../mail.ts';
+import { notifyPasswordChanged, notifyEmailChanged, validEmail, mayUseEmail } from '../mail.ts';
 import { thumbnailsAvailable } from '../thumbs.ts';
 import { BATCH_FILES, BATCH_BYTES } from './files.ts';
 import { canonicalTimeZone } from '../timezones.ts';
@@ -94,7 +94,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
 
   r.patch('/api/me', authed(async ({ req, res }, user) => {
     const b = await readJson(req);
-    if (typeof b.email === 'string' && b.email.trim() && !validEmail(b.email.trim())) throw new HttpError(400, 'Invalid email address');
+    if (typeof b.email === 'string' && !mayUseEmail(b.email.trim(), user.email)) throw new HttpError(400, 'Invalid email address');
     if (typeof b.displayName === 'string' && b.displayName.trim().length > 100) throw new HttpError(400, 'Display name is too long (max 100)');
     // The email receives password reset links: changing it needs the password (a stolen session must not be able to
     // take the account over). Saving the profile with the same address does not.
@@ -251,7 +251,7 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
       throw new HttpError(400, 'You cannot remove your own admin rights or disable yourself');
     }
     if (typeof b.displayName === 'string' && b.displayName.trim().length > 100) throw new HttpError(400, 'Display name is too long (max 100)');
-    if (typeof b.email === 'string' && b.email.trim() && b.email.trim() !== target.email && !validEmail(b.email.trim())) throw new HttpError(400, 'Invalid email address');
+    if (typeof b.email === 'string' && !mayUseEmail(b.email.trim(), target.email)) throw new HttpError(400, 'Invalid email address');
     // Before the first change below: a request refused for its password changes nothing.
     // Only for what actually changes: a page opened before this rule sends `isAdmin` and `email` with every save, and
     // saving an administrator's display name must not be refused for that.
