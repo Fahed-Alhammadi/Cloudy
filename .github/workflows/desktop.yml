@@ -16,10 +16,16 @@
 #     desktop/app/src-tauri/tauri.conf.json). Any other run signs with a throwaway key, so signing and latest.json
 #     are checked on every change and the real key is used only for a release. No build tool runs in this job (only
 #     the Tauri CLI, installed without install scripts), so nothing a dependency builds ever sees the key.
-#   - release (tags only): the GitHub release titled vX.Y.Z, Latest, with every package, the updater signatures,
-#     latest.json (scripts/github-release.sh). Installed apps on every system update from
-#     releases/latest/download/latest.json (tauri-plugin-updater), never through the GitHub API.
-# Release = push the tag desktop-X.Y.Z on a commit whose files have that version (scripts/version.py check).
+#   - check-windows, check-linux (x64, arm64), check-mac: the packages of this run, installed and opened on clean runners
+#     (desktop/app/scripts/check-package.mjs): start, sign-in, a file in both directions, the version; then the same over
+#     the public version before, with its sign-in, folder and settings. On every change, not only for a release.
+#   - draft, publish, discard (tags only, scripts/github-release.sh): the GitHub release titled vX.Y.Z with every package,
+#     the updater signatures and latest.json. First as a draft, which installed apps do not see; public and Latest only
+#     when every check passed on exactly the files in the draft (SHA-256), and then looked at as users get it. Any
+#     failure deletes the draft. Installed apps on every system update from releases/latest/download/latest.json
+#     (tauri-plugin-updater), never through the GitHub API.
+# Release = push the tag desktop-X.Y.Z on a commit whose files have that version (scripts/version.py check); how it goes
+# step by step: desktop/app/README.md.
 # Release secrets live in the `desktop-release` environment (only desktop-* tags may use it; no approval step, owner
 # decision 2026-11-20): UPDATE_SIGNING_KEY (Ed25519, PEM), and for the Mac job MACOS_CERTIFICATE_P12 (Developer ID
 # Application, base64 .p12) and MACOS_CERTIFICATE_PASSWORD (MACOS_INSTALLER_CERTIFICATE_P12 is no longer used: there
@@ -35,7 +41,7 @@ on:
       - 'desktop/**'
       - 'LICENSE'
       - 'scripts/version.py'
-      - 'scripts/github-release.sh'
+      - 'scripts/github-release*.sh'
       - 'scripts/tauri-update-key.mjs'
       - '.github/workflows/desktop.yml'
       - 'scripts/ci-proof*.sh'
@@ -154,8 +160,8 @@ jobs:
           CLOUDY_TEST_URL: http://localhost:8080
           CLOUDY_TEST_USER: admin
           CLOUDY_TEST_PASSWORD: ci-admin-password
-          # cloudy-core: 62 sync + 11 accounts + 5 finder + 3 ignore + 2 app + 1 unit (desktop/core/tests).
-          MIN_TESTS: '84'
+          # cloudy-core: all of desktop/core (unit tests and desktop/core/tests; 77 of them are sync tests).
+          MIN_TESTS: '109'
         run: |
           log="$RUNNER_TEMP/core-tests.log"
           if ! cargo test -p cloudy-core --locked -- --nocapture 2>&1 | tee "$log"; then
@@ -163,7 +169,7 @@ jobs:
           fi
           grep -E '^ *Running |^test result:' "$log"
           if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
-          passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
+          passed=$(grep -oE '[0-9]+ passed;' "$log" | awk '{ s += $1 } END { print s + 0 }') # cargo's own lines can land inside "test result: ok."
           echo "$passed tests passed"
           if [ "$passed" -lt "$MIN_TESTS" ]; then echo "::error::Only $passed tests passed (at least $MIN_TESTS expected)"; exit 1; fi
       # In a D-Bus session with an unlocked GNOME Keyring, so the secret-store test (a keyring 3 sign-in read by the
@@ -175,10 +181,14 @@ jobs:
         run: |
           sudo apt-get install -y gnome-keyring dbus-x11
           dbus-run-session -- sh -c 'printf ci-keyring | gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test -p cloudy-desktop --locked -- --nocapture'
+      - name: Release script (with a GitHub of its own)
+        run: |
+          shellcheck scripts/github-release.sh scripts/github-release-test.sh
+          scripts/github-release-test.sh
       - name: Node tests and package scripts
         working-directory: desktop
         run: |
-          node --test app/scripts/latest-json.test.mjs
+          node --test app/scripts/latest-json.test.mjs app/scripts/check-feed.test.mjs app/scripts/names.test.mjs
           python3 -m py_compile linux/cloudy-badges.py
           sh -n app/src-tauri/packaging/linux/postinst.sh && sh -n app/src-tauri/packaging/linux/postrm.sh
 
@@ -294,8 +304,8 @@ jobs:
           CLOUDY_TEST_URL: http://localhost:8080
           CLOUDY_TEST_USER: admin
           CLOUDY_TEST_PASSWORD: ci-admin-password
-          # cloudy-core's 84 (see the core job) and cloudy-desktop's own; some cases skip themselves on Windows.
-          MIN_TESTS: '84'
+          # cloudy-core's 109 (see the core job) and cloudy-desktop's own; some cases skip themselves on Windows.
+          MIN_TESTS: '109'
         run: |
           (cd server && npm ci --omit=dev)
           mkdir -p "$RUNNER_TEMP/data"
@@ -310,7 +320,7 @@ jobs:
           fi
           grep -E '^ *Running |^test result:' "$log"
           if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
-          passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log" | awk '{ s += $1 } END { print s + 0 }')
+          passed=$(grep -oE '[0-9]+ passed;' "$log" | awk '{ s += $1 } END { print s + 0 }') # cargo's own lines can land inside "test result: ok."
           echo "$passed tests passed"
           if [ "$passed" -lt "$MIN_TESTS" ]; then echo "::error::Only $passed tests passed (at least $MIN_TESTS expected)"; exit 1; fi
       # The DLL itself against the badge server: badges shown, and nothing when it cannot prove the app knows the key.
@@ -710,6 +720,7 @@ jobs:
           else
             echo "Not a release: signing with a throwaway key"
             "$tauri" signer generate --ci --password "" --write-keys "$key" > /dev/null
+            cp "$key.pub" "$RUNNER_TEMP/throwaway.pub" # the public half, for the check below
           fi
           unset UPDATE_SIGNING_KEY
           shopt -s nullglob
@@ -728,19 +739,235 @@ jobs:
         run: |
           node desktop/app/scripts/latest-json.mjs --dir "$PACKAGES" --version "$VERSION" --out "$PACKAGES/latest.json"
           ls -l "$PACKAGES"
+      # As an installed app checks an update: a release with the public key in tauri.conf.json.
+      - name: The signatures fit
+        env:
+          PACKAGES: ${{ runner.temp }}/packages
+          PUBKEY: ${{ github.ref_type != 'tag' && format('{0}/throwaway.pub', runner.temp) || '' }}
+        run: node desktop/app/scripts/check-feed.mjs --dir "$PACKAGES" --version "$VERSION" ${PUBKEY:+--pubkey "$PUBKEY"}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-windows-linux
           path: ${{ runner.temp }}/packages
           if-no-files-found: error
 
-  release:
+  # The packages of this run on clean runners, as users get them (desktop/app/scripts/check-package.mjs says what it does),
+  # with a Cloudy server from server/. Each job starts when its packages are built; the updater signatures lie beside the
+  # packages and change nothing in them. What passed is written down with its SHA-256: `publish` releases nothing else.
+  # The version before is the public release, downloaded and checked with the key installed apps trust.
+  check-windows:
+    name: Check the Windows installer
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLOUDY_TEST_URL: http://localhost:8080
+      CLOUDY_TEST_USER: admin
+      CLOUDY_TEST_PASSWORD: ci-admin-password
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-windows-x64
+          path: ${{ runner.temp }}/packages
+      - name: Start PostgreSQL (preinstalled on the runner)
+        shell: pwsh
+        run: |
+          $pg = Get-Service -Name postgresql*
+          Set-Service -InputObject $pg -Status running -StartupType automatic
+          & "$env:PGBIN\pg_isready.exe" -h localhost -t 60
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # The server runs inside this step: see the job `windows`.
+      - name: Install, open, sign in, sync, update
+        timeout-minutes: 20
+        run: |
+          (cd server && npm ci --omit=dev)
+          mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/checked" "$RUNNER_TEMP/pictures"
+          (cd server && PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://postgres:root@localhost:5432/postgres \
+            ADMIN_USER="$CLOUDY_TEST_USER" ADMIN_PASSWORD="$CLOUDY_TEST_PASSWORD" node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &)
+          up=0
+          for _ in $(seq 60); do curl -fs "$CLOUDY_TEST_URL/api/auth/options" >/dev/null && { up=1; break; }; sleep 1; done
+          if [ "$up" != 1 ]; then cat "$RUNNER_TEMP/server.log"; exit 1; fi
+          node desktop/app/scripts/check-package.mjs --kind windows --version "$(python scripts/version.py get desktop)" \
+            --dir "$RUNNER_TEMP/packages" --out "$RUNNER_TEMP/checked/windows.sha256" --pictures "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-windows
+          path: ${{ runner.temp }}/checked
+          if-no-files-found: error
+          overwrite: true # by a job that is run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: check-windows-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+          overwrite: true # by a job that is run again
+
+  check-linux:
+    name: Check the Linux ${{ matrix.arch }} packages
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cloudy
+          POSTGRES_PASSWORD: cloudy
+          POSTGRES_DB: cloudy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cloudy" --health-interval 2s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLOUDY_TEST_URL: http://localhost:8080
+      CLOUDY_TEST_USER: admin
+      CLOUDY_TEST_PASSWORD: ci-admin-password
+      APPIMAGE_EXTRACT_AND_RUN: 1 # no FUSE on the runner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages
+      # A display, a session bus, a keyring, and WebKit's WebDriver to drive the window. No Tauri build packages: what the
+      # .deb needs, apt has to bring along with it.
+      - name: A desktop to open the packages on
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-daemon gnome-keyring webkit2gtk-driver
+      - name: Start a Cloudy server
+        run: |
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy:cloudy@localhost:5432/cloudy \
+            ADMIN_USER="$CLOUDY_TEST_USER" ADMIN_PASSWORD="$CLOUDY_TEST_PASSWORD" nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs "$CLOUDY_TEST_URL/api/auth/options" >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      # The .deb first: the libraries it brings are also those an AppImage expects from a desktop.
+      - name: Install, open, sign in, sync, update
+        timeout-minutes: 20
+        run: |
+          mkdir -p "$RUNNER_TEMP/checked" "$RUNNER_TEMP/pictures"
+          VERSION="$(python3 scripts/version.py get desktop)"
+          for kind in deb appimage; do
+            desktop/app/scripts/check-desktop.sh node desktop/app/scripts/check-package.mjs --kind "$kind" --version "$VERSION" \
+              --dir "$RUNNER_TEMP/packages" --out "$RUNNER_TEMP/checked/$kind.sha256" --pictures "$RUNNER_TEMP/pictures"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/checked
+          if-no-files-found: error
+          overwrite: true # by a job that is run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: check-linux-${{ matrix.arch }}-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+          overwrite: true # by a job that is run again
+
+  # Not the runner that built it, and an older macOS than there. The app has the real identifier: it is opened only on a CI
+  # runner, never on a Mac somebody uses (check-package.mjs refuses). Its window cannot be driven (WKWebView): the
+  # sign-in is put into the settings file; typing it is checked on Windows and Linux, with the same page.
+  check-mac:
+    name: Check the Mac dmg and update file
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 40 # a stuck step ends here instead of holding a runner for six hours
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLOUDY_TEST_URL: http://localhost:8080
+      CLOUDY_TEST_USER: admin
+      CLOUDY_TEST_PASSWORD: ci-admin-password
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: ${{ runner.temp }}/packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-mac-updater
+          path: ${{ runner.temp }}/packages
+      - name: Start a Cloudy server
+        run: |
+          brew install --quiet postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U cloudy --auth=trust >/dev/null
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -o "-c unix_socket_directories=" -w start
+          "$PG/createdb" -h localhost -U cloudy cloudy
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy@localhost:5432/cloudy \
+            ADMIN_USER="$CLOUDY_TEST_USER" ADMIN_PASSWORD="$CLOUDY_TEST_PASSWORD" nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs "$CLOUDY_TEST_URL/api/auth/options" >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      # A release must also be signed, notarized and stapled; other runs have an ad-hoc signature.
+      - name: Install, open, sync, update
+        timeout-minutes: 15
+        env:
+          SIGNED: ${{ github.ref_type == 'tag' && '--signed' || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/checked"
+          node desktop/app/scripts/check-package.mjs --kind mac --version "$(python3 scripts/version.py get desktop)" \
+            --dir "$RUNNER_TEMP/packages" --out "$RUNNER_TEMP/checked/mac.sha256" ${SIGNED:+"$SIGNED"}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-mac
+          path: ${{ runner.temp }}/checked
+          if-no-files-found: error
+          overwrite: true # by a job that is run again
+
+  # ---- Release (tags only)
+
+  # The GitHub release as a draft: only people who may write to the repository see it, installed apps do not.
+  draft:
+    name: Draft release
     needs: [sign, mac]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # a stuck step ends here instead of holding a runner for six hours
     permissions:
-      contents: write
+      contents: write # makes the draft
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -765,8 +992,71 @@ jobs:
             case "$f" in Cloudy_* | *.app.tar.gz) test -s "assets/$f.sig" || { echo "::error::$f.sig is missing"; exit 1; } ;; esac
           done
           ls -l assets
-      - name: GitHub release
+      - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}
           ASSETS: assets
-        run: scripts/github-release.sh "$GITHUB_REF_NAME"
+        run: scripts/github-release.sh draft "$GITHUB_REF_NAME"
+
+  # The same draft, made public only now, when its files are the checked ones; then a look at what users get.
+  publish:
+    name: Publish the checked files
+    needs: [draft, check-windows, check-linux, check-mac]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: write # publishes the draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags + history for the release notes, when the draft has to be made again
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-windows-linux
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: checked-*
+          path: checked
+      - name: Publish the draft
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSETS: assets
+          CHECKED: checked
+        run: scripts/github-release.sh publish "$GITHUB_REF_NAME"
+      # Without the token, like an installed app and a visitor. The downloads are compared with the checked files, except
+      # when the release was public before this run (then this run's files were built again and are others).
+      - name: What users get
+        env:
+          PUBLISHED: ${{ steps.publish.outputs.published }}
+        run: |
+          dir=()
+          if [ "$PUBLISHED" = now ]; then dir=(--dir assets); fi
+          node desktop/app/scripts/check-feed.mjs --public --version "${GITHUB_REF_NAME#desktop-}" "${dir[@]}"
+
+  # Something failed or was cancelled: no draft stays behind. A public release is never touched.
+  discard:
+    name: Delete the draft after a failure
+    needs: [core, windows, linux, mac, sign, check-windows, check-linux, check-mac, draft, publish]
+    if: always() && github.ref_type == 'tag' && needs.publish.result != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: write # deletes the draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/github-release.sh discard "$GITHUB_REF_NAME"
