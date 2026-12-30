@@ -96,6 +96,7 @@ jobs:
           command -v xcodegen >/dev/null || brew install xcodegen
           ios/build.sh
       - name: Unit tests
+        # Not the iPhone Duo: with two screens a screenshot must say of which.
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in l if d["name"].startswith("iPhone") and "Duo" not in d["name"]))')
           echo "UDID=$UDID" >> "$GITHUB_ENV"

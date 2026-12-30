@@ -787,6 +787,14 @@ jobs:
           Set-Service -InputObject $pg -Status running -StartupType automatic
           & "$env:PGBIN\pg_isready.exe" -h localhost -t 60
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # The check looks into the window over WebView2's DevTools port. In a program with administrator rights, as on this
+      # runner, WebView2 takes the port only from this place, not from the environment. A throwaway machine: nothing to undo.
+      - name: Let the check look into the window
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name cloudy.exe -Value '--remote-debugging-port=9222' | Out-Null
       # The server runs inside this step: see the job `windows`.
       - name: Install, open, sign in, sync, update
         timeout-minutes: 20
