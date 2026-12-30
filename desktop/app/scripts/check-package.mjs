@@ -81,7 +81,9 @@ const kinds = {
       leaves: [root, join(env.LOCALAPPDATA, 'io.cloudy.desktop'), join(env.APPDATA, 'Cloudy'), join(env.APPDATA, 'io.cloudy.desktop'), join(home, 'Cloudy')],
       window: async (start) => {
         const port = 9222;
-        const args = { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` };
+        // In CI the workflow sets the port in the registry: Cloudy has administrator rights there, WebView2 then ignores this
+        // variable, and with the variable there it does not look into the registry either.
+        const args = env.CI ? {} : { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` };
         start(args);
         return devTools(port, 10).catch(() => { start(args); return devTools(port, 60); });
       },
