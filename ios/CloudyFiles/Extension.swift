@@ -179,7 +179,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             } else {
             do {
                 _ = try await API.shared.upload(parentId, name: current.name, file: newContents, progress: { _, _ in })
-            } catch let e as APIError where e.status == 403 {
+            } catch let e as APIError where e.isReadOnly {
                 // Read-only share: iOS sees every file as writable (see Item.capabilities). Put the server's version
                 // back instead of failing for ever (which would pause the whole location).
                 filesLog.notice("Edit of read-only \(id) not saved: restoring the server's version")
@@ -214,7 +214,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                     throw NSFileProviderError(.directoryNotEmpty)
                 }
                 try await API.shared.delete(id)
-            } catch let e as APIError where e.status == 404 {
+            } catch let e as APIError where e.status == 404 && e.said {
                 // already gone
             }
         }

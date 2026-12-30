@@ -38,6 +38,7 @@ struct ShareView: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 if model.account == .unreadable {
                     Section { Label("Cloudy can't read your sign-in right now. Unlock this iPhone, then share again.", systemImage: "exclamationmark.triangle") }
                 } else if !signedIn {
@@ -51,13 +52,13 @@ struct ShareView: View {
                     Section {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Preparing files…").foregroundStyle(.secondary)
+                            Text("Preparing files…").foregroundStyle(CloudyColor.textMuted)
                         }
                     }
                 } else if nothing {
                     Section { Label("Nothing to upload", systemImage: "tray") }
                 } else {
-                    Section("Folder") {
+                    Section(titled: "Folder") {
                         NavigationLink {
                             FolderList(id: 0, name: String(localized: "Files")) { picked in
                                 // Folders made for the old choice stay there; the next Upload makes them again in the new
@@ -70,42 +71,45 @@ struct ShareView: View {
                                 folder.remember()
                             }
                         } label: {
-                            Label(folder.name, systemImage: "folder").foregroundStyle(.primary)
+                            Label(shownName(folder.name), systemImage: "folder").foregroundStyle(.primary)
                         }
                     }
-                    Section("Files") {
+                    Section(titled: "Files") {
                         ForEach(roots) { root in
                             let files = items.filter { $0.root == root.key }
                             let done = made[root.key] != nil && files.allSatisfy { uploaded.contains($0.id) }
                             HStack {
                                 Image(systemName: done ? "checkmark.circle.fill" : "folder.fill")
-                                    .foregroundStyle(done ? AnyShapeStyle(.green) : AnyShapeStyle(.tint)).frame(width: 24)
+                                    .foregroundStyle(done ? AnyShapeStyle(CloudyColor.successText) : AnyShapeStyle(.tint)).frame(width: 24)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(root.name).lineLimit(1).truncationMode(.middle)
+                                    Text(shownName(root.name)).lineLimit(1).truncationMode(.middle)
                                     Text(files.count == 1 ? String(localized: "1 file") : String(localized: "\(files.count) files"))
-                                        .font(.footnote).foregroundStyle(.secondary)
+                                        .font(.footnote).foregroundStyle(CloudyColor.textMuted)
                                 }
                                 Spacer()
                                 Text(files.reduce(0) { $0 + $1.size }.formatted(.byteCount(style: .file)))
-                                    .foregroundStyle(.secondary).font(.footnote)
+                                    .foregroundStyle(CloudyColor.textMuted).font(.footnote)
                             }
                             .accessibilityElement(children: .combine)
                         }
                         ForEach(items.filter { $0.root == nil }) { item in
                             HStack {
                                 Image(systemName: uploaded.contains(item.id) ? "checkmark.circle.fill" : icon(for: item.name))
-                                    .foregroundStyle(uploaded.contains(item.id) ? AnyShapeStyle(.green) : AnyShapeStyle(.tint)).frame(width: 24)
-                                Text(item.name).lineLimit(1).truncationMode(.middle)
+                                    .foregroundStyle(uploaded.contains(item.id) ? AnyShapeStyle(CloudyColor.successText) : AnyShapeStyle(.tint)).frame(width: 24)
+                                Text(shownName(item.name)).lineLimit(1).truncationMode(.middle)
                                 Spacer()
-                                Text(item.size.formatted(.byteCount(style: .file))).foregroundStyle(.secondary).font(.footnote)
+                                Text(item.size.formatted(.byteCount(style: .file))).foregroundStyle(CloudyColor.textMuted).font(.footnote)
                             }
                         }
                     }
                 }
                 if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(CloudyColor.dangerText) }
                 }
+                }
+                .cloudyRows()
             }
+            .groupedBackground()
             .navigationTitle("Upload to Cloudy")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -123,22 +127,25 @@ struct ShareView: View {
             .overlay {
                 if handed {
                     Label("Cloudy goes on with the upload", systemImage: "arrow.up.circle.fill").font(.headline)
-                        .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(20).background(CloudyColor.sheetCell, in: RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
+                    .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
                 } else if uploading {
                     VStack(spacing: 12) {
                         if makingFolders {
                             ProgressView()
-                            Text("Creating folders…").font(.footnote).foregroundStyle(.secondary)
+                            Text("Creating folders…").font(.footnote).foregroundStyle(CloudyColor.textMuted)
                         } else {
                             ProgressView(value: fraction).frame(width: 200)
-                            Text("Uploading \(min(progress + 1, max(items.count, 1))) of \(items.count)…").font(.footnote).foregroundStyle(.secondary)
+                            Text("Uploading \(min(progress + 1, max(items.count, 1))) of \(items.count)…").font(.footnote).foregroundStyle(CloudyColor.textMuted)
                         }
                     }
                     .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(CloudyColor.sheetCell, in: RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
+                    .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
                 } else if finished {
-                    Label("Uploaded", systemImage: "checkmark.circle.fill").font(.title3).foregroundStyle(.green)
-                        .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Label("Uploaded", systemImage: "checkmark.circle.fill").font(.title3).foregroundStyle(CloudyColor.successText)
+                        .padding(20).background(CloudyColor.sheetCell, in: RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
+                    .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
                 }
             }
         }
@@ -194,11 +201,12 @@ struct ShareView: View {
                 let todo = items.enumerated().filter { !uploaded.contains($0.element.id) }
                 // /api/me: the root folder, and whether the server takes many small files in one request (server 2.3+).
                 var me: User?
-                if folder.id == 0 {
+                if folder.id == 0 || model.user == nil {
                     me = try await API.shared.get("/api/me")
                 } else if todo.count > 1 || !model.folders.isEmpty {
                     me = try? await API.shared.get("/api/me")
                 }
+                model.user = model.user ?? me?.id
                 let target = folder.id == 0 ? me?.rootId ?? 0 : folder.id
                 let limits = API.shared.batchLimits(me?.uploadBatch)
                 note(target)
@@ -241,7 +249,7 @@ struct ShareView: View {
                     }
                 }
                 if !refused.isEmpty {
-                    let lines = items.compactMap { item in refused[item.id].map { "\(item.name): \($0)" } }
+                    let lines = items.compactMap { item in refused[item.id].map { "\(shownName(item.name)): \($0)" } }
                     self.error = (refused.count == 1 ? String(localized: "1 file was not uploaded:")
                                   : String(localized: "\(refused.count) files were not uploaded:"))
                         + "\n" + lines.prefix(10).joined(separator: "\n")
@@ -256,9 +264,9 @@ struct ShareView: View {
                 return handOver()
             } catch is CancellationError {
             } catch let e as URLError where e.code == .cancelled {
-            } catch let e as APIError where e.status == 401 {
+            } catch let e as APIError where e.status == 401 && e.said {
                 self.error = String(localized: "Sign in to Cloudy first, then share again.") // token revoked or expired
-            } catch let e as APIError where e.status == 404 && folder.id != 0 {
+            } catch let e as APIError where e.status == 404 && e.said && folder.id != 0 {
                 // The remembered folder was deleted (or belongs to another account): pick again.
                 folder = Folder(id: 0, name: String(localized: "Files"))
                 folder.remember()
@@ -276,7 +284,7 @@ struct ShareView: View {
 
     /// Notes what is still to be sent, for the app to go on with when this sheet ends early.
     private func note(_ target: Int64) {
-        SharePlan(server: API.shared.server, target: target,
+        SharePlan(server: API.shared.server, user: model.user, target: target,
                   folders: model.folders.map { .init(key: $0.key, name: $0.name, parent: $0.parent, id: made[$0.key], asked: unanswered[$0.key]) },
                   files: items.filter { !uploaded.contains($0.id) && refused[$0.id] == nil }.map {
                       .init(path: String($0.url.standardizedFileURL.path.dropFirst(work.standardizedFileURL.path.count + 1)), name: $0.name, size: $0.size, folder: $0.folder)
@@ -285,12 +293,6 @@ struct ShareView: View {
 
     /// The app took the rest over while iOS had stopped this sheet.
     private var takenOver: Bool { noted && !SharePlan.exists(work) }
-
-    /// A refusal that concerns this one file only (its name, its type, its size), so the others still go. Sign-in,
-    /// permission, a missing folder and a full server stop the whole upload.
-    private func ownRefusal(_ e: APIError) -> Bool {
-        [400, 409, 413, 415, 422].contains(e.status)
-    }
 
     /// Where a file goes: its folder made above, else the chosen folder.
     private func parent(of item: SharedItem, _ target: Int64) -> Int64 {
@@ -305,7 +307,7 @@ struct ShareView: View {
                 let part = total > 0 ? Double(sent) / Double(total) : 1
                 DispatchQueue.main.async { fraction = (Double(i) + part) / count }
             }
-        } catch let e as APIError where ownRefusal(e) {
+        } catch let e as APIError where e.refusesOneFile {
             refused[item.id] = e.message
             return
         }
@@ -332,7 +334,7 @@ struct ShareView: View {
             throw CancellationError()
         } catch let e as URLError where e.code == .cancelled {
             throw e
-        } catch let e as APIError where [401, 403, 507].contains(e.status) {
+        } catch let e as APIError where e.refusesAll {
             throw e
         } catch {
             return false
@@ -343,7 +345,7 @@ struct ShareView: View {
             switch result {
             case .stored: uploaded.insert(item.element.id)
             case .failed(let e):
-                if ownRefusal(e) {
+                if e.refusesOneFile {
                     refused[item.element.id] = e.message
                     skip.insert(item.element.id)
                 } else {
@@ -390,6 +392,7 @@ private struct FolderList: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 Button { pick(Folder(id: realId, name: name)); dismiss() } label: {
                     Label("Choose this folder", systemImage: "checkmark.circle")
@@ -398,18 +401,21 @@ private struct FolderList: View {
             }
             if let folders {
                 Section {
-                    if folders.isEmpty { Text("No folders").foregroundStyle(.secondary) }
+                    if folders.isEmpty { Text("No folders").foregroundStyle(CloudyColor.textMuted) }
                     ForEach(folders) { f in
-                        NavigationLink { FolderList(id: f.id, name: f.name, pick: pick) } label: { Label(f.name, systemImage: "folder") }
+                        NavigationLink { FolderList(id: f.id, name: f.name, pick: pick) } label: { Label(shownName(f.name), systemImage: "folder") }
                     }
                 }
             } else if let error {
-                Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(CloudyColor.dangerText) }
             } else {
                 Section { ProgressView() }
             }
+            }
+            .cloudyRows()
         }
-        .navigationTitle(name)
+        .groupedBackground()
+        .navigationTitle(shownName(name))
         .navigationBarTitleDisplayMode(.inline)
         .task {
             do {

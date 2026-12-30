@@ -93,20 +93,24 @@ private struct WhyView: View {
                     VStack(spacing: 12) {
                         Image(systemName: model.reason.symbol)
                             .font(.system(size: min(symbol, 72), weight: .semibold))
-                            .foregroundStyle(Color(red: 0x25 / 255, green: 0x63 / 255, blue: 0xEB / 255)) // the app's blue
+                            .foregroundStyle(CloudyColor.primary)
                             .padding(.bottom, 8)
                             .accessibilityHidden(true)
                         Text(model.reason.title)
                             .font(.title2.bold()).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                         Text(model.reason.text)
-                            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            .font(.subheadline).foregroundStyle(CloudyColor.textMuted).multilineTextAlignment(.center)
                     }
                     .padding(24)
+                    .frame(maxWidth: .infinity)
+                    .glassPanel()
+                    .padding(20)
                     .frame(maxWidth: 440)
                     .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
             }
+            .background { Ground() }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", action: close) } }
         }
     }

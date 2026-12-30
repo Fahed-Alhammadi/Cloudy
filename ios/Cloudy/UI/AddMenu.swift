@@ -88,7 +88,8 @@ struct AddMenu: ViewModifier {
             .onChange(of: photoItems) { _, items in
                 guard !items.isEmpty else { return }
                 photoItems = []
-                Task { await uploadPhotos(items) }
+                let owner = uploads.owner
+                Task { await uploadPhotos(items, owner) }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 switch result {
@@ -155,7 +156,10 @@ struct AddMenu: ViewModifier {
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 58, height: 58)
-                .background(Circle().fill(enabled ? Color.solidAccent : Color(.systemGray)))
+                .background {
+                    Circle().fill(enabled ? AnyShapeStyle(buttonBlue) : AnyShapeStyle(Color(.systemGray)))
+                        .overlay { Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.36), .clear], startPoint: .top, endPoint: .center), lineWidth: 1) }
+                }
                 .shadow(color: .black.opacity(enabled ? 0.22 : 0), radius: 8, y: 4)
                 .contentShape(Circle())
         }
@@ -165,11 +169,11 @@ struct AddMenu: ViewModifier {
     }
 
     /// A photo that comes from iCloud first takes a while: also when Cloudy is left meanwhile, for as long as iOS allows.
-    private func uploadPhotos(_ items: [PhotosPickerItem]) async {
-        await BackgroundTime.hold("pick") { await readPhotos(items) }
+    private func uploadPhotos(_ items: [PhotosPickerItem], _ owner: Uploads.Owner?) async {
+        await BackgroundTime.hold("pick") { await readPhotos(items, owner) }
     }
 
-    private func readPhotos(_ items: [PhotosPickerItem]) async {
+    private func readPhotos(_ items: [PhotosPickerItem], _ owner: Uploads.Owner?) async {
         let stamp = fileStamp.string(from: Date())
         var unread = 0
         for (i, item) in items.enumerated() {
@@ -181,7 +185,7 @@ struct AddMenu: ViewModifier {
                 let own = picked.url.deletingPathExtension().lastPathComponent
                 let anonymous = own.isEmpty || UUID(uuidString: own) != nil || own.hasPrefix(".")
                 let name = anonymous ? "IMG_\(stamp)" + (items.count > 1 ? "_\(i + 1)" : "") + ".\(ext.lowercased())" : picked.url.lastPathComponent
-                uploads.start(picked.url, name: name, parentId: folder)
+                uploads.start(picked.url, name: name, parentId: folder, owner: owner)
             } catch {
                 actions.error = errorText(error)
             }
@@ -195,13 +199,13 @@ struct AddMenu: ViewModifier {
     /// Copies each picked file into tmp first (the picked URL is only readable for a while), off the main thread:
     /// copying a large video from iCloud Drive or a USB drive takes seconds and froze the screen.
     private func uploadFiles(_ urls: [URL]) {
-        let folder = folder
+        let folder = folder, owner = uploads.owner
         Task {
-            await BackgroundTime.hold("pick") { await copyFiles(urls, to: folder) }
+            await BackgroundTime.hold("pick") { await copyFiles(urls, to: folder, owner) }
         }
     }
 
-    private func copyFiles(_ urls: [URL], to folder: Int64) async {
+    private func copyFiles(_ urls: [URL], to folder: Int64, _ owner: Uploads.Owner?) async {
         for url in urls {
             do {
                 let copy = try await Task.detached(priority: .userInitiated) { () throws -> URL in
@@ -211,7 +215,7 @@ struct AddMenu: ViewModifier {
                     try FileManager.default.copyItem(at: url, to: copy)
                     return copy
                 }.value
-                uploads.start(copy, name: url.lastPathComponent, parentId: folder)
+                uploads.start(copy, name: url.lastPathComponent, parentId: folder, owner: owner)
             } catch {
                 actions.error = errorText(error)
             }
@@ -245,7 +249,7 @@ struct AddSheet: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(Theme.grouped.ignoresSafeArea())
+        .background(Theme.sheet.ignoresSafeArea())
         .presentationDetents(typeSize.isAccessibilitySize ? [.height(height), .large] : [.height(height)])
         .presentationDragIndicator(.visible)
     }
@@ -286,7 +290,7 @@ struct AddSheet: View {
 
     private func card<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
         VStack(spacing: 0) { rows() }
-            .background(Theme.cell, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.cell, in: RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
     }
 
     private var line: some View {
@@ -326,7 +330,7 @@ struct UploadRow: View {
                 .accessibilityHidden(true)
             // Name and state are read as one ("Report.pdf, Uploading, 45 percent"), the ✕ stays its own button.
             VStack(alignment: .leading, spacing: 4) {
-                Text(job.name).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle) // keeps the extension
+                Text(shownName(job.name)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle) // keeps the extension
                 if let error = job.error {
                     Text(error).font(.caption).foregroundStyle(CloudyColor.dangerText)
                 } else {
@@ -338,7 +342,7 @@ struct UploadRow: View {
             .accessibilityElement(children: .combine)
             // Stops a running upload, or clears a failed one from the list.
             Button { uploads.dismiss(job.id) } label: {
-                Image(systemName: "xmark").foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+                Image(systemName: "xmark").foregroundStyle(Theme.textMuted).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(job.error == nil ? Text("Cancel upload") : Text("Dismiss"))

@@ -7,8 +7,8 @@ options:
   developmentLanguage: en
 settings:
   base:
-    MARKETING_VERSION: "1.32.1"
-    CURRENT_PROJECT_VERSION: "44"
+    MARKETING_VERSION: "1.33.0"
+    CURRENT_PROJECT_VERSION: "45"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: "JEXQBK3SQ5"          # your Apple Team ID (or pick the team in Xcode → Signing & Capabilities)
     CODE_SIGN_STYLE: Automatic
@@ -75,6 +75,8 @@ targets:
       - path: Cloudy/Data/Keychain.swift
       - path: Cloudy/Data/AppLock.swift
       - path: Cloudy/Data/SharePlan.swift
+      - path: Cloudy/UI/CloudyTokens.swift
+      - path: Cloudy/UI/Glass.swift
       - path: Cloudy/Resources/Localizable.xcstrings
     entitlements:
       path: CloudyShare/CloudyShare.entitlements
@@ -123,6 +125,8 @@ targets:
     platform: iOS
     sources:
       - path: CloudyFilesUI
+      - path: Cloudy/UI/CloudyTokens.swift
+      - path: Cloudy/UI/Glass.swift
       - path: Cloudy/Resources/Localizable.xcstrings
     entitlements:
       path: CloudyFilesUI/CloudyFilesUI.entitlements

@@ -1,8 +1,9 @@
 # iOS app (App Store). Runs when ios/ changes.
-#   - every push / pull request: unsigned simulator build, the unit tests, and uploads
-#     on iOS 18 when the app is left (tests/ios_uploads.py)
-#   - tag ios-X.Y.Z (must match MARKETING_VERSION, scripts/version.py check): signed build uploaded to App Store Connect →
-#     TestFlight (submit it for App Review by hand). No GitHub release. A build already in App Store Connect is skipped.
+#   - every push / pull request: unsigned simulator build, the unit tests, the start of the release build, and on iOS 18
+#     uploads when the app is left (tests/ios_uploads.py) and pictures of the main screens to look at (tests/ios_pictures.py)
+#   - tag ios-X.Y.Z (must match MARKETING_VERSION, scripts/version.py check): signed archive, looked into
+#     (scripts/ios-check-archive.py) and that same archive uploaded to App Store Connect → TestFlight (submit it for App Review
+#     by hand). No GitHub release. A build already in App Store Connect is skipped.
 # Secrets: APPLE_TEAM_ID, APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8
 #   (contents of AuthKey_<id>.p8; exposed to the steps as ASC_KEY_ID / ASC_ISSUER_ID / ASC_PRIVATE_KEY; App Store Connect →
 #   Users and Access → Integrations → App Store Connect API, role Admin for cloud signing).
@@ -28,7 +29,9 @@ on:
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - 'scripts/appstore-whatsnew.mjs'
+      - 'scripts/ios-*'
       - 'tests/ios_uploads.py'
+      - 'tests/ios_pictures.py'
       - '.github/workflows/ios.yml'
       - 'scripts/ci-proof*.sh'
       # The readme and the store pictures are not in the app.
@@ -95,7 +98,28 @@ jobs:
       - name: Unit tests
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in l if d["name"].startswith("iPhone")))')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
           SIMULATOR="id=$UDID" ios/build.sh test
+      # The optimised build without the test steps is what users get; the tests above run the Debug build.
+      - name: The release build starts
+        run: |
+          xcodebuild -project ios/Cloudy.xcodeproj -scheme Cloudy -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build-release ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build | grep -E "error:|BUILD"
+          xcrun simctl boot "$UDID" || true # still on from the tests
+          xcrun simctl bootstatus "$UDID" | tail -1
+          xcrun simctl install "$UDID" ios/build-release/Build/Products/Release-iphonesimulator/Cloudy.app
+          xcrun simctl launch "$UDID" io.cloudy.app
+          sleep 20
+          mkdir -p shots && xcrun simctl io "$UDID" screenshot shots/release-start.png
+          xcrun simctl spawn "$UDID" launchctl list | grep 'UIKitApplication:io.cloudy.app\[' || { echo "::error::The release build did not stay open"; exit 1; }
+          xcrun simctl uninstall "$UDID" io.cloudy.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-release-start
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
       # Signed to run locally (no certificate): iOS wakes only a signed app for its background uploads.
       - name: Build for the test on an older iOS
         run: |
@@ -111,10 +135,10 @@ jobs:
   # The newest iOS 18 on GitHub's older image: the app starts there, and uploads go on when it is left. (iOS 17, the
   # oldest one Cloudy supports, is on no GitHub image any more.)
   older-ios:
-    name: Uploads on iOS 18
+    name: Uploads and pictures on iOS 18
     needs: build
     runs-on: macos-15
-    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    timeout-minutes: 45 # a stuck step ends here instead of holding a runner for six hours
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -146,7 +170,13 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS-18" in r for d in l if d["name"].startswith("iPhone 16")))')
           xcrun simctl list devices | grep -B30 "$UDID" | grep -E "^--|$UDID" | tail -2
           xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" | tail -1
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
           python3 tests/ios_uploads.py "$UDID" Cloudy.app http://127.0.0.1:8080 admin ci-admin-password shots
+      # To be looked at by a person: this iOS is on no machine of ours.
+      - name: Pictures of the main screens, light and dark
+        if: always() && env.UDID != ''
+        timeout-minutes: 12
+        run: python3 tests/ios_pictures.py "$UDID" Cloudy.app http://127.0.0.1:8080 admin ci-admin-password shots/screens
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -200,7 +230,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "Apple Development" || { echo "::error::IOS_CERTIFICATE_P12 holds no Apple Development identity"; exit 1; }
-      - name: Archive and upload to App Store Connect
+      - name: Archive, look into it, upload it to App Store Connect
         if: steps.done.outputs.skip != 'true'
         env:
           DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}

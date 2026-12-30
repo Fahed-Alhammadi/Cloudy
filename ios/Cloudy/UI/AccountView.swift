@@ -23,9 +23,9 @@ struct AccountView: View {
                 Section {
                     VStack(spacing: 6) {
                         ProfilePicture(user: user, size: 96)
-                        Text(user.name).font(.title2.weight(.bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+                        Text(shownName(user.name)).font(.title2.weight(.bold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
                             .padding(.top, 6)
-                        Text(verbatim: "\(user.id) · \(host)").font(.subheadline).foregroundStyle(Theme.textMuted)
+                        Text(verbatim: "\(shownName(user.id)) · \(host)").font(.subheadline).foregroundStyle(Theme.textMuted)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
@@ -33,8 +33,8 @@ struct AccountView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 }
                 Section {
-                    LabeledContent("Name") { Text(verbatim: user.name) }
-                    LabeledContent("Username") { Text(verbatim: user.id) }
+                    LabeledContent("Name") { Text(verbatim: shownName(user.name)) }
+                    LabeledContent("Username") { Text(verbatim: shownName(user.id)) }
                     if let email = user.email, !email.isEmpty {
                         LabeledContent("Email") { Text(verbatim: email) }
                     }
@@ -44,12 +44,12 @@ struct AccountView: View {
                 .cloudyRows()
             }
             Section {
-                NavigationLink(value: Route.password) { SettingsLabel("Change Password", icon: "key.fill", color: Theme.TileColor.gray) }
+                NavigationLink(value: Route.password) { SettingsLabel("Change Password", icon: "key", color: TileColor.slate) }
                 NavigationLink(value: Route.devices) {
                     LabeledContent {
                         if let devices { Text(devices, format: .number) }
                     } label: {
-                        SettingsLabel("Signed-in Devices", icon: "iphone", color: Theme.TileColor.blue)
+                        SettingsLabel("Signed-in Devices", icon: "iphone", color: TileColor.teal)
                     }
                 }
             }
@@ -78,7 +78,7 @@ struct AccountView: View {
                 }
                 .disabled(deleting)
             } footer: {
-                Text("Deletes your files, shares and links on \(host). This can't be undone.")
+                Text("Deletes your files, shares and links on \(host). This can't be undone.").foregroundStyle(Theme.textMuted)
             }
             .cloudyRows()
         }
@@ -127,8 +127,8 @@ struct AccountView: View {
             try await API.shared.deleteAccount(password: password)
             Offline.shared.clearAll() // the account's files kept on this iPhone go with it
             Backup.shared.clearAll() // and its photo backup
-            session.signOut(revoke: false) // the token died with the account
-        } catch let e as APIError where e.status == 404 { // servers before 1.12 have no self-service deletion
+            session.signOut(.deleted) // the token died with the account
+        } catch let e as APIError where e.status == 404 && e.said { // servers before 1.12 have no self-service deletion
             deleteError = String(localized: "This server can’t delete accounts yet. Ask its operator to update Cloudy or to delete your account.")
         } catch {
             deleteError = errorText(error) // also explains offline / unreachable / certificate problems
@@ -158,19 +158,19 @@ struct ChangePasswordView: View {
             Section {
                 PasswordField("Current password", text: $current)
             } header: {
-                Text("Current password")
+                Text("Current password").foregroundStyle(Theme.textMuted)
             } footer: {
-                if currentWrong { Text("Current password is wrong").foregroundStyle(.red) }
+                if currentWrong { Text("Current password is wrong").foregroundStyle(CloudyColor.dangerText) }
             }
             .cloudyRows()
             Section {
                 PasswordField("New password", text: $new, contentType: .newPassword)
                 PasswordField("Repeat new password", text: $repeated, contentType: .newPassword)
             } header: {
-                Text("New password")
+                Text("New password").foregroundStyle(Theme.textMuted)
             } footer: {
-                if mismatch { Text("The passwords do not match.").foregroundStyle(.red) }
-                else { Text("At least 8 characters").foregroundStyle(tooShort ? .red : .secondary) }
+                if mismatch { Text("The passwords do not match.").foregroundStyle(CloudyColor.dangerText) }
+                else { Text("At least 8 characters").foregroundStyle(tooShort ? CloudyColor.dangerText : Theme.textMuted) }
             }
             .cloudyRows()
             Section {
@@ -179,7 +179,7 @@ struct ChangePasswordView: View {
                 }
                 .disabled(!canSave)
             } footer: {
-                Text("Web browsers and your other devices are signed out. This iPhone stays signed in.")
+                Text("Web browsers and your other devices are signed out. This iPhone stays signed in.").foregroundStyle(Theme.textMuted)
             }
             .cloudyRows()
         }
@@ -246,11 +246,11 @@ struct DevicesView: View {
                         let badge = Text("This device").font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Capsule().fill(Color.accentColor.opacity(0.15))).foregroundStyle(Color.accentColor)
                         ViewThatFits(in: .horizontal) {
-                            HStack { Text(p.name).lineLimit(1); if p.current == true { badge } }
-                            VStack(alignment: .leading, spacing: 3) { Text(p.name); if p.current == true { badge } }
+                            HStack { Text(shownName(p.name)).lineLimit(1); if p.current == true { badge } }
+                            VStack(alignment: .leading, spacing: 3) { Text(shownName(p.name)); if p.current == true { badge } }
                         }
                         if let d = parseDate(p.lastUsedAt) ?? parseDate(p.createdAt) {
-                            Text("Last used \(d.formatted(date: .abbreviated, time: .shortened))").font(.footnote).foregroundStyle(.secondary)
+                            Text("Last used \(d.formatted(date: .abbreviated, time: .shortened))").font(.footnote).foregroundStyle(Theme.textMuted)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -273,7 +273,7 @@ struct DevicesView: View {
                     }
                 }
             } footer: {
-                Text("Devices and apps signed in to your account. Revoke one to sign it out, for example a lost phone.")
+                Text("Devices and apps signed in to your account. Revoke one to sign it out, for example a lost phone.").foregroundStyle(Theme.textMuted)
             }
             .cloudyRows()
         }
@@ -288,7 +288,7 @@ struct DevicesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
-        .confirmationDialog(Text("Sign out \"\(revoking?.name ?? "")\"?"),
+        .confirmationDialog(Text("Sign out \"\(shownName(revoking?.name ?? ""))\"?"),
                             isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), titleVisibility: .visible) {
             Button("Revoke", role: .destructive) {
                 if let p = revoking {

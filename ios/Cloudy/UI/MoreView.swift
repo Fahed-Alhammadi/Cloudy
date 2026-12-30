@@ -35,8 +35,8 @@ private struct MoreView: View {
                         HStack(spacing: 14) {
                             Avatar(name: user.name, size: 56, userId: user.id, version: user.avatar)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(user.name).font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
-                                Text(verbatim: "\(user.id) · \(URL(string: session.server)?.host ?? session.server)")
+                                Text(shownName(user.name)).font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+                                Text(verbatim: "\(shownName(user.id)) · \(URL(string: session.server)?.host ?? session.server)")
                                     .font(.subheadline).foregroundStyle(Theme.textMuted)
                             }
                         }
@@ -52,14 +52,14 @@ private struct MoreView: View {
                     LabeledContent {
                         Text(BackupSummary.current(short: true).text)
                     } label: {
-                        SettingsLabel("Camera Backup", icon: "camera.fill", color: Theme.TileColor.blue)
+                        SettingsLabel("Camera Backup", icon: "camera", color: TileColor.blue)
                     }
                 }
                 NavigationLink(value: Route.transfers) {
                     LabeledContent {
                         Text(TransferSummary.current().text)
                     } label: {
-                        SettingsLabel("Transfers", icon: "arrow.up.arrow.down", color: Theme.TileColor.green)
+                        SettingsLabel("Transfers", icon: "arrow.up.arrow.down", color: TileColor.indigo)
                     }
                 }
                 NavigationLink(value: Route.offline) {
@@ -67,14 +67,14 @@ private struct MoreView: View {
                         // Shown once copies take space; nothing while there are none.
                         if let offlineBytes, offlineBytes > 0 { Text(formatSize(offlineBytes)) }
                     } label: {
-                        SettingsLabel("Available Offline", icon: "arrow.down.circle.fill", color: Theme.TileColor.teal)
+                        SettingsLabel("Available Offline", icon: "arrow.down.circle", color: TileColor.sky)
                     }
                 }
                 NavigationLink(value: Route.trash) {
                     LabeledContent {
                         if let deleted, deleted > 0 { Text(deleted, format: .number) }
                     } label: {
-                        SettingsLabel("Deleted Files", icon: "trash.fill", color: Theme.TileColor.gray)
+                        SettingsLabel("Deleted Files", icon: "trash", color: TileColor.slate)
                     }
                 }
             }
@@ -91,21 +91,21 @@ private struct MoreView: View {
                     LabeledContent {
                         Text(appLock ? lockName : String(localized: "Off"))
                     } label: {
-                        SettingsLabel("App Lock", icon: "lock.fill", color: Theme.TileColor.slate)
+                        SettingsLabel("App Lock", icon: "lock", color: TileColor.teal)
                     }
                 }
                 NavigationLink(value: Route.appearance) {
                     LabeledContent {
                         Text(appearance.title)
                     } label: {
-                        SettingsLabel("Appearance", icon: "circle.lefthalf.filled", color: Theme.TileColor.purple)
+                        SettingsLabel("Appearance", icon: "circle.lefthalf.filled", color: TileColor.amber)
                     }
                 }
                 NavigationLink(value: Route.server) {
                     LabeledContent {
                         Text(ServerSummary.current().text)
                     } label: {
-                        SettingsLabel("Server Connection", icon: "server.rack", color: Theme.TileColor.sky)
+                        SettingsLabel("Server Connection", icon: "server.rack", color: TileColor.green)
                     }
                 }
             }
@@ -113,7 +113,7 @@ private struct MoreView: View {
             // Help, feedback, the website, the privacy policy and the version all live in About.
             Section {
                 NavigationLink(value: Route.about) {
-                    SettingsLabel("About Cloudy", image: "CloudSymbol", color: Theme.TileColor.blue)
+                    SettingsLabel("About Cloudy", image: "CloudSymbol", color: TileColor.slate)
                 }
             }
             .cloudyRows()
@@ -179,7 +179,7 @@ struct AppLockView: View {
                     }
                 }
             } footer: {
-                Text("App Lock asks for Face ID, Touch ID or your passcode when you return to Cloudy or share files to it. While it is on, the Files app still lists Cloudy but shows no files. Turn App Lock off to use Cloudy there.")
+                Text("App Lock asks for Face ID, Touch ID or your passcode when you return to Cloudy or share files to it. While it is on, the Files app still lists Cloudy but shows no files. Turn App Lock off to use Cloudy there.").foregroundStyle(Theme.textMuted)
             }
             .cloudyRows()
         }
@@ -234,7 +234,7 @@ struct AppearanceView: View {
                     .accessibilityAddTraits(appearance == look ? .isSelected : [])
                 }
             } footer: {
-                Text("System follows the Light or Dark setting of this iPhone.")
+                Text("System follows the Light or Dark setting of this iPhone.").foregroundStyle(Theme.textMuted)
             }
             .cloudyRows()
         }
@@ -261,17 +261,17 @@ struct SettingsLabel: View {
     let title: LocalizedStringKey
     let icon: String?
     let image: String?
-    let color: Color
+    let color: UInt32
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
-    init(_ title: LocalizedStringKey, icon: String, color: Color) {
+    init(_ title: LocalizedStringKey, icon: String, color: UInt32) {
         self.title = title
         self.icon = icon
         self.image = nil
         self.color = color
     }
 
-    init(_ title: LocalizedStringKey, image: String, color: Color) {
+    init(_ title: LocalizedStringKey, image: String, color: UInt32) {
         self.title = title
         self.icon = nil
         self.image = image
@@ -283,16 +283,13 @@ struct SettingsLabel: View {
             Text(title).foregroundStyle(Theme.text)
         } icon: {
             let side = 30 * min(scale, 1.5)
-            Group {
+            IconTile(color: color, side: side) {
                 if let icon {
-                    Image(systemName: icon).font(.system(size: side * 0.5, weight: .semibold))
+                    Image(systemName: icon)
                 } else if let image {
                     Image(image).resizable().scaledToFit().frame(width: side * 0.62)
                 }
             }
-            .foregroundStyle(.white)
-            .frame(width: side, height: side)
-            .background(RoundedRectangle(cornerRadius: side * 0.26, style: .continuous).fill(color))
         }
     }
 }
@@ -311,7 +308,7 @@ struct StorageRow: View {
                     Text("\(formatSize(used)) used")
                 }
             } label: {
-                SettingsLabel("Storage", icon: "internaldrive.fill", color: Theme.TileColor.indigo)
+                SettingsLabel("Storage", icon: "internaldrive", color: TileColor.slate)
             }
             if let quota = user.quotaBytes, quota > 0 {
                 let part = min(Double(used) / Double(quota), 1)

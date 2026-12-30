@@ -42,7 +42,9 @@ extension View {
         if #available(iOS 26, *) {
             safeAreaBar(edge: .top, spacing: 0) { bar() }
         } else {
+            // One strip of material together with the navigation bar above it (that one alone is clear at the top).
             safeAreaInset(edge: .top, spacing: 0) { bar().background(.bar) }
+                .toolbarBackground(.visible, for: .navigationBar)
         }
     }
 }
@@ -79,16 +81,15 @@ struct NodeListView: View {
 
     var body: some View {
         List(shown, selection: actions.ticked) { node in
-            FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node), recentList: kind == .recent).cloudyPlainRows()
+            FileRow(node: node, actions: actions, subtitle: subtitle(node), person: person(node), recentList: kind == .recent)
         }
-        .listStyle(.plain)
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .overlay {
             if let loadError, nodes == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if nodes == nil { ProgressView() }
-            else if shown.isEmpty { ContentUnavailableView(emptyText, systemImage: icon, description: Text(emptyHint)) }
+            else if shown.isEmpty { ContentUnavailableView(emptyText, systemImage: icon, description: Text(emptyHint).foregroundStyle(Theme.textMuted)) }
         }
-        .plainBackground()
+        .groupedBackground()
         .refreshProblem(nodes == nil ? nil : loadError)
         .navigationTitle(title)
         .toolbar {
@@ -178,12 +179,11 @@ struct NodeListView: View {
         return RowPerson(name: n.ownerName ?? owner, id: owner, avatar: n.ownerAvatar)
     }
 
-    /// "Shared by Alex Chen · Today" on Shared (the day only, so the name fits); the size and date elsewhere.
+    /// "Alex Chen · Today" on Shared (with "Shared by" before a longer name the day was cut off); the size and date elsewhere.
     private func subtitle(_ n: FileNode) -> String? {
         guard kind == .shared, let owner = n.ownerName ?? n.owner else { return nil }
         let date = n.modified.map { formatDay($0) } ?? ""
-        let by = String(localized: "Shared by \(owner)")
-        return date.isEmpty ? by : "\(by) · \(date)"
+        return date.isEmpty ? shownName(owner) : "\(shownName(owner)) · \(date)"
     }
 
     /// One load at a time, in the order they were asked for: an answer asked for before a change (a delete, a star
@@ -263,27 +263,26 @@ struct OutgoingView: View {
             if links {
                 ForEach(linkShares) { s in linkRow(s) }
                     .onDelete { offsets in remove(offsets.map { linkShares[$0].id }) }
-                    .cloudyPlainRows()
+                    .cloudyRows()
             } else {
                 ForEach(items) { item in itemRow(item) }
-                    .cloudyPlainRows()
+                    .cloudyRows()
             }
         }
-        .listStyle(.plain)
         .overlay {
             if let loadError, shares == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if shares == nil { ProgressView() }
             else if isEmpty {
                 if links {
                     ContentUnavailableView("No links yet", systemImage: "link",
-                                           description: Text("Make a link from a file's ⋯ menu → Share Link to see it here."))
+                                           description: Text("Make a link from a file's ⋯ menu → Share Link to see it here.").foregroundStyle(Theme.textMuted))
                 } else {
                     ContentUnavailableView("You haven't shared anything yet", systemImage: "person.2",
-                                           description: Text("Share a file or folder from its ⋯ menu to see it here."))
+                                           description: Text("Share a file or folder from its ⋯ menu to see it here.").foregroundStyle(Theme.textMuted))
                 }
             }
         }
-        .plainBackground()
+        .groupedBackground()
         .animation(.default, value: shares?.map(\.id))
         .refreshProblem(shares == nil ? nil : loadError)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -309,12 +308,12 @@ struct OutgoingView: View {
         .onLiveChange(any: true) { Task { await load() } }
         .fileActions(actions)
         .sensoryFeedback(.success, trigger: copied) { _, new in new != nil }
-        .confirmationDialog(Text("Stop sharing \"\(stopping?.node.name ?? "")\"?"),
+        .confirmationDialog(Text("Stop sharing \"\(shownName(stopping?.node.name ?? ""))\"?"),
                             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
                             titleVisibility: .visible, presenting: stopping) { item in
             Button("Stop Sharing", role: .destructive) { remove(item.shares.map(\.id)) }
         } message: { item in
-            Text(item.shares.count == 1 ? "\(item.shares[0].who) can no longer open it." : "\(item.shares.count) people and groups can no longer open it.")
+            Text(item.shares.count == 1 ? "\(shownName(item.shares[0].who)) can no longer open it." : "\(item.shares.count) people and groups can no longer open it.")
         }
     }
 
@@ -353,7 +352,7 @@ struct OutgoingView: View {
                 HStack(spacing: 14) {
                     TypeTile(node: node)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(node.name).foregroundStyle(Theme.text).lineLimit(2)
+                        Text(shownName(node.name)).foregroundStyle(Theme.text).lineLimit(2)
                         HStack(spacing: 5) {
                             Image(systemName: "link").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
                             if let place = where_(node) { Text(place).foregroundStyle(Theme.textMuted) }
@@ -437,7 +436,7 @@ struct OutgoingView: View {
     /// "In Travel"; "In Files" for the top folder (""); nothing from servers before 2.6, which don't say (nil).
     private func where_(_ node: FileNode) -> String? {
         guard let location = node.location else { return nil }
-        return String(localized: "In \(location.isEmpty ? String(localized: "Files") : location)")
+        return String(localized: "In \(location.isEmpty ? String(localized: "Files") : shownName(location))")
     }
 
     private func copy(_ s: Share) {
@@ -486,7 +485,7 @@ struct TrashView: View {
         List(items ?? []) { item in
             let node = FileNode(id: item.id, name: item.name, isDir: item.isDir, size: item.size, mime: item.mime)
             HStack(spacing: 2) {
-                NodeRow(node: node, subtitle: [item.originalPath, formatDate(parseDate(item.deletedAt))].compactMap { $0 }.joined(separator: " · "))
+                NodeRow(node: node, subtitle: [item.originalPath.map(shownName), formatDate(parseDate(item.deletedAt))].compactMap { $0 }.joined(separator: " · "))
                 // Restore and Delete forever were only a swipe or a long press away: "⋯" shows them, as in every list.
                 Menu { rowActions(item) } label: {
                     Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Theme.textMuted)
@@ -512,7 +511,7 @@ struct TrashView: View {
             if let loadError, items == nil { ErrorState(message: loadError) { Task { await load() } } }
             else if items == nil { ProgressView() }
             else if items!.isEmpty {
-                ContentUnavailableView("No deleted files", systemImage: "trash", description: note.map { Text($0) })
+                ContentUnavailableView("No deleted files", systemImage: "trash", description: note.map { Text($0).foregroundStyle(Theme.textMuted) })
             }
         }
         .groupedBackground()
@@ -527,7 +526,7 @@ struct TrashView: View {
         .confirmationDialog("Delete everything in the trash forever?", isPresented: $confirmEmpty, titleVisibility: .visible) {
             Button("Empty trash", role: .destructive) { act { try await API.shared.emptyTrash() } }
         }
-        .confirmationDialog(Text("\"\(purging?.name ?? "")\" will be deleted forever."),
+        .confirmationDialog(Text("\"\(shownName(purging?.name ?? ""))\" will be deleted forever."),
                             isPresented: Binding(get: { purging != nil }, set: { if !$0 { purging = nil } }), titleVisibility: .visible) {
             Button("Delete forever", role: .destructive) { if let p = purging { act { try await API.shared.purge(p.id) } } }
         }
@@ -584,14 +583,14 @@ struct OfflineView: View {
             // Board 13: the room the copies take on this iPhone, then the items.
             Section {
                 HStack(spacing: 12) {
-                    SettingsLabel("On This iPhone", icon: "iphone", color: Theme.TileColor.teal)
+                    SettingsLabel("On This iPhone", icon: "iphone", color: TileColor.sky)
                     Spacer()
                     if let used { Text(formatSize(used)).foregroundStyle(Theme.textMuted).monospacedDigit() }
                 }
                 .accessibilityElement(children: .combine)
                 .selectionDisabled()
             } footer: {
-                Text("Files open without a connection. Cloudy updates the copies by itself, not on mobile data.")
+                Text("Files open without a connection. Cloudy updates the copies by itself, not on mobile data.").foregroundStyle(Theme.textMuted)
             }
             .cloudyRows()
             if !shown.isEmpty {
@@ -600,9 +599,9 @@ struct OfflineView: View {
                         FileRow(node: node, actions: actions, subtitle: detail(node), offlineList: true)
                     }
                 } header: {
-                    Text("Files and Folders")
+                    Text("Files and Folders").foregroundStyle(Theme.textMuted)
                 } footer: {
-                    Text("Removing an offline copy frees space on this iPhone. The file stays in Cloudy.")
+                    Text("Removing an offline copy frees space on this iPhone. The file stays in Cloudy.").foregroundStyle(Theme.textMuted)
                 }
                 .cloudyRows()
             }
@@ -613,7 +612,7 @@ struct OfflineView: View {
                 ProgressView()
             } else if shown.isEmpty {
                 ContentUnavailableView("Nothing kept offline", systemImage: "arrow.down.circle",
-                                       description: Text("Choose “Make Available Offline” in a file's or folder's menu to keep a copy on this iPhone."))
+                                       description: Text("Choose “Make Available Offline” in a file's or folder's menu to keep a copy on this iPhone.").foregroundStyle(Theme.textMuted))
             }
         }
         .groupedBackground()

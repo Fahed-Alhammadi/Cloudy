@@ -153,17 +153,17 @@ private struct LockView: View {
                 .accessibilityHidden(true)
             Text("Cloudy is locked").font(.title2.bold()).padding(.top, 20)
             Text("Unlock with Face ID, Touch ID or your passcode.")
-                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 6)
+                .font(.subheadline).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center).padding(.top, 6)
             Spacer(minLength: 16)
             Button(action: unlock) {
-                Label("Unlock", systemImage: "lock.open.fill").fontWeight(.semibold).frame(maxWidth: .infinity)
+                Label("Unlock", systemImage: "lock.open.fill").frame(maxWidth: .infinity)
             }
             .primaryButton()
         }
         .padding(.horizontal, 24).padding(.bottom, 20)
         .frame(maxWidth: 440)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.grouped)
+        .background { Ground() }
     }
 }
 
@@ -178,13 +178,13 @@ private struct KeychainWaitView: View {
             ProgressView()
             if stuck {
                 Text("Cloudy can't read your sign-in from this iPhone yet.")
-                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Sign in again") { session.signOut(revoke: false) }
+                    .font(.subheadline).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
+                Button("Sign in again") { session.signOut(.byServer) }
             }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.grouped)
+        .background { Ground() }
         .task {
             session.retryKeychain() // at once: after a reinstall this goes straight to the sign-in screen
             var tries = 0

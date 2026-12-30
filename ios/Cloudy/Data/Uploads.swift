@@ -46,13 +46,16 @@ final class Uploads {
         let size: Int64
         var bg: BackgroundTask
         var single = false
+        /// It was under way before (the app ended, or the sign-in): the server's upload, and that it may be stored already.
+        var started: UploadSession?
+        var again = false
     }
 
     /// One request on its way: a single upload, or a batch of several files.
     private final class Run {
         let items: [Item]
         var task: Task<Void, Never>?
-        /// Files of a batch the user dismissed while it ran.
+        /// Files the user dismissed while it ran.
         var dismissed = Set<UUID>()
         /// Whether the whole body went out: then dismissing a file no longer stops it reaching the server (like the last
         /// chunk of a single upload).
@@ -63,6 +66,8 @@ final class Uploads {
         let generation: Int
         /// Cancelled because iOS goes on with its files: they are not this run's any more.
         var handedOver = false
+        /// Cancelled because the server ended the sign-in: its files wait for the next one.
+        var kept = false
         init(_ items: [Item], generation: Int) { self.items = items; self.generation = generation }
     }
 
@@ -76,6 +81,8 @@ final class Uploads {
     private var pumpSoon: Task<Void, Never>?
     /// Goes up at each sign-out; runs started before it are stale.
     private var generation = 0
+    /// The last sign-out was the server's: what was not sent waits.
+    private var waits = false
 
     private func stale(_ run: Run) -> Bool { run.generation != generation }
 
@@ -92,15 +99,35 @@ final class Uploads {
 
     func jobs(in folder: Int64) -> [Job] { jobs.filter { $0.parentId == folder } }
 
-    /// Uploads `file` (a local copy, which this class deletes afterwards) into `parentId`.
+    /// The sign-in a file is picked under: it may have ended by the time the file is ready (a large copy, a photo from iCloud).
+    struct Owner { let server: String, user: String, generation: Int }
+    @MainActor var owner: Owner? { Session.shared.user.map { Owner(server: sameServer(Session.shared.server), user: $0.id, generation: generation) } }
+
+    /// Uploads `file` (a local copy, which this class deletes afterwards) into `parentId`. `owner`: the sign-in it was
+    /// picked under, when getting it ready took a while.
     @MainActor
-    func start(_ file: URL, name: String, parentId: Int64) {
+    func start(_ file: URL, name: String, parentId: Int64, owner: Owner? = nil) {
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        if let owner, owner.generation != generation { return late(file, name: name, size: size, parentId: parentId, owner) }
         let job = Job(name: name, parentId: parentId, size: size)
         jobs.append(job)
         let file = keep(job, file)
         queue.append(Item(id: job.id, file: file, name: name, parentId: parentId, size: size, bg: Self.backgroundTime()))
         pumpShortly()
+    }
+
+    /// The sign-in ended before the file was ready: it waits like the others when the server ended it, and goes on at
+    /// once when its owner is back already. After the user's own sign-out, or for another account, it goes.
+    @MainActor
+    private func late(_ file: URL, name: String, size: Int64, parentId: Int64, _ owner: Owner) {
+        let now = self.owner
+        if now == nil || oneServer(now!.server, owner.server) && now!.user == owner.user, waits {
+            let job = BackgroundUploads.Job(parentId: parentId, name: name, size: size, photo: nil, server: owner.server,
+                                            user: owner.user.isEmpty ? noOwner : owner.user)
+            if BackgroundUploads.keep(job, file: file) != nil, now != nil { BackgroundUploads.shared.goOn(job) }
+        }
+        let folder = file.deletingLastPathComponent()
+        try? FileManager.default.removeItem(at: folder.lastPathComponent.hasPrefix("upload-") ? folder : file)
     }
 
     /// From here on the file is not lost when the app ends (iOS ends a closed app when it likes, the user may swipe it
@@ -180,14 +207,16 @@ final class Uploads {
         run.task = Task {
             do {
                 // keepBoth: a file that already has this name stays; the upload used to replace it without a question.
-                let node = try await API.shared.uploadNode(item.parentId, name: item.name, file: item.file, keepBoth: true) { sent, total in
+                let node = try await API.shared.uploadNode(item.parentId, name: item.name, file: item.file, keepBoth: true, started: item.started,
+                                                           maybeThere: item.again, began: { BackgroundUploads.began(item.id, $0) }) { sent, total in
                     DispatchQueue.main.async { self.update(item.id) { $0.sent = sent; $0.total = total } }
                 }
                 if run.handedOver { takeBack([item]) } // it was through at the same moment
-                if !stale(run) { stored([(item, node)]) }
+                if !stale(run) { stored([(item, node)]) } else if run.kept { dismiss(item.id) } // through at the last moment
                 done(item)
-            } catch where run.handedOver {
-                // iOS goes on with it.
+            } catch where run.handedOver || run.kept {
+                // iOS goes on with it, or it waits.
+                if run.dismissed.contains(item.id) { jobs.removeAll { $0.id == item.id }; done(item) } else { item.bg.end() }
             } catch is CancellationError {
                 jobs.removeAll { $0.id == item.id } // cancelled by the user
                 done(item)
@@ -228,7 +257,17 @@ final class Uploads {
                     }
                 }
                 if run.handedOver { takeBack(items) }
-                if stale(run) { items.forEach(done); ended(run); return }
+                if stale(run) {
+                    for (item, result) in zip(items, results) {
+                        if run.kept, !run.dismissed.contains(item.id) {
+                            guard case .stored = result else { item.bg.end(); continue }
+                            dismiss(item.id)
+                        }
+                        done(item)
+                    }
+                    ended(run)
+                    return
+                }
                 var ok: [(Item, UploadedNode?)] = []
                 var again: [Item] = []
                 for (item, result) in zip(items, results) {
@@ -246,7 +285,11 @@ final class Uploads {
                 stored(ok)
             } catch {
                 if run.handedOver { ended(run); return } // iOS goes on with them
-                if stale(run) { items.forEach(done); ended(run); return }
+                if stale(run) {
+                    for item in items { if run.kept, !run.dismissed.contains(item.id) { item.bg.end() } else { done(item) } }
+                    ended(run)
+                    return
+                }
                 let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
                 let api = error as? APIError
                 if cancelled {
@@ -284,6 +327,8 @@ final class Uploads {
     private func fail(_ item: Item, _ error: Error) {
         let canRetry = FileManager.default.fileExists(atPath: item.file.path)
         update(item.id) { $0.error = errorText(error); $0.waiting = false; $0.canRetry = canRetry }
+        var item = item
+        if (error as? APIError)?.said == true { item.started = nil } // refused: another try begins anew
         if canRetry { failed[item.id] = item } else { done(item) }
         item.bg.end()
     }
@@ -333,6 +378,7 @@ final class Uploads {
                 queue.append(item)
                 continue
             }
+            if let started = item.started { API.shared.dropUpload(started.id) } // iOS sends the whole file
             let old = item.file.deletingLastPathComponent()
             if old.lastPathComponent.hasPrefix("upload-"), item.file != BackgroundUploads.file(item.id) { try? FileManager.default.removeItem(at: old) }
             handed[item.id] = Item(id: item.id, file: BackgroundUploads.file(item.id), name: item.name, parentId: item.parentId,
@@ -360,7 +406,7 @@ final class Uploads {
         guard !has(job.id) else { return }
         jobs.append(Job(id: job.id, name: job.name, parentId: job.parentId, size: job.size))
         queue.append(Item(id: job.id, file: BackgroundUploads.file(job.id), name: job.name, parentId: job.parentId, size: job.size,
-                          bg: Self.backgroundTime(), single: true))
+                          bg: Self.backgroundTime(), single: true, started: job.upload, again: true))
         if UIApplication.shared.applicationState != .background { pumpShortly() }
     }
 
@@ -418,22 +464,30 @@ final class Uploads {
 
     /// Signing out: every upload of the account ends now, with its copy. Running ones are cancelled (they must not go on
     /// with the next account's token) and whatever they answer later is ignored.
+    /// `keeping`: the server ended the sign-in, the user did not ask for it. What was not sent yet stays on this iPhone and
+    /// goes on when the same account signs in again (`BackgroundUploads.goOnWithKept`).
     @MainActor
-    func signedOut() {
+    func signedOut(keeping: Bool = false, user: String? = nil) {
+        func over(_ item: Item) {
+            if keeping, item.file == BackgroundUploads.file(item.id) { item.bg.end() } else { done(item) }
+        }
         generation += 1
+        waits = keeping
         pumpSoon?.cancel()
         pumpSoon = nil
         var seen = Set<ObjectIdentifier>()
-        for run in runs.values where seen.insert(ObjectIdentifier(run)).inserted { run.task?.cancel() }
+        for run in runs.values where seen.insert(ObjectIdentifier(run)).inserted {
+            run.kept = keeping
+            run.task?.cancel()
+        }
         runs = [:]
-        for item in queue { done(item) }
+        for item in queue { over(item) }
         queue = []
-        for item in failed.values { done(item) }
+        for item in failed.values { over(item) }
         failed = [:]
         handed = [:]
         returned = []
-        BackgroundUploads.shared.signedOut()
-        ShareLeftovers.signedOut()
+        BackgroundUploads.shared.signedOut(keeping: keeping, user: user)
         jobs = []
         quiet?.cancel()
     }
@@ -485,6 +539,7 @@ final class Uploads {
             BackgroundUploads.shared.cancel(id)
         } else if let run = runs[id] {
             if run.items.count == 1 {
+                run.dismissed.insert(id)
                 run.task?.cancel()
             } else {
                 // One file of a batch: it leaves the list; the request stops (the others are sent again) unless it is

@@ -44,7 +44,7 @@ struct TransfersView: View {
                 ContentUnavailableView {
                     Label("No Transfers", systemImage: "arrow.up.arrow.down")
                 } description: {
-                    Text(emptyText)
+                    Text(emptyText).foregroundStyle(Theme.textMuted)
                 }
             }
         }
@@ -169,7 +169,7 @@ private struct TransferLayout<Icon: View, Trailing: View>: View {
         HStack(spacing: 14) {
             icon
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).foregroundStyle(Theme.text).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+                Text(shownName(name)).foregroundStyle(Theme.text).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
                 state.font(.subheadline).foregroundStyle(stateColor).lineLimit(3)
                 if let fraction {
                     ProgressView(value: fraction)
@@ -314,7 +314,7 @@ private struct BackupTransferRow: View {
             TransferLayout(name: String(localized: "Camera Backup"),
                            state: p.map { Text("Uploading \($0.index) of \($0.total)") } ?? Text("Looking for new photos"),
                            fraction: fraction, busy: fraction == nil) {
-                SymbolTile(symbol: "camera.fill", color: Theme.TileColor.blue)
+                SymbolTile(symbol: "camera", color: TileColor.blue)
             } trailing: {
                 EmptyView()
             }
@@ -371,17 +371,11 @@ private struct FinishedRow: View {
 /// A white symbol on a coloured rounded square, the size of a file icon (Camera Backup's row).
 private struct SymbolTile: View {
     let symbol: String
-    let color: Color
+    let color: UInt32
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
-        let side = 40 * min(scale, 1.4)
-        Image(systemName: symbol)
-            .font(.system(size: side * 0.45, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: side, height: side)
-            .background(color, in: RoundedRectangle(cornerRadius: side * 0.22, style: .continuous))
-            .accessibilityHidden(true)
+        IconTile(color: color, side: 40 * min(scale, 1.4)) { Image(systemName: symbol) }
     }
 }
 

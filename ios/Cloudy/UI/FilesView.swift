@@ -161,7 +161,7 @@ struct FolderView: View {
             // cross-faded: with both scroll views on screen at once the navigation bar lost its large title.
             .opacity(settled ? 1 : 0)
             .scaleEffect(settled || reduceMotion ? 1 : 0.95)
-            .background(Theme.plain.ignoresSafeArea()) // stays put while the files fade in
+            .background { Backdrop() } // stays put while the files fade in
             .largeTitleAtStart(following: grid)
             .onChange(of: grid) {
                 settled = false
@@ -180,7 +180,7 @@ struct FolderView: View {
                     EmptyFolder(canAdd: canEdit) { actions.wantsAdd += 1 }
                 }
             }
-            .navigationTitle(title)
+            .navigationTitle(shownName(title))
             .refreshProblem(listing == nil ? nil : loadError)
             .refreshable { await load() }
             .task {
@@ -237,13 +237,15 @@ struct FolderView: View {
                     ForEach(jobs) { job in UploadRow(job: job).transition(.opacity) }
                 }
                 .padding(.horizontal)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 14, alignment: .top)], spacing: 18) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8, alignment: .top)], spacing: 18) {
                     ForEach(shown) { node in FileTile(node: node, actions: actions).transition(pop) }
                 }
+                .padding(.horizontal, 7).padding(.vertical, 8) // three to a row also on the smallest iPhone
+                .glassPanel(shadow: false)
+                .opacity(shown.isEmpty ? 0 : 1)
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             }
-            .background(Theme.plain)
             .animation(.default, value: jobs.map(\.id))
         } else {
             List(selection: actions.ticked) {
@@ -252,31 +254,31 @@ struct FolderView: View {
                     if offline || listing?.perm == "read" {
                         notes
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
                             .selectionDisabled()
                     }
                     sortBar
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                         .selectionDisabled()
                 }
-                .cloudyPlainRows()
+                .listRowBackground(Color.clear)
                 if !jobs.isEmpty {
-                    Section("Uploading") {
+                    Section(titled: "Uploading") {
                         ForEach(jobs) { job in UploadRow(job: job) }
                     }
-                    .cloudyPlainRows()
+                    .cloudyRows()
                 }
                 Section {
                     ForEach(shown) { node in
                         FileRow(node: node, actions: actions)
                     }
                 }
-                .cloudyPlainRows()
+                .cloudyRows()
             }
-            .listStyle(.plain)
+            .listSectionSpacing(.compact)
             .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
-            .plainBackground() // stays when the folder is empty
+            .groupedBackground() // stays when the folder is empty
             .animation(.default, value: jobs.map(\.id))
         }
     }
@@ -446,18 +448,16 @@ struct EmptyFolder: View {
         VStack(spacing: 10) {
             Image(systemName: "folder").font(.system(size: disc * 0.42)).foregroundStyle(Theme.textMuted)
                 .frame(width: disc, height: disc)
-                .background(Circle().fill(CloudyColor.elevated))
+                .background(Circle().fill(CloudyColor.panel))
                 .padding(.bottom, 6)
                 .accessibilityHidden(true)
             Text("This folder is empty").font(.title3.weight(.bold)).foregroundStyle(Theme.text)
             Text(canAdd ? "Tap + to add files, or upload them from another device." : "You can't add files here right now.")
                 .font(.body).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
             Button(action: add) {
-                Label("Add Files", systemImage: "plus").font(.body.weight(.semibold))
-                    .padding(.horizontal, 8)
+                Label("Add Files", systemImage: "plus")
             }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-            .tint(Color.accentColor)
+            .buttonStyle(PillButton(quiet: true))
             .padding(.top, 8)
             .disabled(!canAdd)
         }

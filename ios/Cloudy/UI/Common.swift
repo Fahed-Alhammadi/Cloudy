@@ -1,3 +1,4 @@
+import LinkPresentation
 import SwiftUI
 
 // MARK: - Formatting
@@ -186,9 +187,9 @@ struct NodeRow: View {
             TypeTile(node: node)
             VStack(alignment: .leading, spacing: 3) {
                 // The star follows the name, as on the boards.
-                (Text(node.name).foregroundStyle(Theme.text)
+                (Text(shownName(node.name)).foregroundStyle(Theme.text)
                  + (node.isFavorite ? Text(verbatim: " ") + Text(Image(systemName: "star.fill")).font(.footnote).foregroundStyle(TypeColor.favorite) : Text(verbatim: "")))
-                    .accessibilityLabel(Text(verbatim: node.name)) // the star is said once, as the row's value
+                    .accessibilityLabel(Text(verbatim: shownName(node.name))) // the star is said once, as the row's value
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 HStack(spacing: 5) {
                     if let person { Avatar(name: person.name, size: 16, userId: person.id, version: person.avatar) }
@@ -265,7 +266,7 @@ extension Animation {
 /// Says `text` with VoiceOver (when it is running): for results that appear away from the focused element, such as
 /// "Upload finished" or "Copied".
 /// A name (file, folder, person) put inside a sentence, isolated so a right-to-left name can't reorder the words around it.
-func isolated(_ name: String) -> String { "\u{2068}\(name)\u{2069}" }
+func isolated(_ name: String) -> String { "\u{2068}\(shownName(name))\u{2069}" }
 
 func announce(_ text: String) {
     guard UIAccessibility.isVoiceOverRunning else { return }
@@ -281,16 +282,18 @@ extension Color {
 }
 
 extension View {
-    /// The app's main button: full width, large (50 pt), filled.
+    /// The app's main button: a blue pill, 50 pt tall.
     func primaryButton() -> some View {
-        buttonStyle(.borderedProminent).controlSize(.large).tint(.solidAccent)
+        buttonStyle(PillButton())
     }
 }
 
 // MARK: - Avatars
 
-private let avatarColors: [Color] = [.accentColor, TypeColor.image, TypeColor.sheet, TypeColor.slides, TypeColor.video,
-                                     TypeColor.audio, TypeColor.pdf, TypeColor.doc]
+/// The same list as in the web, desktop and Android apps, in light and dark. White initials: 4.9:1 and more.
+private let avatarColors: [Color] = [0x0B6BCB, 0x0A7884, 0x187F44, 0xB4540F, 0xC93468, 0x7C4DEB, 0xCF2F2F, 0x3B66D9].map { (hex: UInt32) in
+    Color(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+}
 
 /// A stable color per name, the same one the Android app picks (Java's String.hashCode, floor-mod).
 func avatarColor(_ name: String) -> Color {
@@ -312,16 +315,14 @@ struct Avatar: View {
     @State private var picture: UIImage?
 
     var body: some View {
-        let letters = name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+        let letters = shownName(name).split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
         let color = avatarColor(name)
         let side = size * min(scale, 1.4)
         Text(letters.isEmpty ? "?" : letters)
             .font(.system(size: side * 0.38, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: side, height: side)
-            // A solid circle with white initials (boards 02, 06, 07): the colour's light-mode shade in both modes,
-            // darkened a fifth so white text keeps 4.5:1 on every colour (orange, teal and green were near 3:1).
-            .background(Circle().fill(color).overlay(Circle().fill(.black.opacity(0.22))).environment(\.colorScheme, .light))
+            .background(Circle().fill(color))
             .overlay {
                 if let picture {
                     Image(uiImage: picture).resizable().scaledToFill().frame(width: side, height: side).clipShape(Circle())
@@ -406,7 +407,7 @@ struct PasswordField: View {
                 if refocus { Task { @MainActor in focused = true } }
             } label: {
                 Image(systemName: visible ? "eye.slash" : "eye")
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(Theme.textMuted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -459,7 +460,7 @@ struct ErrorState: View {
         ContentUnavailableView {
             Label("Can't load", systemImage: "wifi.exclamationmark")
         } description: {
-            Text(message)
+            Text(message).foregroundStyle(Theme.textMuted)
         } actions: {
             Button("Try again", action: retry)
         }
@@ -516,7 +517,26 @@ struct ShareItem: Identifiable {
 
 struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    /// The head of iOS's share sheet shows a file's name as it is: one that disguises itself comes with its shown name.
+    static func item(_ item: Any) -> Any {
+        guard let url = item as? URL, url.isFileURL, shownName(url.lastPathComponent) != url.lastPathComponent else { return item }
+        return NamedFile(url)
+    }
+
+    private final class NamedFile: NSObject, UIActivityItemSource {
+        let url: URL
+        init(_ url: URL) { self.url = url }
+        func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { url }
+        func activityViewController(_ controller: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?) -> Any? { url }
+        func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {
+            let about = LPLinkMetadata()
+            about.title = shownName(url.lastPathComponent) // (no originalURL: the sheet writes that file's name under it)
+            about.iconProvider = UIDocumentInteractionController(url: url).icons.last.map { NSItemProvider(object: $0) }
+            return about
+        }
+    }
+
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items.map(Self.item), applicationActivities: nil) }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 

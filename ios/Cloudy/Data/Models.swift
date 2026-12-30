@@ -5,6 +5,9 @@ import Foundation
 
 struct User: Codable, Hashable {
     var id: String
+    /// Nil while only the sign-in is known and the profile is still being fetched (`Session.loadAccount`). A screen that
+    /// asked in that time must not take the profile's arrival for another account: Home stayed on its spinner.
+    var knownId: String? { id.isEmpty ? nil : id }
     var displayName: String?
     var email: String?
     var quotaBytes: Int64?
@@ -182,7 +185,7 @@ struct Share: Codable, Identifiable, Hashable {
     var who: String { (shareWithName ?? "").isEmpty ? (shareWith ?? "") : shareWithName! }
 }
 
-struct UploadSession: Codable {
+struct UploadSession: Codable, Equatable {
     var id: String
     var chunkSize: Int
 }
@@ -250,6 +253,14 @@ func safeFileName(_ name: String, fallback: String = "file") -> String {
         s = base + tail
     }
     return s
+}
+
+/// `name` as it is shown: a character that turns the writing direction becomes a visible sign, or "photo\u{202E}gpj.exe"
+/// reads as "photoexe.jpg". Only for drawing, reading aloud and sentences: what is stored, sent or saved keeps the name.
+func shownName(_ name: String) -> String {
+    String(String.UnicodeScalarView(name.unicodeScalars.map { c in
+        (0x202A...0x202E).contains(c.value) || (0x2066...0x2069).contains(c.value) ? "\u{FFFD}" : c
+    }))
 }
 
 /// Ids and etags used in local paths and cache keys: ASCII letters, digits, "_" and "-" only.

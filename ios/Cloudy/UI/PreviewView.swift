@@ -50,7 +50,7 @@ struct PreviewView: View {
                     }
                     ToolbarItem(placement: .principal) {
                         VStack(spacing: 1) {
-                            Text(node.name).font(.headline).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                            Text(shownName(node.name)).font(.headline).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                             if let d = node.modified {
                                 Text(formatDate(d)).font(.caption).foregroundStyle(Theme.textMuted)
                             }
@@ -177,7 +177,8 @@ struct FileActionsSheet: View {
             .padding(.top, 20)
             .padding(.bottom, 16)
         }
-        .background(Theme.grouped.ignoresSafeArea())
+        .background(Theme.sheet.ignoresSafeArea())
+        .solidSurface()
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .task {
@@ -190,7 +191,7 @@ struct FileActionsSheet: View {
         HStack(spacing: 14) {
             TypeTile(node: node, size: 48)
             VStack(alignment: .leading, spacing: 2) {
-                Text(node.name).font(.headline).foregroundStyle(Theme.text).lineLimit(2)
+                Text(shownName(node.name)).font(.headline).foregroundStyle(Theme.text).lineLimit(2)
                 Text(kindAndSize).font(.subheadline).foregroundStyle(Theme.textMuted)
             }
             Spacer(minLength: 8)
@@ -227,7 +228,7 @@ struct FileActionsSheet: View {
 
     private func group<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
         VStack(spacing: 0) { rows() }
-            .background(Theme.cell, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.cell, in: RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
     }
 
     private var line: some View {
@@ -279,6 +280,16 @@ struct QuickLookView: UIViewControllerRepresentable {
         var url: URL
         init(url: URL) { self.url = url }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { Item(url) }
+    }
+
+    /// Quick Look writes the title on its own page for a file it can't show: by itself it takes the file's name as it is.
+    private final class Item: NSObject, QLPreviewItem {
+        let previewItemURL: URL?
+        let previewItemTitle: String?
+        init(_ url: URL) {
+            previewItemURL = url
+            previewItemTitle = shownName(url.lastPathComponent)
+        }
     }
 }

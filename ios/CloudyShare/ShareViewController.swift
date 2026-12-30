@@ -18,6 +18,7 @@ final class ShareViewController: UIViewController {
         isModalInPresentation = true // closed with Cancel or Done, which remove the copies; not by a swipe
         sweepOldCopies()
         API.shared.server = UserDefaults(suiteName: appGroup)?.string(forKey: "server") ?? ""
+        model.user = UserDefaults(suiteName: appGroup)?.string(forKey: SharePlan.userKey)
         switch Keychain.read("token") {
         case .value(let token):
             API.shared.token = token
@@ -271,6 +272,8 @@ final class ShareModel {
     /// The shared folders and every folder inside them, each after its parent.
     var folders: [SharedFolder] = []
     var account = Account.signedOut
+    /// Whose uploads these are, read once: the app forgets the id when the sign-in ends, which may be while the sheet is open.
+    var user: String?
     /// The app lock is on and hasn't been passed yet: no folders, no upload.
     var locked = false
     /// Face ID / Touch ID / the passcode failed or was cancelled; the sheet is about to close.

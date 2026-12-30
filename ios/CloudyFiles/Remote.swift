@@ -56,7 +56,7 @@ enum Remote {
             let fetched: (etag: String, items: [Item])
             do {
                 fetched = try await fetch(container)
-            } catch let e as APIError where (e.status == 404 || e.status == 403) && container != .rootContainer && container != .shared {
+            } catch let e as APIError where e.said && (e.status == 404 || e.status == 403) && container != .rootContainer && container != .shared {
                 // Folder gone (deleted, moved out of reach, share removed): its parent reports the deletion. Never the
                 // root or "Shared with you": a 404 there is a wrong account or a misrouted proxy, so the walk fails.
                 deleted.insert(container.rawValue)
@@ -88,23 +88,4 @@ enum Remote {
         filesLog.info("Changes: read \(read) folders, \(updated.count) updated, \(deleted.count) deleted")
         return (Array(updated.values), deleted.map { NSFileProviderItemIdentifier($0) })
     }
-}
-
-/// Server and network errors as File Provider errors, so the Files app shows the right state.
-func providerError(_ error: Error) -> Error {
-    if let e = error as? APIError {
-        switch e.status {
-        // Only in the server's own words: something else at this address (a Wi-Fi sign-in page, another device) is not
-        // "signed out", and not "this file is gone", which would take it off the iPhone.
-        case 401 where e.said: return NSFileProviderError(.notAuthenticated)
-        case 404 where e.said: return NSFileProviderError(.noSuchItem)
-        case 403: return CocoaError(.fileWriteNoPermission)
-        case 409: return NSFileProviderError(.filenameCollision)
-        case 413, 507: return NSFileProviderError(.insufficientQuota)
-        default: return NSFileProviderError(.serverUnreachable)
-        }
-    }
-    if error is URLError { return NSFileProviderError(.serverUnreachable) }
-    if error is CancellationError { return CocoaError(.userCancelled) }
-    return error
 }

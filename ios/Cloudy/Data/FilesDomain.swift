@@ -53,3 +53,28 @@ enum FilesDomain {
         }
     }
 }
+
+extension APIError {
+    /// The server takes no changes to this file (a read-only share): the Files extension puts the server's version back.
+    var isReadOnly: Bool { said && status == 403 }
+}
+
+/// Server and network errors as File Provider errors, so the Files app shows the right state.
+func providerError(_ error: Error) -> Error {
+    if let e = error as? APIError {
+        switch e.status {
+        // Only in the server's own words: something else at this address (a Wi-Fi sign-in page, another device) is not
+        // "signed out", not "you may not", and not "this file is gone", which would take it off the iPhone.
+        case 401 where e.said: return NSFileProviderError(.notAuthenticated)
+        case 404 where e.said: return NSFileProviderError(.noSuchItem)
+        case 403 where e.said: return CocoaError(.fileWriteNoPermission)
+        case 409 where e.said: return NSFileProviderError(.filenameCollision)
+        case 507 where e.said: return NSFileProviderError(.insufficientQuota)
+        case 413: return NSFileProviderError(.insufficientQuota) // also a proxy's: the file is too large for it
+        default: return NSFileProviderError(.serverUnreachable)
+        }
+    }
+    if error is URLError { return NSFileProviderError(.serverUnreachable) }
+    if error is CancellationError { return CocoaError(.userCancelled) }
+    return error
+}

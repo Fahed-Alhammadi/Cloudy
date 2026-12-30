@@ -38,10 +38,10 @@ private struct HomeView: View {
             Section {
                 shortcuts
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 16, trailing: 0)) // room for the shadow
                     .selectionDisabled()
             }
-            .listRowBackground(Theme.plain)
+            .listRowBackground(Color.clear)
             if let home {
                 section("Recent", route: .recent, nodes: home.recent, max: Self.recentShown,
                         empty: "Files you open, add or change show up here.", recent: true)
@@ -49,10 +49,9 @@ private struct HomeView: View {
                         empty: "Star a file or folder to find it here.")
             }
         }
-        .listStyle(.plain)
         .largeTitleAtStart()
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
-        .plainBackground()
+        .groupedBackground()
         .refreshProblem(home == nil ? nil : loadError)
         .overlay {
             if let loadError, home == nil {
@@ -92,10 +91,11 @@ private struct HomeView: View {
     private var shortcuts: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            ShortcutTile(title: "Camera Backup", icon: "camera", status: BackupSummary.current()) { path.append(.backup) }
-            ShortcutTile(title: "Transfers", icon: "arrow.up.arrow.down", status: TransferSummary.current()) { path.append(.transfers) }
-            ShortcutTile(title: "Server", icon: "server.rack", status: ServerSummary.current()) { path.append(.server) }
+            ShortcutTile(title: "Camera Backup", icon: "camera", color: TileColor.blue, status: BackupSummary.current()) { path.append(.backup) }
+            ShortcutTile(title: "Transfers", icon: "arrow.up.arrow.down", color: TileColor.indigo, status: TransferSummary.current()) { path.append(.transfers) }
+            ShortcutTile(title: "Server", icon: "server.rack", color: TileColor.green, status: ServerSummary.current()) { path.append(.server) }
         }
+        .fixedSize(horizontal: false, vertical: true) // all as tall as the tallest
         .disabled(actions.selecting)
     }
 
@@ -120,6 +120,12 @@ private struct HomeView: View {
                          recent: Bool = false) -> some View {
         let shown = Array(nodes.filter { !actions.gone.contains($0.id) && !(recent && actions.outOfRecent.contains($0.id)) }.prefix(max))
         Section {
+            if shown.isEmpty {
+                Text(empty).font(.subheadline).foregroundStyle(Theme.textMuted)
+                    .selectionDisabled()
+            }
+            ForEach(shown) { node in FileRow(node: node, actions: actions, recentList: recent) }
+        } header: {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.title2.bold()).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
@@ -129,17 +135,9 @@ private struct HomeView: View {
                     .fixedSize()
                     .accessibilityLabel(Text("See all \(Text(title))"))
             }
-            .padding(.top, 8)
-            .listRowSeparator(.hidden)
-            .selectionDisabled()
-            if shown.isEmpty {
-                Text(empty).font(.subheadline).foregroundStyle(Theme.textMuted)
-                    .listRowSeparator(.hidden)
-                    .selectionDisabled()
-            }
-            ForEach(shown) { node in FileRow(node: node, actions: actions, recentList: recent) }
+            .textCase(nil)
         }
-        .cloudyPlainRows()
+        .cloudyRows()
     }
 
     // MARK: Loading
@@ -154,7 +152,7 @@ private struct HomeView: View {
 
     /// `GET /api/home`; servers before 2.6 have no such route: Recent and Favorites come from their own lists then.
     private func load() async {
-        let me = session.user?.id
+        let me = session.user?.knownId
         let confirmed = actions.confirmed
         do {
             let fresh: HomeData
@@ -165,7 +163,7 @@ private struct HomeView: View {
                 async let favorites = API.shared.favorites()
                 fresh = HomeData(recent: Array(try await recent.prefix(8)), favorites: try await favorites)
             }
-            if let me, me != session.user?.id { return } // signed out meanwhile (no account yet at the first start: keep it)
+            if let me, me != session.user?.knownId { return } // signed out meanwhile (account not known yet at the start: keep it)
             actions.forget(confirmed)
             withAnimation(home == nil ? nil : .default) { home = fresh }
             loadError = nil
@@ -182,29 +180,27 @@ private struct HomeView: View {
 private struct ShortcutTile: View {
     let title: LocalizedStringKey
     let icon: String
+    let color: UInt32
     let status: StatusLine
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 2) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(height: 28)
+                IconTile(color: color, side: 34 * min(scale, 1.5)) { Image(systemName: icon) }
                     .padding(.bottom, 8)
-                    .accessibilityHidden(true)
                 // Three tiles side by side: one line, shrinking a little before it would wrap ("Camera Backup").
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.7)
                 status.view
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 10)
             .padding(.vertical, 14)
-            .background(Theme.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassPanel()
+            .contentShape(RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -231,7 +227,9 @@ struct StatusLine {
     var view: some View {
         HStack(spacing: 6) {
             if dot { Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true) }
-            Text(text).font(.subheadline).foregroundStyle(tone == .warning ? color : Theme.textMuted).lineLimit(2)
+            Text(text).font(.subheadline).foregroundStyle(tone == .warning ? color : Theme.textMuted)
+                // One word shrinks a little before it would break ("Connect-ed" on the smallest iPhone).
+                .lineLimit(text.contains(" ") ? 2 : 1).minimumScaleFactor(0.8)
         }
     }
 }

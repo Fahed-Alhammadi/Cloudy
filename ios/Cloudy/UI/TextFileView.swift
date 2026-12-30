@@ -46,25 +46,33 @@ struct TextFileView: View {
                                 Label("This file isn't UTF-8 text, so it can only be viewed here.", systemImage: "lock")
                             }
                         }
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Theme.textMuted)
                         Text(text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
+                    .glassPanel(shadow: false)
+                    .padding(12)
                 }
             } else if saved != nil {
                 TextEditor(text: $text)
                     .font(.system(.body, design: .monospaced))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .scrollContentBackground(.hidden)
                     .padding(.horizontal, 8)
+                    .clipShape(RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
+                    .glassPanel(shadow: false)
+                    .padding([.horizontal, .bottom], 12)
             } else if let loadError {
                 ErrorState(message: loadError) { Task { await load() } }
             } else {
                 ProgressView()
             }
         }
-        .navigationTitle(node.name)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Backdrop() }
+        .navigationTitle(shownName(node.name))
         .navigationBarTitleDisplayMode(.inline)
         // A focus screen: the tab bar steps aside for the text and the keyboard.
         .toolbar(.hidden, for: .tabBar)

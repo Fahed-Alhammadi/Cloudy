@@ -12,6 +12,8 @@ import UIKit
 /// Each file waits in a folder of its own, `Application Support/BackgroundUploads/upload-<id>/`, beside `job.json`: what
 /// it is, for an app that iOS ended meanwhile. No folder means nobody wants the answer any more (cancelled, signed out).
 /// A file the user picked is there from the start (`keep`): whenever the app ends, the next start goes on with it.
+/// When the server ends the sign-in (the device was removed, the password reset) the picked files stay and wait: they go
+/// on once the same account is signed in again (`goOnWithKept`), and go when another one signs in.
 final class BackgroundUploads: NSObject, @unchecked Sendable {
     static let shared = BackgroundUploads()
 
@@ -23,13 +25,16 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
         var size: Int64
         /// Camera Backup: the file's key in the ledger.
         var photo: String?
-        /// Whose upload it is: never sent or noted for another account.
+        /// Whose upload it is: never sent or noted for another account. "" while the signed-in account's id is not known
+        /// yet, `noOwner` when that sign-in ended before it was.
         var server: String
         var user: String
         /// How often it ended without an answer from the server.
         var tries = 0
         /// iOS was given it (nil: so far only the app itself is sending it).
         var handed: Bool?
+        /// The server's upload while the app sends it in chunks: it goes on there.
+        var upload: UploadSession?
     }
 
     enum Result {
@@ -69,6 +74,8 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
     private var flushSoon: Task<Void, Never>?
     /// iOS woke the app for this session and waits to hear that it is done.
     private var wokenFor: (() -> Void)?
+    /// The last account's requests are being stopped: the next one's begin after that.
+    private var ending: Task<Void, Never>?
 
     // MARK: - Files on disk
 
@@ -86,6 +93,44 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
     }
     static func file(_ id: UUID) -> URL { folder(id).appendingPathComponent("file", isDirectory: false) }
     private static func note(_ id: UUID) -> URL { folder(id).appendingPathComponent("job.json", isDirectory: false) }
+
+    private static func read(_ id: UUID) -> Job? {
+        (try? Data(contentsOf: note(id))).flatMap { try? JSONDecoder().decode(Job.self, from: $0) }
+    }
+
+    /// Every folder here, with its note when it can be read.
+    private static func all() -> [(id: UUID, job: Job?)] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            .compactMap { UUID(uuidString: String($0.dropFirst("upload-".count))) }.map { ($0, read($0)) }
+    }
+
+    /// The server has begun an upload for this file.
+    static func began(_ id: UUID, _ upload: UploadSession) {
+        guard var job = read(id) else { return }
+        job.upload = upload
+        try? JSONEncoder().encode(job).write(to: note(id), options: .atomic)
+    }
+
+    /// How many picked files wait here.
+    static var count: Int { all().filter { $0.job != nil && $0.job?.photo == nil }.count }
+
+    static func owner(_ id: UUID) -> String? { read(id)?.user }
+
+    private static func give(_ id: UUID, to user: String) {
+        guard var job = read(id) else { return }
+        job.user = user
+        try? JSONEncoder().encode(job).write(to: note(id), options: .atomic)
+    }
+
+    /// The id of the account that is signed in became known: what was picked before that is its own.
+    static func claim(for user: String, at server: String) {
+        for (id, job) in all() where job.map({ $0.user.isEmpty && oneServer($0.server, server) }) ?? false { give(id, to: user) }
+    }
+
+    /// Files of any other account than this one go, with their notes. Not those whose owner nobody knows: it may be this one.
+    static func forget(exceptOf user: String, at server: String) {
+        for (id, job) in all() where job.map({ $0.user != user && $0.user != noOwner || !oneServer($0.server, server) }) ?? true { remove(id) }
+    }
 
     private static func waiting(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: note(id).path) }
     private static func remove(_ id: UUID) { try? FileManager.default.removeItem(at: folder(id)) }
@@ -145,14 +190,16 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
     }
 
     private static func job(_ task: URLSessionTask) -> Job? {
-        task.taskDescription.flatMap { try? JSONDecoder().decode(Job.self, from: Data($0.utf8)) }
+        guard var job = task.taskDescription.flatMap({ try? JSONDecoder().decode(Job.self, from: Data($0.utf8)) }) else { return nil }
+        if job.user.isEmpty { job.user = owner(job.id) ?? "" } // known since
+        return job
     }
 
     /// A file's request again, with the sign-in as it is now. Nil when it is another account's, or signed out.
     @MainActor
     private func request(_ job: Job) -> URLRequest? {
         let s = Session.shared
-        guard let token = API.shared.token, s.user?.id == job.user, sameServer(s.server) == job.server else { return nil }
+        guard let token = API.shared.token, s.user?.id == job.user, oneServer(s.server, job.server) else { return nil }
         return BackupPlan.destination(server: s.server, token: token, folder: job.parentId, name: job.name, alt: nil, wifiOnly: false)
     }
 
@@ -168,37 +215,50 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
         return Set(sending).union(noted)
     }
 
-    /// The app started: the files iOS still has show up in Transfers again. Those it lost, and those the app was still
-    /// sending itself when it ended, are given to iOS (or go the app's own way when iOS can't send them to this server).
-    /// (Sent twice they are stored once.)
+    /// The app started: the files iOS still has show up in Transfers again, and what is left of the last run goes on.
     @MainActor
     func start() {
         _ = session // from here on iOS delivers what happened while the app was gone
         Task { @MainActor in
             let live = await session.allTasks.compactMap(Self.job)
-            for job in live where job.photo == nil && Self.waiting(job.id) { Uploads.shared.adopt(job) }
+            let waits = Session.shared.waitingForKeychain
+            for job in live where job.photo == nil && Self.waiting(job.id) && (waits || request(job) != nil) { Uploads.shared.adopt(job) }
             // Before the iPhone's first unlock nobody knows whose files these are: they stay as they are.
-            guard !Session.shared.waitingForKeychain else { return }
+            guard !waits else { return }
             let known = Set(live.map(\.id))
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: Self.directory.path)) ?? [] {
-                guard let id = UUID(uuidString: String(name.dropFirst("upload-".count))), !known.contains(id),
-                      !Uploads.shared.has(id) else { continue }
-                guard let data = try? Data(contentsOf: Self.note(id)), let job = try? JSONDecoder().decode(Job.self, from: data),
-                      job.photo == nil, FileManager.default.fileExists(atPath: Self.file(id).path), request(job) != nil else {
-                    // A photo is in the library still, and another account's file goes.
-                    Self.remove(id)
-                    continue
-                }
-                goOn(job)
-            }
+            // A photo is in the library still.
+            for (id, job) in Self.all() where !known.contains(id) && (job == nil || job?.photo != nil) { Self.remove(id) }
+            await goOnWithKept()
             Backup.shared.backgroundChanged()
         }
     }
 
+    /// The kept files of the account that is signed in now go on: those iOS lost, those the app was still sending itself
+    /// when it ended, and those that waited for this account to sign in again. By iOS, or the app's own way when iOS can't
+    /// send them to this server. (Sent twice they are stored once.)
+    @MainActor
+    func goOnWithKept() async {
+        await ending?.value
+        let known = Set(await session.allTasks.compactMap(Self.job).map(\.id))
+        for (id, job) in Self.all() where !known.contains(id) && !Uploads.shared.has(id) {
+            guard var job, job.photo == nil else { continue }
+            if job.user == noOwner, let user = Session.shared.user?.id, oneServer(job.server, Session.shared.server),
+               await API.shared.owns(user, folder: job.parentId) {
+                Self.give(id, to: user)
+                job.user = user
+            }
+            guard request(job) != nil else { continue }
+            guard FileManager.default.fileExists(atPath: Self.file(id).path) else { Self.remove(id); continue }
+            job.tries = 0
+            goOn(job)
+        }
+    }
+
     /// Sends a kept file (`keep`) that may be on the server already: by iOS, else by the app itself.
+    /// One the server has begun to receive in chunks goes on there: begun anew beside it, it could be stored twice.
     @MainActor
     func goOn(_ job: Job) {
-        guard Session.shared.user?.uploadFile == true, Self.takes(size: job.size, server: job.server), let request = request(job) else {
+        guard job.upload == nil, Session.shared.user?.uploadFile == true, Self.takes(size: job.size, server: job.server), let request = request(job) else {
             return Uploads.shared.resume(job)
         }
         Uploads.shared.adopt(job)
@@ -249,15 +309,23 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Signed out: nothing goes on, and no copy stays.
+    /// Signed out: nothing goes on. No copy stays either, unless the server ended the sign-in (`keeping`): then what the
+    /// user picked waits for the same account (`user`; nil: not known).
     @MainActor
-    func signedOut() {
+    func signedOut(keeping: Bool = false, user: String? = nil) {
         flushSoon?.cancel()
         photos = []
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: Self.directory.path)) ?? [] {
-            try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(name))
+        for (id, job) in Self.all() {
+            if !keeping || job == nil || job?.photo != nil { Self.remove(id) } else if job?.user == "" { Self.give(id, to: user ?? noOwner) }
         }
-        session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+        let before = ending
+        ending = Task { @MainActor in
+            await before?.value
+            for task in await session.allTasks {
+                task.taskDescription = nil // nobody's any more: how it ends says nothing about the file that waits
+                task.cancel()
+            }
+        }
     }
 
     // MARK: - Answers
@@ -281,6 +349,11 @@ final class BackgroundUploads: NSObject, @unchecked Sendable {
     @MainActor
     private func ended(_ job: Job, _ result: Result) {
         guard Self.waiting(job.id) else { return } // cancelled or signed out
+        guard job.photo != nil || Session.shared.waitingForKeychain || request(job) != nil else {
+            // It waits for its account to sign in again; what the server has is through.
+            if case .stored = result { Self.remove(job.id) }
+            return
+        }
         if case .tooLarge = result {
             var known = UserDefaults.standard.dictionary(forKey: Self.limitKey) ?? [:]
             known[job.server] = NSNumber(value: min(job.size, Self.limit(job.server)))
@@ -374,7 +447,9 @@ extension BackgroundUploads: URLSessionDataDelegate {
         DispatchQueue.main.async { self.allDelivered() }
     }
 
-    /// The device token goes to the server's own address only, as for every request: a redirect elsewhere is not followed.
+    /// iOS asks this only for sessions that are not background sessions: here it follows every redirect by itself (tried on
+    /// iOS 27). It leaves the device token out then, but the file goes along. The app's own requests follow none (`API`),
+    /// so nobody can sign in at an address that redirects.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(request.url?.host == task.originalRequest?.url?.host ? request : nil)

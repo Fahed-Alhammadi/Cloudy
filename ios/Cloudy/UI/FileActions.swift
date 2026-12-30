@@ -453,7 +453,7 @@ private struct FileActionsModifier: ViewModifier {
                         }
                         .padding([.horizontal, .top], 24).padding(.bottom, 12)
                         .frame(maxWidth: 280)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .background(Theme.cell, in: RoundedRectangle(cornerRadius: CloudyRadius.panel, style: .continuous))
                         .shadow(color: .black.opacity(0.12), radius: 20, y: 8)
                         .transition(.motion(.scale(scale: 0.9).combined(with: .opacity)))
                     }
@@ -585,12 +585,7 @@ private struct SelectionBar: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Theme.cell)
-                .shadow(color: .black.opacity(0.10), radius: 16, y: 4)
-        }
-        .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Theme.separator.opacity(0.6), lineWidth: 0.5) }
+        .floatingBar(radius: 28)
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // five buttons side by side; VoiceOver reads their names anyway
@@ -640,7 +635,7 @@ struct ActionsButton: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(circle ? Theme.text : Theme.textMuted)
                 .frame(width: circle ? 30 : 44, height: circle ? 30 : 44)
-                .background { if circle { Circle().fill(.regularMaterial) } }
+                .background { if circle { Circle().fill(CloudyColor.panelSolid) } }
                 .frame(width: 44, height: 44) // 44 pt touch target (HIG), also around the small grid circle
                 .contentShape(Rectangle())
         }
@@ -663,6 +658,7 @@ struct FileRow: View {
     var recentList = false
 
     var body: some View {
+        let ticked = actions.selecting && actions.selection.contains(node.id)
         Group {
             if actions.selecting {
                 // Multi-select: the List (in edit mode) handles the tap and draws the checkmark.
@@ -692,6 +688,7 @@ struct FileRow: View {
                 }
             }
         }
+        .cloudyRows(selected: ticked)
         .contextMenu { if !actions.selecting { actions.menu(for: node, recent: recentList) } }
         .swipeActions(edge: .trailing) {
             if actions.selecting {
@@ -735,7 +732,7 @@ struct FileTile: View {
         let tile = VStack(spacing: 8) {
             art(isSelected: isSelected)
             VStack(spacing: 2) {
-                (Text(node.name)
+                (Text(shownName(node.name))
                  + (node.isFavorite ? Text(verbatim: " ") + Text(Image(systemName: "star.fill")).foregroundStyle(TypeColor.favorite) : Text(verbatim: ""))
                  + (Offline.shared.isPinned(node.id) ? Text(verbatim: " ") + Text(Image(systemName: "arrow.down.circle.fill")).foregroundStyle(Color.accentColor) : Text(verbatim: "")))
                     .font(.subheadline.weight(.semibold))
@@ -753,7 +750,7 @@ struct FileTile: View {
         .padding(.vertical, 10)
         .background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(isSelected ? CloudyColor.selected : Color.clear)
+                .fill(isSelected ? CloudyColor.selection : Color.clear)
         }
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         Group {
@@ -771,7 +768,7 @@ struct FileTile: View {
         .buttonStyle(.plain)
         .contextMenu { if !actions.selecting { actions.menu(for: node) } }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: [node.name, detail].filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: [shownName(node.name), detail].filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(Text(verbatim: [node.isFavorite ? String(localized: "Favorite") : nil,
                                             node.sharedByMe ? String(localized: "Shared") : nil,
                                             Offline.shared.isPinned(node.id) ? String(localized: "Available offline") : nil]

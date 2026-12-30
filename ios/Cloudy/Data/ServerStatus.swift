@@ -40,7 +40,7 @@ final class ServerStatus {
         do {
             let me = try await API.shared.me()
             guard API.shared.token == token else { return }
-            Session.shared.update(me)
+            Session.shared.update(me, told: true)
             reached()
             version = (try? await API.shared.serverStatus()) ?? version
         } catch is CancellationError {

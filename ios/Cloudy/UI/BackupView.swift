@@ -27,7 +27,7 @@ struct BackupView: View {
                     .disabled(requesting)
             } footer: {
                 // Without access to the photos nothing is uploaded: the card below says what is needed.
-                if !needsAccess { Text(explanation) }
+                if !needsAccess { Text(explanation).foregroundStyle(Theme.textMuted) }
             }
             .cloudyRows()
             if needsAccess {
@@ -53,7 +53,7 @@ struct BackupView: View {
                 .cloudyRows()
             }
             // Always there too: "Back Up Now" waits, dimmed, for the switch.
-            Section("Status") {
+            Section(titled: "Status") {
                 if on { status(settings) }
                 Button("Back Up Now") { backup.run(asked: true) }
                     .disabled(!on || backup.running)
@@ -62,7 +62,7 @@ struct BackupView: View {
             }
             .cloudyRows()
             // Always shown; they can be changed while backup is on, and are dimmed while it is off.
-            Section("Options") {
+            Section(titled: "Options") {
                 Toggle("Only on Wi-Fi", isOn: Binding(get: { settings.wifiOnly }, set: backup.setWifiOnly))
                     .tint(Color.solidAccent)
                 Toggle("Include Videos", isOn: Binding(get: { settings.includeVideos }, set: backup.setIncludeVideos))
@@ -71,7 +71,7 @@ struct BackupView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Upload Location").foregroundStyle(Theme.text)
-                            Text(verbatim: settings.folderName).font(.subheadline).foregroundStyle(Theme.textMuted)
+                            Text(verbatim: shownName(settings.folderName)).font(.subheadline).foregroundStyle(Theme.textMuted)
                         }
                         Spacer()
                         Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Theme.textSubtle)

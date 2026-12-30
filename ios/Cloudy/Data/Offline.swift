@@ -9,7 +9,7 @@ import UIKit
 /// `{error}`). Then, and only then, the app falls back to what it keeps offline.
 func serverUnreachable(_ error: Error) -> Bool {
     if let e = error as? URLError { return e.code != .cancelled }
-    if let e = error as? APIError { return (502...504).contains(e.status) || (e.status >= 400 && !e.said) }
+    if let e = error as? APIError { return (502...504).contains(e.status) || (e.status >= 200 && !e.said) }
     return error is DecodingError
 }
 
@@ -703,6 +703,18 @@ func sameServer(_ address: String) -> String {
     parts.scheme = parts.scheme?.lowercased()
     parts.host = host.lowercased()
     return parts.string ?? plain
+}
+
+/// Whether two addresses are one server for the uploads that wait for it: however it was typed, also with its default
+/// port written out, and also after a change from http to https.
+func oneServer(_ a: String, _ b: String) -> Bool {
+    func place(_ address: String) -> String {
+        let plain = sameServer(address)
+        guard var parts = URLComponents(string: plain), let scheme = parts.scheme, parts.host != nil else { return plain }
+        if parts.port == (scheme == "http" ? 80 : 443) { parts.port = nil }
+        return String((parts.string ?? plain).dropFirst(scheme.count))
+    }
+    return place(a) == place(b)
 }
 
 /// A little more running time from iOS when the app leaves the screen while some work is under way; ended once, when

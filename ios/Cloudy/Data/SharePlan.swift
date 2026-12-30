@@ -1,5 +1,9 @@
 import Foundation
 
+/// The owner of an upload whose sign-in ended before anybody knew the account's id (no user name can be this). It is
+/// neither deleted nor sent for whoever signs in, except into that person's own folder: only they could have chosen it.
+let noOwner = "?"
+
 /// What "Share to Cloudy" still has to upload, beside its copies of the files in a folder that the app can read too
 /// (App Group). iOS ends the share sheet when it likes once the user has left it; the app then goes on from here
 /// (`ShareLeftovers`). Written when the user taps Upload, gone when the sheet is done or cancelled.
@@ -23,6 +27,8 @@ struct SharePlan: Codable, Equatable {
     }
 
     var server: String
+    /// Whose upload it is. Nil: written before this was noted, so the account's that is signed in now.
+    var user: String?
     /// The chosen folder on the server.
     var target: Int64
     var folders: [Folder]
@@ -40,6 +46,9 @@ struct SharePlan: Codable, Equatable {
         return dir
     }()
 
+    /// The signed-in user's id, for the sheet (`Session`).
+    static let userKey = "userId"
+
     private static func note(_ dir: URL) -> URL { dir.appendingPathComponent(".cloudy-share-plan-7c1e.json") }
 
     static func read(_ dir: URL) -> SharePlan? {
@@ -53,7 +62,7 @@ struct SharePlan: Codable, Equatable {
     /// A sheet that is alive says so every few seconds; one that iOS stopped or ended does not.
     static let beat: TimeInterval = 3
     static let silence: TimeInterval = 15
-    static func alive(_ dir: URL) { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: note(dir).path) }
+    static func alive(_ dir: URL, at: Date = Date()) { try? FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: note(dir).path) }
     static func lastSign(_ dir: URL) -> Date {
         let fm = FileManager.default
         let at = { (path: String) in (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date }
@@ -61,7 +70,18 @@ struct SharePlan: Codable, Equatable {
     }
 }
 
+extension APIError {
+    /// "Share to Cloudy": a refusal that concerns this one file only (its name, its type, its size), so the others still go. Only in the
+    /// server's own words; "too large" also from a proxy in front of it, which means just that.
+    var refusesOneFile: Bool { status == 413 || said && [400, 409, 415, 422].contains(status) }
+    /// Sign-in, permission and a full server: the same for every file, so the whole upload stops.
+    var refusesAll: Bool { said && [401, 403, 507].contains(status) }
+}
+
 extension API {
+    /// Whether a folder is the user's own (not one shared with them).
+    func owns(_ user: String, folder: Int64) async -> Bool { (try? await node(folder))?.node.owner == user }
+
     /// The folder on the server for a shared folder: at the top (`inside` false) under its own name, or "Name (2)",
     /// "(3)"… when that name is taken (nothing is mixed into a folder that already exists). Inside a folder made here a
     /// name can only be taken when an earlier try made it and its answer was lost: that folder is used. `asked`: the name
@@ -70,7 +90,7 @@ extension API {
         if inside {
             do {
                 return try await mkdir(parent, name).id
-            } catch let e as APIError where e.status == 409 {
+            } catch let e as APIError where e.said && e.status == 409 {
                 let listing = try await node(parent)
                 if let same = listing.children?.first(where: { $0.isDir && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
                     return same.id
@@ -87,13 +107,13 @@ extension API {
                 let id = try await mkdir(parent, candidate).id
                 asking(nil)
                 return id
-            } catch let e as APIError where e.status == 409 && n < 1000 {
+            } catch let e as APIError where e.said && e.status == 409 && n < 1000 {
                 if asked == candidate, let id = try await emptyFolder(named: candidate, in: parent) {
                     asking(nil)
                     return id
                 }
                 n += 1
-            } catch let e as APIError where e.status < 500 && e.status != 0 {
+            } catch let e as APIError where e.said && e.status < 500 {
                 asking(nil)
                 throw e
             }

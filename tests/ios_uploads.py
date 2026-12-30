@@ -4,7 +4,7 @@
   tests/ios_uploads.py <simulator id> <Cloudy.app, signed to run locally> <server url> <admin> <password> [picture folder]
 
 The app gets its server through a slow proxy, starts uploading and leaves the screen after a few seconds: iOS must go on
-by itself. Then the same with photos, a share sheet that iOS ended, "Check Server Again", and a sign-out. Never point it at a real server."""
+by itself. Then the same with photos, a share sheet that iOS ended, "Check Server Again", and a sign-in that the server ends. Never point it at a real server."""
 import json, os, re, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 DEVICE, APP, BASE, ADMIN, PW = sys.argv[1:6]
@@ -233,15 +233,53 @@ else:
     print('  skipped: this simulator does not give photo access from the command line')
     log(60)
 
-print('== signing out')
-rate[0] = 100
-launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:2x3000000', CLOUDY_UPLOAD_NAME='out')
-started('out', 2); time.sleep(1); leave()
-check('iOS has the files', until(20, lambda: len(copies()) == 2), copies())
-api('POST', '/api/auth/revoke')
-back()
-check('no copy stays after signing out', until(15, lambda: not kept() and not os.listdir(os.path.join(group, 'Shares'))), kept())
-shot('4-signed-out')
+def sign_in(user=ADMIN, password=PW):
+    global token
+    token = None
+    token = api('POST', '/api/auth/token', {'user': user, 'password': password, 'deviceName': 'Upload test'})['token']
+
+
+def ended_by_server(name):
+    """Two files wait when the server ends the sign-in (the device was removed)."""
+    rate[0] = 100
+    launch(CLOUDY_TAB='1', CLOUDY_UPLOAD_TEST='single:2x3000000', CLOUDY_UPLOAD_NAME=name)
+    started(name, 2); time.sleep(1); leave()
+    check('iOS has the files', until(20, lambda: len(copies()) == 2), copies())
+    api('POST', '/api/auth/revoke')
+    back()
+
+
+shares = lambda: os.listdir(os.path.join(group, 'Shares'))
+named = lambda name: sorted(n for n in files(root) if n.startswith(name))
+print('== the server ends the sign-in while uploads wait')
+simctl('terminate', DEVICE, 'io.cloudy.app', quiet=True)
+ended_by_server('out')
+leftover('kept', here, 0)  # a share sheet that iOS ends just now
+time.sleep(6); shot('4-signed-out')
+sign_in(); rate[0] = 1500; time.sleep(8)
+check('the files wait on the iPhone, and nothing is sent', len(kept()) == 2 and len(shares()) == 1 and not named('out') + named('kept'), (kept(), shares(), sorted(files(root))))
+launch()
+check('signed in again they arrive', until(90, lambda: len(named('out')) == 2 and not kept()), (named('out'), kept()))
+check('and what the share sheet had left', until(40, lambda: named('kept') and trip('kept') == [300_000] and not shares()), (sorted(files(root)), shares()))
+time.sleep(5)
+check('each once, with its size', named('out') == ['out1.bin', 'out2.bin'] and named('kept') == ['kept.bin'] and all(files(root)[n]['size'] == 3_000_000 for n in named('out')), sorted(files(root)))
+
+print('== another person signs in')
+login = urllib.request.Request(BASE + '/api/login', data=json.dumps({'user': ADMIN, 'password': PW}).encode(), headers={'X-Cloudy-Request': '1', 'Content-Type': 'application/json'})
+cookie = urllib.request.urlopen(login, timeout=20).headers['Set-Cookie'].split(';')[0]
+other = f'other{int(time.time())}'
+urllib.request.urlopen(urllib.request.Request(BASE + '/api/admin/users', data=json.dumps({'id': other, 'password': PW + other, 'displayName': 'Other'}).encode(),
+                                              headers={'X-Cloudy-Request': '1', 'Content-Type': 'application/json', 'Cookie': cookie}), timeout=20)
+ended_by_server('mine')
+time.sleep(6)
+check('the files wait', len(kept()) == 2, kept())
+sign_in(other, PW + other); rate[0] = 1500
+launch(CLOUDY_SCRIPT='4:route:transfers')
+check('nothing of them stays', until(20, lambda: not kept() and not shares()), (kept(), shares()))
+time.sleep(5); shot('5-another-person')
+check('nor is any sent to them', not files(api('GET', '/api/me')['rootId']))
+sign_in()
+check('or to the first one', not named('mine'), named('mine'))
 simctl('uninstall', DEVICE, 'io.cloudy.app')
 print('FAILED' if failed else 'passed')
 sys.exit(1 if failed else 0)

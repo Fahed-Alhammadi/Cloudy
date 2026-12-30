@@ -43,8 +43,23 @@ final class API: @unchecked Sendable {
         c.waitsForConnectivity = false
         c.httpCookieStorage = nil // bearer only: never pick up a web session cookie
         c.urlCache = nil
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
     }()
+
+    /// Cloudy itself never redirects. Followed, a 307 or 308 sent the password on to whatever address it named.
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    /// The largest piece of an upload sent at once, whatever the server asks for: the app holds each in memory.
+    private static let maxChunk = 64 << 20
+    /// The server's own answer (`said`), so not one that passes by itself.
+    private static var nonsense: APIError {
+        APIError(status: 500, message: String(localized: "The server's answer to this upload makes no sense"), said: true)
+    }
 
     private let decoder = JSONDecoder()
 
@@ -65,20 +80,51 @@ final class API: @unchecked Sendable {
     }
 
     /// Checks the status and turns `{error}` bodies into `APIError`.
-    private func check(_ data: Data, _ res: URLResponse, path: String) throws {
+    private func check(_ data: Data, _ res: URLResponse, of request: URLRequest) throws {
         guard let http = res as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
-            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            let said = body?["error"] is String
+            let e = Self.refusal(http, data)
             // Signed out only on the server's own word: a 401 from whatever else answers at this address (the app
             // opened on another network) used to sign the user out, with no way back in until the server was reachable.
-            if http.statusCode == 401 && said && !path.hasPrefix("/api/auth/") {
-                let cb = onUnauthorized
-                DispatchQueue.main.async { cb() }
+            // And only the sign-in that was refused: a late answer to a request sent before signing out and in again
+            // must not end the new one.
+            if e.status == 401 && e.said && request.url?.path.hasPrefix("/api/auth/") != true,
+               let sent = request.value(forHTTPHeaderField: "Authorization") {
+                DispatchQueue.main.async { [self] in if let token, sent == "Bearer \(token)" { onUnauthorized() } }
             }
-            let msg = body?["error"] as? String ?? "HTTP \(http.statusCode)"
-            throw APIError(status: http.statusCode, message: msg, twoFactor: body?["twoFactor"] as? Bool ?? false, said: said)
+            throw e
         }
+        if Self.isStrange(http, data, request) { throw Self.stranger(http) }
+    }
+
+    /// A success that is not Cloudy's (a Wi-Fi sign-in page): it answers in JSON, or with nothing (204). Only a file, a
+    /// picture or a preview can be anything.
+    private static func isStrange(_ http: HTTPURLResponse, _ data: Data, _ request: URLRequest) -> Bool {
+        if http.statusCode == 204 { return false }
+        if isPage(http) { return true }
+        let path = request.url?.path ?? ""
+        if request.httpMethod == "GET", ["/download", "/thumb", "/avatar"].contains(where: path.hasSuffix) { return false }
+        return ![UInt8(ascii: "{"), UInt8(ascii: "[")].contains(data.first { $0 > 0x20 && $0 < 0x80 } ?? 0)
+    }
+    /// A web page that is not a file of the user's: Cloudy names the file it sends (servers before 2.0 with its own type).
+    private static func isPage(_ http: HTTPURLResponse) -> Bool {
+        http.mimeType == "text/html" && http.value(forHTTPHeaderField: "Content-Disposition") == nil
+    }
+    private static func stranger(_ http: HTTPURLResponse) -> APIError {
+        APIError(status: http.statusCode, message: String(localized: "The answer did not come from a Cloudy server"))
+    }
+
+    /// An answer that is not a success: the server's own refusal, or something else's (`APIError.said`).
+    private static func refusal(_ http: HTTPURLResponse, _ data: Data) -> APIError {
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let said = body?["error"] as? String
+        var message = said ?? "HTTP \(http.statusCode)"
+        if said == nil, (300..<400).contains(http.statusCode), let there = http.value(forHTTPHeaderField: "Location"),
+           let to = URL(string: there, relativeTo: http.url)?.absoluteURL, let scheme = to.scheme, let host = to.host {
+            let address = "\(scheme)://\(host.contains(":") ? "[\(host)]" : host)" + (to.port.map { ":\($0)" } ?? "")
+            message = String(localized: "This address redirects to \(address). If that is your Cloudy server, sign in with that address.")
+        }
+        return APIError(status: http.statusCode, message: message, twoFactor: body?["twoFactor"] as? Bool ?? false, said: said != nil)
     }
 
     #if DEBUG
@@ -101,7 +147,7 @@ final class API: @unchecked Sendable {
         if Self.debugOffline { throw URLError(.notConnectedToInternet) }
         #endif
         let (data, res) = try await http.data(for: req)
-        try check(data, res, path: path)
+        try check(data, res, of: req)
         return data
     }
 
@@ -288,6 +334,10 @@ final class API: @unchecked Sendable {
             try? FileManager.default.removeItem(at: tmp)
             throw APIError(status: h.statusCode, message: String(localized: "Download failed (HTTP \(h.statusCode))"), said: body?["error"] is String)
         }
+        if let h = res as? HTTPURLResponse, Self.isPage(h) {
+            try? FileManager.default.removeItem(at: tmp)
+            throw Self.stranger(h)
+        }
         let fm = FileManager.default
         try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? fm.removeItem(at: dest)
@@ -299,7 +349,7 @@ final class API: @unchecked Sendable {
     /// status: 200 says the server already had the file, 201 that it stored it.
     func sendFile(_ request: URLRequest, file: URL) async throws -> (data: Data, status: Int) {
         let (data, res) = try await http.upload(for: request, fromFile: file)
-        try check(data, res, path: request.url?.path ?? "")
+        try check(data, res, of: request)
         return (data, (res as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
@@ -317,21 +367,44 @@ final class API: @unchecked Sendable {
 
     /// `upload`, answering the stored file's id and the name it got ("name (2).ext" when `keepBoth` found the name
     /// taken); nil when the answer to the last chunk was lost but the file is stored.
-    func uploadNode(_ parentId: Int64, name: String, file: URL, keepBoth: Bool = false,
+    /// `started`: an upload of this file that the server may still know (from before the app ended or the sign-in was
+    /// lost): it goes on where it was. `maybeThere`: the file may have arrived already, so its folder is looked through
+    /// first and it is not stored twice. `began`: told the server's upload as soon as there is one.
+    func uploadNode(_ parentId: Int64, name: String, file: URL, keepBoth: Bool = false, started: UploadSession? = nil,
+                    maybeThere: Bool = false, began: ((UploadSession) -> Void)? = nil,
                     progress: @escaping (Int64, Int64) -> Void) async throws -> UploadedNode? {
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-        var body: [String: Any?] = ["parentId": parentId, "name": name, "size": size]
-        if keepBoth { body["onConflict"] = "rename" }
-        let s: UploadSession = try decode(await sendJSON("POST", "/api/uploads", body))
+        var going: (session: UploadSession, received: Int64)?
+        if let started {
+            do {
+                let st: UploadStatus = try await get("/api/uploads/\(started.id)")
+                if (0...size).contains(st.received) { going = (started, st.received) }
+            } catch let e as APIError where e.status == 404 && e.said {
+                // Stored, or forgotten: the folder tells.
+            }
+        }
+        if going == nil, started != nil || maybeThere, let there = try await stored(parentId, name: name, file: file, size: size) {
+            progress(size, size)
+            return there
+        }
+        let s: UploadSession
+        if let going { s = going.session } else {
+            var body: [String: Any?] = ["parentId": parentId, "name": name, "size": size]
+            if keepBoth { body["onConflict"] = "rename" }
+            s = try decode(await sendJSON("POST", "/api/uploads", body))
+            began?(s)
+        }
         do {
+            guard s.chunkSize > 0 else { throw Self.nonsense }
+            let chunkSize = min(s.chunkSize, Self.maxChunk)
             let fh = try FileHandle(forReadingFrom: file)
             defer { try? fh.close() }
-            var offset: Int64 = 0
+            var offset: Int64 = going?.received ?? 0
             var failures = 0
             while true {
                 try Task.checkCancellation()
                 try fh.seek(toOffset: UInt64(offset))
-                let chunk: Chunk = chunksFromFile ? try Chunk(copying: fh, max: s.chunkSize) : .memory(try fh.read(upToCount: s.chunkSize) ?? Data())
+                let chunk: Chunk = chunksFromFile ? try Chunk(copying: fh, max: chunkSize) : .memory(try fh.read(upToCount: chunkSize) ?? Data())
                 defer { chunk.discard() }
                 let result: ChunkResult
                 do {
@@ -344,9 +417,10 @@ final class API: @unchecked Sendable {
                     // Continue from what the server actually has (the lost response may have been a success).
                     do {
                         let st: UploadStatus = try await get("/api/uploads/\(s.id)")
-                        offset = st.received
-                    } catch let e as APIError where e.status == 404 && offset + chunk.count == size {
-                        // The last chunk went through: the server finished the file and removed the upload.
+                        if (0...size).contains(st.received) { offset = st.received }
+                    } catch let e as APIError where e.status == 404 && e.said && offset + chunk.count == size {
+                        // The last chunk went through: the server finished the file and removed the upload. (Not on a 404
+                        // of whatever else answers at this address: the file would count as stored, and its copy go.)
                         progress(size, size)
                         return nil
                     } catch {
@@ -354,6 +428,8 @@ final class API: @unchecked Sendable {
                     }
                     continue
                 }
+                // It took the piece but has no more than before: the same would go out for ever.
+                guard result.done || chunk.isEmpty || result.received > offset else { throw Self.nonsense }
                 offset = result.received
                 progress(offset, size)
                 if result.done, let node = result.node { return node }
@@ -366,6 +442,32 @@ final class API: @unchecked Sendable {
             throw error
         }
     }
+
+    /// This very file (name and content) when its folder has it already.
+    private func stored(_ parentId: Int64, name: String, file: URL, size: Int64) async throws -> UploadedNode? {
+        let children = try await node(parentId).children ?? []
+        guard children.contains(where: { !$0.isDir && $0.size == size }) else { return nil }
+        let hash = try await Task.detached(priority: .utility) { try Self.sha256(file) }.value
+        // The server may still be working out the checksum of a file that has just arrived: looked again for a moment.
+        for _ in 0..<3 {
+            guard let found = await batchArrived([BatchFile(parentId: parentId, name: name, file: file)], sizes: [size], hashes: [hash]) else {
+                throw URLError(.networkConnectionLost)
+            }
+            if let id = found[0] { return UploadedNode(id: id, name: name) }
+        }
+        return nil
+    }
+
+    private static func sha256(_ file: URL) throws -> String {
+        let fh = try FileHandle(forReadingFrom: file)
+        defer { try? fh.close() }
+        var hash = SHA256()
+        while let piece = try autoreleasepool(invoking: { try fh.read(upToCount: 1 << 20) }), !piece.isEmpty { hash.update(data: piece) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Lets the server drop an upload that goes another way now.
+    func dropUpload(_ id: String) { Task.detached { try? await API.shared.send("DELETE", "/api/uploads/\(id)") } }
 
     // MARK: many small files in one request (server 2.3+)
 
@@ -466,7 +568,7 @@ final class API: @unchecked Sendable {
         while true {
             do {
                 let (d, res) = try await http.upload(for: req, fromFile: body, delegate: SendProgress(progress, control))
-                try check(d, res, path: "/api/uploads/batch")
+                try check(d, res, of: req)
                 data = d
                 break
             } catch let e as APIError where e.status == 404 {
@@ -500,7 +602,7 @@ final class API: @unchecked Sendable {
             }
             let r = answer.results[i]
             if let node = r.node { return .stored(node) }
-            return .failed(APIError(status: r.status ?? 0, message: r.error ?? String(localized: "Upload failed")))
+            return .failed(APIError(status: r.status ?? 0, message: r.error ?? String(localized: "Upload failed"), said: r.error != nil))
         }
     }
 
@@ -620,7 +722,7 @@ final class API: @unchecked Sendable {
             req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
             req.setValue(String(offset), forHTTPHeaderField: "Upload-Offset")
             let (data, res) = try await http.upload(for: req, fromFile: url)
-            try check(data, res, path: path)
+            try check(data, res, of: req)
             return data
         }
     }
@@ -645,7 +747,15 @@ final class API: @unchecked Sendable {
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 70 // the server pings every 25 s
         let (bytes, res) = try await http.bytes(for: req)
-        if let h = res as? HTTPURLResponse, h.statusCode != 200 { throw APIError(status: h.statusCode, message: "HTTP \(h.statusCode)") }
+        if let h = res as? HTTPURLResponse, h.statusCode != 200 {
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count >= 4096 { break } // the server's own is small
+            }
+            throw Self.refusal(h, body)
+        }
+        if let h = res as? HTTPURLResponse, h.mimeType != "text/event-stream" { throw Self.stranger(h) }
         onOpen()
         var event = ""
         // `lines` skips blank lines, so each `data:` line (one JSON object) is dispatched on its own.

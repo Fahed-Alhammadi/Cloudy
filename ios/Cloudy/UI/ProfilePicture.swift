@@ -78,7 +78,7 @@ struct ProfilePicture: View {
                     .foregroundStyle(.white)
                     .frame(width: 20, height: 20)
                     .background(Circle().fill(Color.solidAccent))
-                    .overlay(Circle().stroke(Color(.secondarySystemGroupedBackground), lineWidth: 2))
+                    .overlay(Circle().stroke(CloudyColor.panelSolid, lineWidth: 2))
                     .offset(x: 2, y: 2)
             }
             .contentShape(Circle())
@@ -117,10 +117,11 @@ private struct PicturePreview: View {
                     .frame(width: 200, height: 200).clipShape(Circle())
                     .accessibilityLabel(Text("Preview of your new profile picture"))
                 Text("This is how other people see you in Cloudy.")
-                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.subheadline).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.sheet.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) }.disabled(saving) }
@@ -143,7 +144,7 @@ private struct PicturePreview: View {
 
 /// A failed save or removal as a message; 404 = a server from before profile pictures (1.20).
 private func pictureError(_ error: Error) -> String {
-    if let e = error as? APIError, e.status == 404 {
+    if let e = error as? APIError, e.said, e.status == 404 {
         return String(localized: "This server can’t store profile pictures yet. Ask its operator to update Cloudy.")
     }
     return errorText(error)

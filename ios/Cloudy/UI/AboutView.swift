@@ -24,7 +24,7 @@ struct AboutView: View {
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
-                Section("Support") {
+                Section(titled: "Support") {
                     Link(destination: helpURL) { AboutRow("Help and documentation", icon: "questionmark.circle", leaves: true) }
                     Link(destination: feedbackURL) { AboutRow("Send feedback", icon: "bubble.left", leaves: true) }
                     // No "Rate Cloudy" yet: its App Store page answers 404 until the first version is approved (App Review
@@ -32,7 +32,7 @@ struct AboutView: View {
                 }
                 .tint(.primary)
                 .cloudyRows()
-                Section("Project") {
+                Section(titled: "Project") {
                     Link(destination: websiteURL) { AboutRow("Official website", icon: "globe", leaves: true) }
                         .tint(.primary)
                     Link(destination: sourceURL) { AboutRow("Source code", icon: "chevron.left.forwardslash.chevron.right", leaves: true) }
@@ -45,7 +45,7 @@ struct AboutView: View {
                         .tint(.primary)
                     NavigationLink(value: Route.license) { AboutRow("Software license", detail: "MIT", icon: "doc.text") }
                 } header: {
-                    Text("Legal")
+                    Text("Legal").foregroundStyle(Theme.textMuted)
                 } footer: {
                     Text(verbatim: "© \(Calendar.current.component(.year, from: .now)) Fahed Alhammadi")
                         .font(.footnote)
@@ -184,7 +184,7 @@ private struct AboutRow: View {
             Spacer(minLength: 8)
             if let detail { Text(verbatim: detail).foregroundStyle(Theme.textMuted) }
             if leaves {
-                Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)).foregroundStyle(Theme.textSubtle)
                     .accessibilityHidden(true)
             }
         }
@@ -219,6 +219,8 @@ struct WhatsNewView: View {
                     .frame(maxWidth: readableWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
                     .padding(20)
+                    .glassPanel()
+                    .padding(16)
                     .textSelection(.enabled)
                 }
             }
@@ -269,6 +271,8 @@ struct LicenseView: View {
             .frame(maxWidth: readableWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(20)
+            .glassPanel()
+            .padding(16)
             .textSelection(.enabled)
         }
         .groupedBackground()

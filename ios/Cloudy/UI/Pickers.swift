@@ -65,6 +65,7 @@ struct FolderPicker: View {
                 ToolbarItem(placement: .principal) { Text(title).font(.headline) }
             }
         }
+        .solidSurface()
     }
 }
 
@@ -86,7 +87,7 @@ private struct PickerFolder: View {
                         HStack(spacing: 12) {
                             TypeTile(node: f, size: 32)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(f.name).lineLimit(2)
+                                Text(shownName(f.name)).lineLimit(2)
                                 if itself { Text("Selected, so it can't be the destination").font(.footnote).foregroundStyle(Theme.textMuted) }
                             }
                         }
@@ -94,8 +95,9 @@ private struct PickerFolder: View {
                     .disabled(itself)
                 }
             } footer: {
-                if folders != nil { Text("Only your own folders are listed here, not those shared with you.") }
+                if folders != nil { Text("Only your own folders are listed here, not those shared with you.").foregroundStyle(Theme.textMuted) }
             }
+            .cloudyRows()
         }
         .overlay {
             if let error { ErrorState(message: error) { Task { await load() } } }
@@ -105,12 +107,12 @@ private struct PickerFolder: View {
             }
         }
         .groupedBackground()
-        .navigationTitle(name)
+        .navigationTitle(shownName(name))
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             Button { onPick(id) } label: { Text(action).bold().frame(maxWidth: .infinity) }
                 .primaryButton().padding()
-                .background(.bar)
+                .background(Theme.sheet)
         }
         .task { await load() }
     }

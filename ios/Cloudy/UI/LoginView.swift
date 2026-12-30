@@ -22,6 +22,8 @@ struct LoginView: View {
     @State private var askingReset = false
     /// Counts sign-in attempts, so a late answer to "Forgot Password?" knows it was overtaken.
     @State private var attempts = 0
+    /// Files that could not be sent before the server ended the sign-in (how many, never which).
+    @State private var waiting = 0
     @FocusState private var focus: Field?
 
     private enum Field { case server, user, password, code }
@@ -33,6 +35,17 @@ struct LoginView: View {
                     BrandHeader(compact: heightClass == .compact)
                 }
                 .cloudyRows()
+                if waiting > 0 {
+                    Section {
+                        Label {
+                            Text(waiting == 1 ? "1 file is waiting to upload. It goes on after you sign in."
+                                 : "\(waiting) files are waiting to upload. They go on after you sign in.").foregroundStyle(Theme.text)
+                        } icon: {
+                            Image(systemName: "arrow.up.circle").foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .cloudyRows()
+                }
                 // Board 01: a label in front of each field, the hint under them.
                 Section {
                     field("Server") {
@@ -64,7 +77,7 @@ struct LoginView: View {
                         }
                     }
                 } footer: {
-                    Text("The address of your server, for example cloud.example.com. Plain http:// works only on your local network. Ask your administrator if you don't know it.")
+                    Text("The address of your server, for example cloud.example.com. Plain http:// works only on your local network. Ask your administrator if you don't know it.").foregroundStyle(Theme.textMuted)
                 }
                 .cloudyRows()
                 .disabled(passkeyBusy)
@@ -83,7 +96,7 @@ struct LoginView: View {
                     VStack(spacing: 14) {
                         Button(action: signIn) {
                             // The label keeps its place under the spinner, so the button doesn't change size while busy.
-                            Text("Connect").fontWeight(.semibold).opacity(busy ? 0 : 1)
+                            Text("Connect").opacity(busy ? 0 : 1)
                                 .frame(maxWidth: .infinity)
                                 .overlay { if busy { ProgressView().tint(.white) } }
                         }
@@ -99,13 +112,12 @@ struct LoginView: View {
                             orDivider
                             Button(action: passkeySignIn) {
                                 Label("Sign In with a Passkey", systemImage: "person.badge.key")
-                                    .fontWeight(.semibold).opacity(passkeyBusy ? 0 : 1)
+                                    .opacity(passkeyBusy ? 0 : 1)
                                     .frame(maxWidth: .infinity)
                                     .overlay { if passkeyBusy { ProgressView() } }
                             }
-                            .buttonStyle(.bordered).controlSize(.large).tint(.solidAccent)
+                            .buttonStyle(PillButton(quiet: true))
                             .disabled(busy || !hasServer)
-                            .opacity(hasServer ? 1 : 0.5) // the tint alone hardly looks off
                             .allowsHitTesting(!passkeyBusy)
                             .accessibilityValue(passkeyBusy ? Text("Signing in") : Text(verbatim: ""))
                         }
@@ -135,6 +147,13 @@ struct LoginView: View {
             .navigationBarTitleDisplayMode(.inline)
             .animation(.default, value: error) // the error row fades in and out instead of jolting the form
             .animation(.default, value: needsCode)
+            // Looked at again and again: a file that was still being copied when the sign-in ended is noted after it.
+            .task {
+                while !Task.isCancelled {
+                    waiting = BackgroundUploads.count + ShareLeftovers.count
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
             .sensoryFeedback(trigger: error) { _, new in new == nil ? nil : .error }
             #if DEBUG
             // Screenshots: CLOUDY_LOGIN_TEST=<user>:<password> fills in the form, CLOUDY_SERVER (without a token) the address.
@@ -289,7 +308,7 @@ struct LoginView: View {
                 let options: AuthOptions
                 do {
                     options = try await retryingConnection { try await API.shared.authOptions(server: address) }
-                } catch let e as APIError where e.status == 404 {
+                } catch let e as APIError where e.status == 404 && e.said {
                     options = AuthOptions() // a server from before these options
                 }
                 guard options.appPasskeys == true else {
@@ -317,7 +336,7 @@ struct BrandHeader: View {
             .shadow(color: .black.opacity(0.1), radius: 10, y: 5)
             .accessibilityHidden(true)
         let name = Text("Cloudy").font(compact ? .title2.bold() : .largeTitle.bold())
-        let line = Text("Sign in to your own Cloudy server.").font(.subheadline).foregroundStyle(.secondary)
+        let line = Text("Sign in to your own Cloudy server.").font(.subheadline).foregroundStyle(Theme.textMuted)
         Group {
             if compact {
                 HStack(spacing: 16) {

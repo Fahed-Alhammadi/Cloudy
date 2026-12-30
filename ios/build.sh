@@ -3,7 +3,8 @@
 #   ./build.sh            → simulator build (no signing), checks that everything compiles
 #   ./build.sh test       → unit tests on a simulator (SIMULATOR = its name or id, default "Test iPhone")
 #   ./build.sh archive    → signed App Store archive in dist/Cloudy.xcarchive (needs DEVELOPMENT_TEAM)
-#   ./build.sh upload     → archive + upload to App Store Connect (TestFlight). Also used by CI.
+#   ./build.sh upload     → archive, a look into it (scripts/ios-check-archive.py), upload of that archive to App Store
+#                            Connect (TestFlight). Also used by CI.
 # Signing is automatic. With an App Store Connect API key (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH = the .p8 file)
 # Xcode signs and uploads without a signed-in Apple ID (cloud-managed certificates; the key needs the Admin role).
 # Needs Xcode and XcodeGen (`brew install xcodegen`).
@@ -26,6 +27,7 @@ if [ "$1" = "archive" ] || [ "$1" = "upload" ]; then
   xcodebuild -project Cloudy.xcodeproj -scheme Cloudy -configuration Release -destination 'generic/platform=iOS' \
     -archivePath dist/Cloudy.xcarchive DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" "$@" archive
   if [ "$mode" = "upload" ]; then
+    python3 ../scripts/ios-check-archive.py dist/Cloudy.xcarchive "$(python3 ../scripts/version.py get ios)" "$(python3 ../scripts/version.py build ios)"
     cat > dist/ExportOptions.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

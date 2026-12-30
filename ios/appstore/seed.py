@@ -175,7 +175,9 @@ for cookie, parent, name, size, ago in [(ele, ele_root, 'Q4 report.pdf', 1_350_0
 
 # --- backdate file dates, so lists show a realistic history ------------------------------------------------------------
 if DB:
-    sql = ';'.join(f"UPDATE nodes SET mtime = now() - interval '{d} days' - interval '{random.randint(1, 600)} minutes' WHERE id = {n}"
+    # In the middle of that day (8:00 to 19:00 on this machine's clock), so that a day stays one day whatever the time is now.
+    day = dt.datetime.now().astimezone().replace(hour=8, minute=0, second=0, microsecond=0)
+    sql = ';'.join(f"UPDATE nodes SET mtime = '{(day - dt.timedelta(days=d) + dt.timedelta(minutes=random.randint(1, 660))).isoformat()}' WHERE id = {n}"
                    for n, d in days.items())
     subprocess.run(['psql', DB, '-qc', sql], check=True)
 

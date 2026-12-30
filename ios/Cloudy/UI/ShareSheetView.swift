@@ -81,7 +81,7 @@ struct ShareSheetView: View {
                             draftRows
                         }
                     } footer: {
-                        if draft != nil, let ruleText { Text(ruleText) }
+                        if draft != nil, let ruleText { Text(ruleText).foregroundStyle(Theme.textMuted) }
                     }
                     .cloudyRows()
                 }
@@ -136,6 +136,7 @@ struct ShareSheetView: View {
             }
             .errorAlert($error)
         }
+        .solidSurface()
     }
 
     // MARK: the item
@@ -144,7 +145,7 @@ struct ShareSheetView: View {
         HStack(spacing: 14) {
             TypeTile(node: node, size: 44)
             VStack(alignment: .leading, spacing: 3) {
-                Text(node.name).foregroundStyle(Theme.text).lineLimit(2)
+                Text(shownName(node.name)).foregroundStyle(Theme.text).lineLimit(2)
                 let detail = [node.isDir ? node.items.map(formatItems) : formatSize(node.bytes), formatDate(node.modified)]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Theme.textMuted) }
@@ -157,7 +158,7 @@ struct ShareSheetView: View {
     // MARK: people and groups
 
     private var peopleSection: some View {
-        Section("People") {
+        Section(titled: "People") {
             Button { addingPeople = true } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "person.badge.plus").font(.body.weight(.semibold))
@@ -174,20 +175,25 @@ struct ShareSheetView: View {
     }
 
     private func personRow(_ s: Share) -> some View {
-        HStack(spacing: 12) {
+        // At the accessibility text sizes the access goes under the name: beside it both broke into single letters.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            HStack(spacing: 12) {
             if s.type == "group" {
                 Image(systemName: "person.2.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: tile, height: tile).background(Circle().fill(Theme.TileColor.gray))
+                    .frame(width: tile, height: tile).background(Circle().fill(Color(uiColor: .rgb(TileColor.slate))))
                     .accessibilityHidden(true) // the row says "Group"
             } else {
                 Avatar(name: s.who, size: 36, userId: s.shareWith, version: s.shareWithAvatar)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(s.type == "group" ? (s.shareWith ?? "") : s.who).foregroundStyle(Theme.text).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                Text(s.type == "group" ? String(localized: "Group") : (s.shareWith ?? ""))
+                Text(shownName(s.type == "group" ? (s.shareWith ?? "") : s.who)).foregroundStyle(Theme.text).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                Text(s.type == "group" ? String(localized: "Group") : shownName(s.shareWith ?? ""))
                     .font(.subheadline).foregroundStyle(Theme.textMuted).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             }
             Spacer(minLength: 8)
+            }
             Menu {
                 Picker("Access", selection: Binding(get: { s.canEdit == true }, set: { setCanEdit(s, $0) })) {
                     Text("Can edit").tag(true)
@@ -220,19 +226,19 @@ struct ShareSheetView: View {
             if links.isEmpty, draft != nil { draftRows }
             if shares == nil, loadError != nil { Button("Try again") { Task { await load() } } }
         } header: {
-            Text("Link")
+            Text("Link").foregroundStyle(Theme.textMuted)
         } footer: {
             if !linksAllowed {
                 Text(links.isEmpty ? "Public links are turned off on this server."
-                     : "Public links are turned off on this server, so this link doesn't work right now.")
+                     : "Public links are turned off on this server, so this link doesn't work right now.").foregroundStyle(Theme.textMuted)
             } else if shares == nil, let loadError {
-                Text(loadError)
+                Text(loadError).foregroundStyle(Theme.textMuted)
             } else if let first = links.first {
                 linkFooter(first)
             } else if draft != nil, let rule = ruleText {
-                Text(rule)
+                Text(rule).foregroundStyle(Theme.textMuted)
             } else {
-                Text("Anyone with the link can open it, no account needed.")
+                Text("Anyone with the link can open it, no account needed.").foregroundStyle(Theme.textMuted)
             }
         }
         .cloudyRows()
@@ -242,7 +248,7 @@ struct ShareSheetView: View {
                 linkRows(s)
                 Button("Delete This Link", role: .destructive) { remove([s.id]) }
             } footer: {
-                if linksAllowed { linkFooter(s) } else { Text("Public links are turned off on this server, so this link doesn't work right now.") }
+                if linksAllowed { linkFooter(s) } else { Text("Public links are turned off on this server, so this link doesn't work right now.").foregroundStyle(Theme.textMuted) }
             }
             .cloudyRows()
         }
@@ -399,6 +405,7 @@ struct ShareSheetView: View {
             Text(summary(s))
             if let ruleText { Text(ruleText) }
         }
+        .foregroundStyle(Theme.textMuted)
     }
 
     /// What a new link must have: from the rules, or from what the server refused last time.
@@ -591,8 +598,8 @@ struct AddPeopleView: View {
                             HStack(spacing: 12) {
                                 Avatar(name: name, size: 36, userId: u.id, version: u.avatar)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(name).foregroundStyle(Theme.text)
-                                    if name != u.id { Text(u.id).font(.subheadline).foregroundStyle(Theme.textMuted) }
+                                    Text(shownName(name)).foregroundStyle(Theme.text)
+                                    if name != u.id { Text(shownName(u.id)).font(.subheadline).foregroundStyle(Theme.textMuted) }
                                 }
                             }
                         }
@@ -601,10 +608,10 @@ struct AddPeopleView: View {
                         Button { share(g.id, group: true) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "person.2.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                    .frame(width: tile, height: tile).background(Circle().fill(Theme.TileColor.gray))
+                                    .frame(width: tile, height: tile).background(Circle().fill(Color(uiColor: .rgb(TileColor.slate))))
                                     .accessibilityHidden(true) // the row says "Group"
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(g.id).foregroundStyle(Theme.text)
+                                    Text(shownName(g.id)).foregroundStyle(Theme.text)
                                     Text("Group").font(.subheadline).foregroundStyle(Theme.textMuted)
                                 }
                             }

@@ -1,3 +1,5 @@
+• Cloudy has a new look: clear panels and colored icons, in light and dark.
+• If your server signs you out, uploads that are still waiting stay on your iPhone and go on after you sign in again.
 • Uploads and Camera Backup continue after you leave Cloudy or lock your iPhone.
 • Camera Backup has "Check Server Again": it finds photos missing on your server and uploads them again.
 • Select several files to remove them from Favorites at once.

@@ -38,6 +38,7 @@ enum Live {
                         if connectedBefore { NotificationCenter.default.post(name: .cloudyResync, object: nil) }
                         tellFilesApp() // may have missed changes while the stream was down
                         connectedBefore = true
+                        await Session.shared.reached()
                     }
                 }) { ev in
                     DispatchQueue.main.async {
@@ -45,8 +46,8 @@ enum Live {
                         NotificationCenter.default.post(name: .cloudyChange, object: ev)
                     }
                 }
-            } catch let e as APIError where e.status == 401 || e.status == 404 {
-                return // signed out, or a server without live updates
+            } catch let e as APIError where e.said && (e.status == 401 || e.status == 404) {
+                return // signed out, or a server without live updates (anything else at that address: tried again)
             } catch {
                 // network error: retry below
                 await MainActor.run { connectedBefore = true }

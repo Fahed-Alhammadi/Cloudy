@@ -67,7 +67,7 @@ python3 -I ios/appstore/render.py creative   # … and creative/*.png (the banne
    ```
 
    Since the 2026-12 redesign the app has five tabs (Home, Files, Photos, Shared, More) and opens on Home. The set
-   (retaken 2026-12-08 with iOS 1.25.0, `SHOTS` in `render.py`) is nine captures, each with `CLOUDY_SERVER` +
+   (retaken 2026-12-30 with iOS 1.33.0, the glass look, `SHOTS` in `render.py`) is nine captures, each with `CLOUDY_SERVER` +
    `CLOUDY_TOKEN` and light mode unless noted: `home.png` (`CLOUDY_TAB=0`), `files.png` (`CLOUDY_TAB=1`), `photos.png`
    (`CLOUDY_TAB=2`), `share.png` (`CLOUDY_OPEN=share:<Travel id>:Travel`), `shared.png` (`CLOUDY_TAB=3`, With me),
    `photo-backup.png` (`CLOUDY_TAB=4`, `CLOUDY_SCRIPT=2:route:backup`), `offline.png` (`CLOUDY_TAB=4`,
@@ -79,7 +79,12 @@ python3 -I ios/appstore/render.py creative   # … and creative/*.png (the banne
    "Camera Backup On". Wait ~10 s after each launch (Home shows a spinner first). The list view shows picture
    thumbnails only from a server that makes them (vips, i.e. the container); a dev server on the Mac has none.
    `render.py` renders the banners only with `python3 -I ios/appstore/render.py creative` (they use `home.png`,
-   `share.png` and `files.png`); the banners and the preview video in `Store/` are still the three-tab design (2026-12-05).
+   `share.png` and `files.png`; made anew 2026-12-30). The preview video in `Store/` is still the three-tab design (2026-12-05)
+   and is not used.
+
+   Look for these before rendering: "Last Backup" must be earlier than the 9:41 of the status bar (start the app with
+   `SIMCTL_CHILD_TZ` set to a zone where it is morning now); a public link with many wide letters is shortened in the middle
+   (another link fits); on Shared every row must show its whole date after the name. Launch with `-AppleLocale en_US -AppleLanguages "(en)"`.
 
 Public links show the server address, so use a real-looking one rather than `localhost:8080`: e.g. publish
 `cloud.local` → 127.0.0.1 with `dns-sd -P "Cloudy demo" _http._tcp local 80 cloud.local 127.0.0.1` and forward port 80

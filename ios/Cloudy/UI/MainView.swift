@@ -23,6 +23,8 @@ struct MainView: View {
     @State private var sharedSide = SharedSide.withYou
     @State private var homeQuery = ""
     @State private var filesQuery = ""
+    /// The tabs' icons have been made once (`tabLabel`).
+    @State private var iconsMade = false
 
     var body: some View {
         TabView(selection: $tab) {
@@ -37,6 +39,7 @@ struct MainView: View {
             MoreTab(path: $morePath)
                 .tabItem { tabLabel("More", "ellipsis.circle", .more) }.tag(AppTab.more)
         }
+        .onAppear { DispatchQueue.main.async { iconsMade = true } }
         .sensoryFeedback(.success, trigger: uploads.finished)
         // VoiceOver hears how uploads end, wherever its focus is (the haptic alone says nothing to it).
         .onChange(of: uploads.finished) { announce(String(localized: "Upload finished")) }
@@ -75,9 +78,11 @@ struct MainView: View {
 
 private extension MainView {
     /// A tab's icon: outlined, filled while it is the open tab (board 02; iOS would fill every tab's symbol).
+    /// A tab bar made in a window that is already on screen (right after signing in) fills them all the same the first
+    /// time, whatever `symbolVariants` says, and asks again only when a symbol changes: so they do once, right after that.
     func tabLabel(_ title: LocalizedStringKey, _ symbol: String, _ me: AppTab) -> some View {
         Label { Text(title) } icon: {
-            Image(systemName: tab == me ? "\(symbol).fill" : symbol)
+            Image(systemName: tab == me || !iconsMade ? "\(symbol).fill" : symbol)
                 .environment(\.symbolVariants, .none)
         }
     }

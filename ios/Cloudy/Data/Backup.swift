@@ -617,7 +617,7 @@ private final class BackupRun: @unchecked Sendable {
             }
         } catch is CancellationError {
             return Outcome() // switched off, or everything was removed
-        } catch let e as APIError where e.status == 401 {
+        } catch let e as APIError where e.status == 401 && e.said {
             return Outcome() // signed out by the server: everything stays as it is
         } catch Stop.handed {
             clearTemp()
@@ -628,7 +628,7 @@ private final class BackupRun: @unchecked Sendable {
             stopped = why
         } catch is BackupStore.Failure {
             stopped = String(localized: "Camera Backup can't read its list of uploaded photos right now.")
-        } catch let e as APIError where e.status >= 400 && !e.said && e.status != 413 {
+        } catch let e as APIError where e.status >= 200 && !e.said && e.status != 413 {
             // Something else answered in the server's place (away from its network, a Wi-Fi sign-in page).
             stopped = String(localized: "Can't reach the server")
         } catch {
@@ -839,7 +839,7 @@ private final class BackupRun: @unchecked Sendable {
                         let reason = BackupRun.unfetched(error)
                             ? String(localized: "The original is in iCloud and could not be fetched") : errorText(error)
                         results[file.key] = .failed(count: count, at: BackupPlan.now, reason: String(reason.prefix(200)))
-                        lastProblem = "\(names.name): \(reason)"
+                        lastProblem = "\(shownName(names.name)): \(reason)"
                         failedNow += 1
                         failedInARow += 1
                         if failedInARow >= BackupRun.maxFailedInARow { throw Stop.ended(lastProblem) }

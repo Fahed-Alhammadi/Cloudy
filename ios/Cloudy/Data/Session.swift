@@ -17,6 +17,8 @@ final class Session {
     /// This launch began before the first unlock: the settings may still read as empty for a moment after it, so nothing
     /// is taken for a reinstall (that would throw away a good sign-in).
     private var startedLocked = false
+    /// Uploads of an earlier start or sign-in may be waiting for this account: they go on once its details are here.
+    private(set) var uploadsWait = true
 
     private let defaults = UserDefaults.standard
     /// Shared with the share extension (App Group): where the server is; the device token is in the shared Keychain.
@@ -46,7 +48,7 @@ final class Session {
             Task { await refresh() }
         }
         #endif
-        API.shared.onUnauthorized = { [weak self] in self?.signOut(revoke: false) }
+        API.shared.onUnauthorized = { [weak self] in self?.signOut(.byServer) }
         // The moment the Keychain becomes readable after a launch before the first unlock.
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                object: nil, queue: .main) { [weak self] _ in self?.retryKeychain() }
@@ -104,7 +106,7 @@ final class Session {
     /// A file that says an account has been signed in since this app was installed. Whether it exists can be asked at any
     /// time, also before the first unlock (its contents are never read), and it goes with the app when that is deleted.
     private static let hereFile = URL.applicationSupportDirectory.appendingPathComponent("signed-in-once")
-    private static var wasHere: Bool { FileManager.default.fileExists(atPath: hereFile.path) }
+    static var wasHere: Bool { FileManager.default.fileExists(atPath: hereFile.path) }
     private static func markHere() {
         guard !wasHere else { return }
         try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
@@ -128,34 +130,70 @@ final class Session {
         Session.sharedDefaults.set(server, forKey: "server")
         API.shared.server = server
         API.shared.token = token
+        uploadsWait = true
         update(user)
     }
 
-    func update(_ user: User) {
+    /// `told`: `user` is an answer of `/api/me`, which also says what the server can do (that to a sign-in does not).
+    func update(_ user: User, told: Bool = false) {
         defaults.set(try? JSONEncoder().encode(user), forKey: "user")
         // The Files extension maps the root folder to the location itself.
         if let root = user.rootId { Session.sharedDefaults.set(root, forKey: "rootId") }
+        Session.sharedDefaults.set(user.id, forKey: SharePlan.userKey)
+        if self.user?.id == "", !user.id.isEmpty { BackgroundUploads.claim(for: user.id, at: server) }
         self.user = user
+        if uploadsWait { goOnWithUploads(user, told: told) }
         // Also when the account's details arrive later than the sign-in itself.
         Offline.shared.signedIn(server: server, user: user.id)
         // Photo backup also notes what this server can do (`/api/me` tells).
         MainActor.assumeIsolated { Backup.shared.signedIn(server: server, user: user) }
     }
 
+    /// What another account left waiting goes at once; what this one left goes on when `/api/me` has told what the
+    /// server can do (the answer to a sign-in does not).
+    private func goOnWithUploads(_ user: User, told: Bool) {
+        guard !user.id.isEmpty else { return }
+        BackgroundUploads.forget(exceptOf: user.id, at: server)
+        MainActor.assumeIsolated { ShareLeftovers.forget(exceptOf: user.id, at: server) }
+        guard told else { return }
+        uploadsWait = false
+        Task { @MainActor in
+            await BackgroundUploads.shared.goOnWithKept()
+            ShareLeftovers.takeOver()
+        }
+    }
+
+    /// The server answers again: when `/api/me` failed right after the sign-in, the kept uploads still wait for it.
+    func reached() async { if uploadsWait { await refresh() } }
+
+    /// How a sign-in ends.
+    enum End {
+        /// "Sign Out": the token is revoked on the server too, and nothing of the account stays.
+        case byUser
+        /// The server no longer takes the token (the device was removed, the password reset), or it can't be read any more.
+        case byServer
+        /// The account is gone.
+        case deleted
+    }
+
     func refresh() async {
         // Dropped when the sign-in ended while the request was out: it would put the old account back.
         let token = API.shared.token
         if let me = try? await API.shared.me() {
-            await MainActor.run { if API.shared.token == token, token != nil { update(me) } }
+            await MainActor.run { if API.shared.token == token, token != nil { update(me, told: true) } }
         }
     }
 
-    /// `revoke`: also invalidate the token on the server (not when the server already rejected it). That is the user's
-    /// own "Sign out", which also removes the files kept offline and switches photo backup off; a sign-out forced by
-    /// the server (it answered 401) keeps both for when the same account signs in again. Photo backup's list of what
+    /// The user's own "Sign out" also invalidates the token on the server, removes the files kept offline and switches
+    /// photo backup off; a sign-out forced by the server (it answered 401) keeps both for when the same account signs in
+    /// again, and the uploads that were not through yet. Photo backup's list of what
     /// was uploaded stays in both cases, until another account signs in (`Backup.signedOut`).
-    func signOut(revoke: Bool = true) {
+    func signOut(_ end: End = .byUser) {
         guard user != nil || waitingForKeychain else { return }
+        let revoke = end == .byUser
+        let keeping = end == .byServer
+        // The id noted for the share sheet, when the saved profile could not be read.
+        let whose = [user?.id, Session.sharedDefaults.string(forKey: SharePlan.userKey)].compactMap { $0 }.first { !$0.isEmpty }
         if revoke { Offline.shared.clearAll() }
         // The revoke request gets the token explicitly: `API.shared.token` is cleared below, before the task runs
         // (it used to go out without one, so the server kept the device signed in). The Keychain entry goes now, so a
@@ -168,8 +206,10 @@ final class Session {
         Session.sharedDefaults.removeObject(forKey: "shareFolderId")
         Session.sharedDefaults.removeObject(forKey: "shareFolderName")
         Session.sharedDefaults.removeObject(forKey: "rootId")
+        Session.sharedDefaults.removeObject(forKey: SharePlan.userKey)
         defaults.removeObject(forKey: "user")
         user = nil
+        uploadsWait = true
         FileCache.clear()
         Task { await Thumbnails.shared.clear() }
         Task { await Avatars.shared.clear() }
@@ -178,7 +218,8 @@ final class Session {
             Backup.shared.signedOut(byUser: revoke)
             // More → Transfers: the account's finished and failed transfers go.
             Transfers.shared.clearAll()
-            Uploads.shared.signedOut()
+            Uploads.shared.signedOut(keeping: keeping, user: whose)
+            ShareLeftovers.signedOut(keeping: keeping, user: whose)
         }
     }
 }

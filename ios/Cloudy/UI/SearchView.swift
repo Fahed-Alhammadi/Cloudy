@@ -55,23 +55,22 @@ struct SearchResults: View {
 
     var body: some View {
         List(shown, selection: actions.ticked) { node in
-            FileRow(node: node, actions: actions, subtitle: place(node)).cloudyPlainRows()
+            FileRow(node: node, actions: actions, subtitle: place(node))
         }
-        .listStyle(.plain)
         .environment(\.editMode, .constant(actions.selecting ? .active : .inactive))
         .overlay {
             if text.isEmpty {
                 ContentUnavailableView("Search all files", systemImage: "magnifyingglass",
-                                       description: Text("Find files and folders by name, in your own files and in what is shared with you."))
+                                       description: Text("Find files and folders by name, in your own files and in what is shared with you.").foregroundStyle(Theme.textMuted))
             } else if results == nil {
                 ProgressView()
             } else if let searchError, shown.isEmpty {
                 ErrorState(message: searchError) { Task { await search(text, debounce: false) } }
             } else if shown.isEmpty {
-                ContentUnavailableView.search(text: query)
+                ContentUnavailableView.search(text: query).foregroundStyle(Theme.text, Theme.textMuted)
             }
         }
-        .plainBackground()
+        .groupedBackground()
         .task(id: query) {
             asked = text
             await search(text)
@@ -90,7 +89,7 @@ struct SearchResults: View {
     /// The folder a result is in, as on Android: "Travel/Tickets", or "Files" for the top folder.
     private func place(_ node: FileNode) -> String {
         let path = (node.path ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return path.isEmpty ? String(localized: "Files") : path
+        return path.isEmpty ? String(localized: "Files") : shownName(path)
     }
 
     /// Files moved to the trash leave at once (`actions.gone`), before the server answers.

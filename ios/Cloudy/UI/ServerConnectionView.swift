@@ -22,7 +22,7 @@ struct ServerConnectionView: View {
                 row("Server URL") { Text(verbatim: session.server).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
                 row("Status") { ServerSummary.current().view }
                 if let user = session.user, !user.id.isEmpty {
-                    row("Account") { Text(verbatim: user.id) }
+                    row("Account") { Text(verbatim: shownName(user.id)) }
                 }
                 row("Server Version") { Text(verbatim: status.version ?? "—") }
                 row("Last Sync") { Text(status.lastContact.map { formatDate($0) } ?? "—") }
@@ -36,18 +36,14 @@ struct ServerConnectionView: View {
                         if status.checking { ProgressView() } else { Image(systemName: "arrow.clockwise") }
                         Text("Check Again")
                     }
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .tint(CloudyColor.primary)
+                .buttonStyle(PillButton(quiet: true))
                 .disabled(status.checking)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             } footer: {
-                Text("To use another server, sign out in Account.")
+                Text("To use another server, sign out in Account.").foregroundStyle(Theme.textMuted)
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
                     .padding(.top, 8)
@@ -75,17 +71,13 @@ struct ServerConnectionView: View {
         let connected = status.isConnected
         let unknown = status.state == .unknown
         return VStack(spacing: 8) {
-            Image(systemName: "server.rack")
-                .font(.system(size: 34 * heroScale, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 72 * heroScale, height: 72 * heroScale)
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CloudyColor.primaryButton))
+            IconTile(color: TileColor.green, side: 72 * heroScale) { Image(systemName: "server.rack") }
                 .overlay(alignment: .bottomTrailing) {
                     if !unknown {
                         Image(systemName: connected ? "checkmark.circle.fill" : "xmark.circle.fill")
                             .font(.system(size: 24 * heroScale))
                             .foregroundStyle(.white, connected ? CloudyColor.successFill : CloudyColor.dangerFill)
-                            .background(Circle().fill(Theme.grouped).padding(-2))
+                            .background(Circle().fill(CloudyColor.panelSolid).padding(-2))
                             .offset(x: 8, y: 8)
                     }
                 }
