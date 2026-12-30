@@ -118,6 +118,7 @@ const kinds = {
     const data = join(work, 'data');
     const place = join(work, 'home');
     let team = null;
+    let stapled = false; // the app itself holds Apple's ticket: in the update file; in the dmg the dmg holds it
     const looks = () => {
       const id = plist('CFBundleIdentifier');
       need(id === 'io.cloudy.desktop' || !env.CI, `the app is ${id}`);
@@ -130,6 +131,7 @@ const kinds = {
       platform: 'darwin-aarch64-app',
       // A new install comes from the dmg, an update from the .app.tar.gz, as for users.
       install: ([dmg]) => {
+        stapled = false;
         const at = join(work, 'dmg');
         run('hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', at, dmg);
         try {
@@ -140,6 +142,7 @@ const kinds = {
         if (o.signed) { run('xcrun', 'stapler', 'validate', dmg); run('spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', '-vv', dmg); }
       },
       unpack: (file) => {
+        stapled = true;
         const to = mkdtempSync(join(work, 'unpack-'));
         run('tar', '-xzf', file, '-C', to);
         rmSync(app, { recursive: true, force: true });
@@ -154,10 +157,10 @@ const kinds = {
         const about = run('codesign', '-dvv', app);
         need(/^Authority=Developer ID Application: /m.test(about) && /flags=\S*runtime/.test(about) && /^Timestamp=/m.test(about), `not a Developer ID signature with the hardened runtime and a timestamp:\n${about}`);
         need(!team || about.includes(`TeamIdentifier=${team}\n`), `not signed by the team of the version before (${team})`);
-        run('xcrun', 'stapler', 'validate', app);
+        if (stapled) run('xcrun', 'stapler', 'validate', app);
         const gate = run('spctl', '--assess', '--type', 'execute', '-vv', app);
         need(gate.includes('source=Notarized Developer ID'), `Gatekeeper: ${gate}`);
-        step('signature: Developer ID, notarized and stapled');
+        step(`signature: Developer ID, notarized, ticket on the ${stapled ? 'app' : 'dmg'}`);
       },
       version: () => plist('CFBundleShortVersionString'),
       start: () => run('open', '-n', '--stdout', logFile, '--stderr', logFile, '--env', `CLOUDY_USER_DATA=${data}`, '--env', `CLOUDY_HOME=${place}`, app),
