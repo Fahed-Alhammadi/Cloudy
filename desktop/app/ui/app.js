@@ -66,14 +66,14 @@ function wantSub(a, p, again = false) {
   return have;
 }
 
-/** Asks again for an account's numbers when what they depend on changed, at most every 3 seconds. */
+/** Asks again for an account's numbers when what they depend on changed; while syncing every half second, with many files (slow to count) every 3. */
 function wantNumbers(a) {
   const open = [...(openFolders.get(a.id) ?? [])];
   const key = [a.status?.phase, a.status?.done, a.status?.lastSync, a.problems?.length, a.excluded.join('\0'), a.activity?.[0]?.time, open.join('\0')].join('|');
   const have = numbers.get(a.id);
   if ((have && have.key === key) || asking.has(`n:${a.id}`)) return have;
-  const wait = have && a.status?.phase === 'syncing' ? have.at + 3000 - Date.now() : 0; // at most every 3 s while syncing
-  if (wait > 0) { // asked a moment ago: ask again when the 3 seconds are up (no update may come then)
+  const wait = have && a.status?.phase === 'syncing' ? have.at + ((have.summary?.files ?? 0) > 5000 ? 3000 : 500) - Date.now() : 0;
+  if (wait > 0) { // asked a moment ago: ask again when the wait is over (no update may come then)
     if (!have.later) have.later = setTimeout(() => { have.later = null; have.at = 0; render(); }, wait);
     return have;
   }

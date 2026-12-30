@@ -30,6 +30,9 @@ app/
   scripts/
     notices.mjs       writes src-tauri/legal/ (LICENSE.txt, third-party.txt) for Settings → About
     latest-json.mjs   writes latest.json (the update manifest) for a release
+    check-package.mjs installs and opens a package as a user does, new and over the version before (CI)
+    check-window.mjs  runs the packaged app's window for it (Windows, Linux); check-desktop.sh: a small Linux desktop
+    check-feed.mjs    checks latest.json, the signatures and, once public, the downloads (update-signature.mjs)
 ```
 
 ## Build and run (development)
@@ -50,7 +53,7 @@ CLOUDY_USER_DATA=/tmp/cloudy-test/data CLOUDY_HOME=/tmp/cloudy-test/home cargo r
 
 It runs on a Mac as well (menu bar icon, the same window), which is handy for working on the window and the core.
 Tests: `cargo test -p cloudy-desktop` (panel placement, badge install/uninstall, registry command, DLL copies) and
-`node --test app/scripts/latest-json.test.mjs app/scripts/names.test.mjs`. Lint: `cargo clippy --workspace --all-targets -- -D warnings`.
+`node --test app/scripts/latest-json.test.mjs app/scripts/check-feed.test.mjs app/scripts/names.test.mjs`. Lint: `cargo clippy --workspace --all-targets -- -D warnings`.
 
 ### Debug switches (debug builds only)
 
@@ -92,6 +95,47 @@ node desktop/app/scripts/latest-json.mjs --dir <folder with the packages> --vers
 
 The Windows installer's uninstall step removes the Explorer handlers (asks for administrator permission when they
 were turned on); the .deb installs Dolphin's plugin and removes it again.
+
+## Release
+
+Push the tag `desktop-X.Y.Z` on a commit of `main` whose files have that version. `.github/workflows/desktop.yml` then does
+the rest, and nothing is public before its exact files were installed and opened:
+
+1. **Build and sign, once.** All tests, then the packages from nothing (the Mac app signed, notarized and stapled), then
+   the updater signatures and `latest.json`.
+2. **Draft.** All files go into a draft release `vX.Y.Z`. Installed apps read the latest public release and do not see it.
+3. **Check.** On clean runners (Windows, Linux x64 and arm64, macOS) `check-package.mjs` installs each package, signs in to a
+   throwaway Cloudy server, syncs a file in both directions, looks at the version and that Cloudy keeps running. Then it does
+   the same with the public version before, installs the new one over it, and looks that the sign-in, the folder, the settings
+   and the files are still there. On the Mac also the signature, notarization and stapling. What passed is written down
+   with its SHA-256.
+4. **Publish.** When the files in the draft are exactly the checked ones, that draft becomes public and Latest. Nothing is
+   built or uploaded again.
+5. **Look.** `check-feed.mjs --public` reads `latest.json` where installed apps read it, downloads every file and checks it
+   against the checked files and the public key in `tauri.conf.json`.
+
+**If something fails,** nothing is published and the draft is deleted. A fault in Cloudy or its packages: fix it and release the
+next version number, a tag is never moved. Only a runner or a service failed: "Re-run failed jobs"; the same files are
+checked and the draft is made again. A release that is public is never changed: a run that is started again leaves it alone and
+only looks at it (`scripts/github-release.sh`, tested by `scripts/github-release-test.sh`). The text of the release can be
+edited on GitHub at any time, its files not.
+
+Pull requests run the same checks on the packages built there (a throwaway update key, an ad-hoc signature on the Mac).
+
+Not covered by these checks: signing in through the window and the Keychain on the Mac (its web view cannot be driven, so the
+sign-in is put into the settings file), an AppImage started through FUSE (runners unpack it), File Explorer, Finder and
+file manager badges, the tray, SmartScreen, and the updater's own download and restart. The last one is tried by hand with
+test builds when the updater changed, and on Windows after a release (below).
+
+To run a check by hand, on a machine **without** Cloudy (it refuses to touch an installed one, and on a Mac to open the real
+app at all):
+
+```sh
+CLOUDY_TEST_URL=http://localhost:8080 CLOUDY_TEST_USER=admin CLOUDY_TEST_PASSWORD=... \
+  desktop/app/scripts/check-desktop.sh node desktop/app/scripts/check-package.mjs --kind deb --version X.Y.Z --dir packages
+```
+
+(`check-desktop.sh` only on Linux; the kinds and options are at the top of `check-package.mjs`.)
 
 ## Updates
 
