@@ -32,7 +32,7 @@ export function icon(name, cls = '') {
 
 /** The colours of the menu icons' tiles: one meaning, one colour, the same in every Cloudy app. */
 const TILES = {
-  overview: '#2563eb', web: '#0284c7', folders: '#0891b2', transfers: '#4f46e5', activity: '#9333ea', conflicts: '#d9560b',
+  overview: '#2563eb', web: '#0284c7', folders: '#08809D', transfers: '#4f46e5', activity: '#9333ea', conflicts: '#d9560b',
   accounts: '#0f8a7e', other: '#64748b',
 };
 /** A white line icon on its colour (`what`: a name in TILES, anything else is grey). */

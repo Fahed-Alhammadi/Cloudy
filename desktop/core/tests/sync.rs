@@ -3187,6 +3187,52 @@ async fn a_redirect_is_not_followed_with_the_password_and_is_said_in_plain_words
     assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing was sent on");
 }
 
+/// A Wi-Fi sign-in page, a router or a proxy may answer 401, 403 or 404 at the server's address. Only Cloudy's own answer
+/// (`{"error": …}`) says something about the account or a file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_that_is_not_cloudys_counts_as_no_answer() {
+    for status in [401, 403, 404] {
+        for body in ["<html>Sign in to this Wi-Fi</html>", "", "{}"] {
+            let (api, _) = faked(move |_, _| Fake::Respond(status, body.into()));
+            let e = api.node(1).await.expect_err("no listing");
+            assert!(
+                e.is_network() && e.status().is_none(),
+                "{status} {body}: {e:?}"
+            );
+        }
+        let (api, _) = faked(move |_, _| Fake::Respond(status, r#"{"error":"Said"}"#.into()));
+        let e = api.node(1).await.expect_err("no listing");
+        assert_eq!((e.status(), e.message().as_str()), (Some(status), "Said"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_strangers_answer_neither_signs_out_nor_undoes_a_deletion() {
+    let (_g, c) = server!();
+    let Setup { a, b, .. } = setup(&c, "stranger", SetupOpts::default()).await;
+    write(a.p("gone.txt"), "x");
+    a.sync().await;
+    b.sync().await;
+    let answer = |status: u16, only: Option<Method>| {
+        a.engine.api.hooks.write().unwrap().request = Some(Arc::new(move |m, _| match &only {
+            Some(x) if x != m => Fake::Pass,
+            _ => Fake::Respond(status, "<html>Sign in</html>".into()),
+        }));
+    };
+    answer(401, None);
+    a.engine.sync().await;
+    assert_eq!(a.engine.status().phase, Phase::Offline, "not signed out");
+    // Deleted here; the deletion on the server is answered by someone else.
+    std::fs::remove_file(a.p("gone.txt")).unwrap();
+    answer(404, Some(Method::DELETE));
+    a.engine.sync().await;
+    a.engine.api.hooks.write().unwrap().request = None;
+    a.sync().await;
+    b.sync().await;
+    assert!(!a.p("gone.txt").exists(), "it does not come back");
+    assert!(!b.p("gone.txt").exists(), "the deletion arrived");
+}
+
 /// Windows: a file a program holds open so that nobody may change it (Excel, Word) is left alone, said to be in use,
 /// and not downloaded again on every pass; once the program lets go, the server's version comes down.
 #[cfg(windows)]

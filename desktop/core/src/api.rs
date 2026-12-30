@@ -531,6 +531,13 @@ impl Api {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
+            // Signed out, no access, gone: only Cloudy can say so. Without its own words something else answers at the
+            // address (a Wi-Fi sign-in page, a router, a proxy), which is the same as no answer.
+            if msg.is_none() && matches!(status, 401 | 403 | 404) {
+                return Err(Error::Network(format!(
+                    "Something other than Cloudy answers at the server address (HTTP {status}). Sign in to this Wi-Fi first, or check the server address."
+                )));
+            }
             return Err(Error::Api {
                 status,
                 message: msg.unwrap_or_else(|| format!("HTTP {status}")),
