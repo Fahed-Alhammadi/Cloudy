@@ -6,11 +6,10 @@ ignore = [
     # chrono: local-time formatting in the core (activity times, "Last synced"). No known flaw; replace it with jiff
     # if the notice turns into a vulnerability advisory (desktop/DESIGN.md).
     "RUSTSEC-2026-0543",
-    # zbus 5 and its parts zvariant, zvariant_derive and zbus_names: only lines in Cargo.lock, in no build. Tauri's
+    # zvariant, zvariant_derive and zbus_names, the unmaintained parts of zbus 5: only lines in Cargo.lock, in no build. Tauri's
     # notification, opener and single-instance plugins need them on Linux, where Cloudy does not use these plugins
     # (app/src-tauri/src/linux_session.rs); on Windows and the Mac they are not built. The step "No old zbus in a Linux
     # build" (.github/workflows/desktop.yml) fails if that changes. Remove them when the plugins use zbus 6.
-    "RUSTSEC-2026-0724",
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",

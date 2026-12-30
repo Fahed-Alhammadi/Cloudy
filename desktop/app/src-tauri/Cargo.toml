@@ -47,7 +47,7 @@ windows-native-keyring-store = "1.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service-keyring-store = { version = "1.1", features = ["crypto-rust"] }
 # The tray icon (src/linux_tray.rs), one copy, notifications (src/linux_session.rs).
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-util = "0.3"
 # The tray panel beside the icon on Wayland (src/layer.rs); gtk is the version Tauri uses.
 gtk = "0.19"
