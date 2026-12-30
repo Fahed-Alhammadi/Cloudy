@@ -1,0 +1,7 @@
+# aws-lc (the encryption of every connection) takes its random numbers from the operating system, not from the CPU's
+# timing. With the default, the app can end by itself at a connection when that timing is uneven, seen on Windows in
+# virtual machines: https://github.com/aws/aws-lc-rs/issues/1072. This is the maker's own switch. Remove it once aws-lc
+# falls back by itself (https://github.com/aws/aws-lc/issues/3865). Cargo reads this file for every build started in
+# desktop/ or below it; a test in core/src/api.rs fails without it.
+[env]
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"

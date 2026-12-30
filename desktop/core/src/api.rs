@@ -1201,4 +1201,11 @@ mod tests {
         assert!(chunk_len(0, 5).is_err());
         assert!(chunk_len(-1, 5).is_err());
     }
+
+    /// Without this switch the app can end by itself at a connection, seen on Windows in virtual machines
+    /// (aws/aws-lc-rs issue 1072). It is in `desktop/.cargo/config.toml`; without that file it would be lost silently.
+    #[test]
+    fn random_numbers_come_from_the_operating_system() {
+        assert_eq!(option_env!("AWS_LC_SYS_NO_JITTER_ENTROPY"), Some("1"));
+    }
 }
