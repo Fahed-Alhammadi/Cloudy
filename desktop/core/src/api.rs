@@ -137,11 +137,7 @@ pub fn normalize_server(input: &str) -> Result<String> {
 pub fn is_private_host(host: &str) -> bool {
     let h = host.to_lowercase();
     let h = h.trim_start_matches('[').trim_end_matches(']');
-    if h == "localhost"
-        || h.ends_with(".local")
-        || h.ends_with(".lan")
-        || h.ends_with(".home.arpa")
-        || h == "::1"
+    if h == "localhost" || h.ends_with(".local") || h.ends_with(".lan") || h.ends_with(".home.arpa")
     {
         return true;
     }
@@ -163,7 +159,33 @@ pub fn is_private_host(host: &str) -> bool {
             || (a == 169 && b == 254)
             || (a == 100 && (64..=127).contains(&b));
     }
-    h.starts_with("fe80:") || h.starts_with("fd") || h.starts_with("fc")
+    // fc00::/7 and fe80::/10, as addresses: a name such as "fdrive.example.com" is not one.
+    h.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| {
+        let first = ip.segments()[0];
+        ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+    })
+}
+
+/// What a redirect becomes: an error that says so. It is never followed: a 307 or 308 would send the password on to
+/// whatever address the answer names. Only the origin of that address is shown.
+fn redirected(server: &str, res: &reqwest::Response) -> Error {
+    let to = res
+        .headers()
+        .get("location")
+        .and_then(|l| l.to_str().ok())
+        .and_then(|l| res.url().join(l).ok())
+        .map(|u| u.origin().ascii_serialization())
+        .filter(|o| o.starts_with("http") && !server.starts_with(o.as_str()));
+    let what = match to {
+        Some(o) => format!("The server address sends Cloudy on to {o}"),
+        None => "The server address sends Cloudy on to another page".to_string(),
+    };
+    Error::api(
+        res.status().as_u16(),
+        format!(
+            "{what}. Cloudy does not follow it. Check the server address, or sign in to this Wi-Fi first."
+        ),
+    )
 }
 
 /// Worth sending a chunk again: no answer, a busy/failing server (not "storage full"), an offset mismatch or a chunk
@@ -190,6 +212,8 @@ fn retryable(e: &Error) -> bool {
 const JSON_TIMEOUT: Duration = Duration::from_secs(120);
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// The largest upload chunk, whatever the server asks for: a chunk is held in memory (servers ask for 8 MB).
+const MAX_CHUNK: u64 = 64 * 1024 * 1024;
 /// The server sends a ping every 25 s.
 pub const EVENTS_IDLE: Duration = Duration::from_secs(90);
 
@@ -331,6 +355,17 @@ impl Resp {
     }
 }
 
+/// The bytes per upload request (every byte sent is read into memory first): what the server asks for, at most
+/// `MAX_CHUNK` and never more than the file. A server that asks for none at all is refused.
+fn chunk_len(asked: i64, size: u64) -> Result<usize> {
+    match u64::try_from(asked) {
+        Ok(n) if n > 0 => Ok(n.min(MAX_CHUNK).min(size.max(1)) as usize),
+        _ => Err(Error::Other(
+            "The server gave no usable chunk size for the upload".into(),
+        )),
+    }
+}
+
 pub const USER_AGENT: &str = "Cloudy Desktop";
 
 pub struct Api {
@@ -343,14 +378,14 @@ pub struct Api {
     pub hooks: RwLock<Hooks>,
 }
 
-fn client(user_agent: &str, follow: bool) -> reqwest::Client {
-    let mut b = reqwest::Client::builder()
+/// Redirects are never followed (see [`redirected`]); Cloudy's own API has none.
+fn client(user_agent: &str) -> reqwest::Client {
+    reqwest::Client::builder()
         .user_agent(user_agent.to_string())
-        .connect_timeout(Duration::from_secs(30));
-    if !follow {
-        b = b.redirect(reqwest::redirect::Policy::none());
-    }
-    b.build().unwrap_or_else(|_| reqwest::Client::new())
+        .connect_timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("an HTTP client")
 }
 
 impl Api {
@@ -363,7 +398,7 @@ impl Api {
             server: server.to_string(),
             token: RwLock::new(token.to_string()),
             user_agent: user_agent.to_string(),
-            client: client(user_agent, true),
+            client: client(user_agent),
             batch: Mutex::new(None),
             hooks: RwLock::new(Hooks::default()),
         })
@@ -403,13 +438,16 @@ impl Api {
         server: &str,
         cancel: Option<&CancellationToken>,
     ) -> Result<String> {
-        let c = client(USER_AGENT, false);
+        let c = client(USER_AGENT);
         let fut = async {
             let res = c
                 .get(format!("{server}/status"))
                 .send()
                 .await
                 .map_err(|_| Error::Other("NOT_CLOUDY".into()))?;
+            if res.status().is_redirection() {
+                return Err(redirected(server, &res));
+            }
             let ok = res.status().is_success();
             let body: Option<Value> = res.json().await.ok();
             match body {
@@ -473,6 +511,9 @@ impl Api {
                 if matches!(fake, Fake::LoseAnswer) {
                     let _ = r.bytes().await;
                     return Err(Error::Network("fetch failed".into()));
+                }
+                if r.status().is_redirection() {
+                    return Err(redirected(&self.server, &r));
                 }
                 Resp::Real(r)
             }
@@ -789,24 +830,37 @@ impl Api {
         Ok(())
     }
 
-    /// Streams a file to `dest`; a connection that stops sending data for `IDLE_TIMEOUT` fails instead of hanging.
+    /// Streams a file to `dest`; a connection that stops sending data for `IDLE_TIMEOUT` fails instead of hanging, and
+    /// so does one that sends more than `size`, the size the server announced.
     pub async fn download(
         self: &Arc<Self>,
         id: i64,
         dest: &Path,
+        size: Option<u64>,
         cancel: Option<CancellationToken>,
         progress: Option<Progress>,
     ) -> Result<()> {
         if let Some(h) = self.hooks().download {
             return h(self.clone(), id, dest.to_path_buf(), cancel, progress).await;
         }
-        self.download_direct(id, dest, cancel, progress).await
+        self.fetch(id, dest, size, cancel, progress).await
     }
 
     pub async fn download_direct(
         &self,
         id: i64,
         dest: &Path,
+        cancel: Option<CancellationToken>,
+        progress: Option<Progress>,
+    ) -> Result<()> {
+        self.fetch(id, dest, None, cancel, progress).await
+    }
+
+    async fn fetch(
+        &self,
+        id: i64,
+        dest: &Path,
+        size: Option<u64>,
         cancel: Option<CancellationToken>,
         progress: Option<Progress>,
     ) -> Result<()> {
@@ -832,6 +886,11 @@ impl Api {
             .await?;
             let Some(chunk) = next else { break };
             let chunk = chunk?;
+            if size.is_some_and(|s| got + chunk.len() as u64 > s) {
+                return Err(Error::Other(
+                    "The server sent more than the size of the file. It is tried again.".into(),
+                ));
+            }
             // under a speed limit, the next bytes are read only when it is their turn (TCP then slows the server down)
             DOWNLOAD_LIMIT
                 .take(chunk.len() as u64, cancel)
@@ -889,7 +948,7 @@ impl Api {
         #[serde(rename_all = "camelCase")]
         struct Started {
             id: Value,
-            chunk_size: u64,
+            chunk_size: i64,
         }
         let up: Started = self
             .json(
@@ -928,16 +987,17 @@ impl Api {
     async fn send_chunks(
         &self,
         up_id: &str,
-        chunk_size: u64,
+        chunk_size: i64,
         file: &Path,
         size: u64,
         cancel: Option<&CancellationToken>,
         progress: Option<&Progress>,
     ) -> Result<Uploaded> {
+        let buf_len = chunk_len(chunk_size, size)?;
         let mut fh = tokio::fs::File::open(file).await?;
         let mut offset = 0u64;
+        let mut best = 0u64; // the most the server ever had: only going past it is progress
         let mut failures = 0u32;
-        let buf_len = chunk_size.min(size.max(1)) as usize; // every byte sent is read from the file first
         let mut buf = vec![0u8; buf_len];
         #[derive(Deserialize)]
         struct Chunk {
@@ -979,15 +1039,28 @@ impl Api {
                 .await;
             match r {
                 Ok(c) => {
-                    failures = 0;
-                    offset = c.received;
-                    if let Some(p) = progress {
-                        p(offset);
-                    }
                     if c.done {
+                        if let Some(p) = progress {
+                            p(c.received);
+                        }
                         return c
                             .node
                             .ok_or_else(|| Error::api(502, "Unexpected answer to an upload"));
+                    }
+                    // It took the chunk but has no more than before (or more than there is): this would never end.
+                    if c.received <= offset || c.received > size {
+                        return Err(Error::Other(
+                            "The upload made no progress: the server did not keep what was sent. It is tried again."
+                                .into(),
+                        ));
+                    }
+                    offset = c.received;
+                    if offset > best {
+                        best = offset;
+                        failures = 0;
+                    }
+                    if let Some(p) = progress {
+                        p(offset);
                     }
                 }
                 Err(e) => {
@@ -1053,5 +1126,79 @@ impl Api {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_real_local_addresses_may_use_plain_http() {
+        for h in [
+            "localhost",
+            "nas.local",
+            "nas.lan",
+            "nas.home.arpa",
+            "10.0.0.1",
+            "192.168.1.5",
+            "172.16.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+            "fd00::1",
+            "[fd00::1]",
+            "fc00::1",
+            "fe80::1",
+            "febf::1",
+        ] {
+            assert!(is_private_host(h), "{h}");
+        }
+        for h in [
+            "fdrive.example.com",
+            "fc-bayern.example",
+            "fd",
+            "fe80.example.com",
+            "fec0::1",
+            "2001:db8::1",
+            "[2001:db8::fd00]",
+            "172.32.0.1",
+            "8.8.8.8",
+            "example.com",
+        ] {
+            assert!(!is_private_host(h), "{h}");
+        }
+        assert_eq!(
+            normalize_server("http://[fd00::1]:8080").unwrap(),
+            "http://[fd00::1]:8080"
+        );
+        assert_eq!(
+            normalize_server("http://[fe80::1]/").unwrap(),
+            "http://[fe80::1]"
+        );
+        for s in [
+            "http://fdrive.example.com",
+            "http://fc-bayern.example:8080",
+            "http://[2001:db8::1]",
+        ] {
+            assert_eq!(
+                normalize_server(s).unwrap_err().message(),
+                "HTTPS_REQUIRED",
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chunk_is_never_empty_and_never_larger_than_the_limit_or_the_file() {
+        let mb = 1024 * 1024;
+        assert_eq!(chunk_len(8 * mb, 5 * 1024 * mb as u64).unwrap(), 8 << 20);
+        assert_eq!(chunk_len(i64::MAX, u64::MAX).unwrap() as u64, MAX_CHUNK);
+        assert_eq!(chunk_len(8 * mb, 5).unwrap(), 5);
+        assert_eq!(chunk_len(8 * mb, 0).unwrap(), 1);
+        assert!(chunk_len(0, 5).is_err());
+        assert!(chunk_len(-1, 5).is_err());
     }
 }

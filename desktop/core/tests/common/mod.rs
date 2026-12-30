@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -75,12 +76,16 @@ pub struct Side {
     pub saved: Arc<Mutex<Option<SyncState>>>,
     pub trashed: Arc<Mutex<Vec<String>>>,
     pub confirms: Arc<Mutex<Vec<usize>>>,
+    /// True: this computer's trash refuses everything (a network drive without one, a file in use).
+    pub no_trash: Arc<AtomicBool>,
 }
 
 impl Side {
     /// One sync; it must end idle. Its problems.
     pub async fn sync(&self) -> Vec<Problem> {
         self.engine.sync().await;
+        // A sync that set_excluded or set_ignore started may be running already: it then does this one's work too.
+        self.engine.wait_idle().await;
         let s = self.engine.status();
         assert_eq!(s.phase, Phase::Idle, "{:?}", s.error);
         self.engine.problems()
@@ -150,6 +155,7 @@ pub async fn make_side(c: &Ctx, folder_id: i64, label: &str, o: &SetupOpts) -> S
     let saved: Arc<Mutex<Option<SyncState>>> = Arc::default();
     let trashed: Arc<Mutex<Vec<String>>> = Arc::default();
     let confirms: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let no_trash: Arc<AtomicBool> = Arc::default();
     let api = Api::new(&c.url, &c.token);
     if o.no_batch {
         no_batches(&api);
@@ -161,13 +167,20 @@ pub async fn make_side(c: &Ctx, folder_id: i64, label: &str, o: &SetupOpts) -> S
             Box::pin(async { Ok(()) })
         })
     };
-    let mut opts = EngineOptions::new(
-        api,
-        dir.clone(),
-        folder_id,
-        save,
-        recording_trash(dir.clone(), trashed.clone()),
-    );
+    let mut opts = EngineOptions::new(api, dir.clone(), folder_id, save, {
+        let (no, yes) = (
+            refusing_trash(),
+            recording_trash(dir.clone(), trashed.clone()),
+        );
+        let refuse = no_trash.clone();
+        Arc::new(move |f| {
+            if refuse.load(Ordering::SeqCst) {
+                no(f)
+            } else {
+                yes(f)
+            }
+        })
+    });
     opts.live = false;
     opts.now = o.now.clone();
     let confirm = o.confirm.clone();
@@ -185,6 +198,7 @@ pub async fn make_side(c: &Ctx, folder_id: i64, label: &str, o: &SetupOpts) -> S
         saved,
         trashed,
         confirms,
+        no_trash,
     }
 }
 

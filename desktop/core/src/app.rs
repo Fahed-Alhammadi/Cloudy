@@ -582,6 +582,8 @@ impl App {
                 self.refresh();
                 Ok(Value::Null)
             }
+            // The updater's schedule asks only this: "state" also notes what the window has been sent.
+            "autoUpdate" => Ok(Value::Bool(self.st().settings.auto_update != Some(false))),
             "pause" => self.set_paused(&id()?, true).await.map(unit),
             "resume" => self.set_paused(&id()?, false).await.map(unit),
             "syncNow" => {
@@ -977,7 +979,7 @@ impl App {
             folder.clone(),
             a.root_id.unwrap_or(0),
             save,
-            self.trash_fn(true),
+            self.trash_fn(),
         );
         o.excluded = a.excluded.clone();
         o.ignore = self.st().settings.ignore.clone().unwrap_or_default();
@@ -1205,46 +1207,29 @@ impl App {
         );
     }
 
-    /// Puts a file or folder in the system's trash. No trash there, or the item is in use: a rename tells the two
-    /// apart. What cannot be renamed is in use and stays (the engine lists it and tries again); what can is removed
-    /// (it is in the server's trash) when `or_delete`. Without `or_delete` (items that may not be on the server) a
-    /// failed trash is only reported.
-    fn trash_fn(&self, or_delete: bool) -> crate::sync::TrashFn {
+    /// Puts a file or folder in the system's trash. When that fails (no trash there, or the item is in use) it stays
+    /// where it is: nothing is ever deleted for good (owner, 2026-12-29). The engine lists it and tries again.
+    fn trash_fn(&self) -> crate::sync::TrashFn {
         let platform = self.platform.clone();
         Arc::new(
             move |file: PathBuf| -> BoxFut<'static, crate::error::Result<()>> {
                 let platform = platform.clone();
                 Box::pin(async move {
-                    let f = file.clone();
+                    let name = file
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
                     let done = tokio::task::spawn_blocking(move || {
-                        platform.trash(f.to_string_lossy().into())
+                        platform.trash(file.to_string_lossy().into())
                     })
                     .await
-                    .map(|r| r.is_ok())
-                    .unwrap_or(false);
+                    .is_ok_and(|r| r.is_ok());
                     if done {
                         return Ok(());
                     }
-                    if !or_delete {
-                        return Err(Error::Other(
-                            "Could not move the file to the Trash. Nothing was changed.".into(),
-                        ));
-                    }
-                    let aside = file
-                        .parent()
-                        .unwrap_or(Path::new("/"))
-                        .join(format!(".cloudy-tmp-{}", hex6()));
-                    if tokio::fs::rename(&file, &aside).await.is_err() {
-                        return Err(Error::Io {
-                            kind: std::io::ErrorKind::ResourceBusy,
-                            busy: true,
-                            message: "Could not move to the trash".into(),
-                        });
-                    }
-                    if tokio::fs::remove_dir_all(&aside).await.is_err() {
-                        let _ = tokio::fs::remove_file(&aside).await;
-                    }
-                    Ok(())
+                    Err(Error::Other(format!(
+                        "“{name}” could not be moved to the Trash. If it is open in another program, close it and try again."
+                    )))
                 })
             },
         )
@@ -1356,7 +1341,9 @@ impl App {
                 .and_then(|g| g["seq"].as_u64())
                 .unwrap_or(0)
                 + 1;
-            let v = id.map(|id| json!({ "page": page, "id": id, "seq": seq }));
+            // Without any account (`id` null) Settings and About open all the same.
+            let v = (id.is_some() || st.settings.accounts.is_empty())
+                .then(|| json!({ "page": page, "id": id, "seq": seq }));
             if v.is_some() {
                 st.go_to = v.clone();
             }
@@ -1721,25 +1708,20 @@ impl App {
                     first.as_deref(),
                 );
             }
-            p @ ("account" | "activity") => {
-                if let Some(a) = acc {
-                    self.open_page(
-                        if p == "account" {
-                            "overview"
-                        } else {
-                            "activity"
-                        },
-                        Some(&a.id),
-                    );
-                }
-            }
+            // (without an account the window shows the sign-in)
+            p @ ("account" | "activity") => self.open_page(
+                if p == "account" {
+                    "overview"
+                } else {
+                    "activity"
+                },
+                acc.as_ref().map(|a| a.id.as_str()),
+            ),
             "show" => {
-                if let (Some(f), Some(r)) = (acc.and_then(|a| a.folder), rel.as_str())
-                    && !r.is_empty()
-                    && !r.split('/').any(|n| n == "..")
+                if let Some(a) = acc
+                    && let Some(p) = item_path(&a, rel)?
                 {
                     // The panel's list is a second old: the file may have gone since (same answer as showItem).
-                    let p = join_rel(Path::new(&f), r);
                     if crate::fsx::lstat_opt(&p).is_none() {
                         return Ok(json!({ "error": gone_text(&p) }));
                     }
@@ -1981,6 +1963,7 @@ impl App {
             Ok(Ok(version)) => {
                 json!({ "server": url, "version": version, "secure": url.starts_with("https://") })
             }
+            Ok(Err(e)) if e.is_redirect() => json!({ "error": e.message() }),
             Ok(Err(e)) if e.message() == "NOT_CLOUDY" => {
                 json!({ "error": "There is a website at this address, but not a Cloudy server." })
             }
@@ -2029,12 +2012,18 @@ impl App {
 
     /// "both": keep both files. "server": your copy goes to the Trash. "local": the server's version here goes to the
     /// Trash and your copy takes its name (uploaded as a new version; the server keeps the old one); the copy then goes.
-    async fn resolve_conflict(self: &Arc<Self>, id: &str, rel: &Value, choice: &Value) -> R<Value> {
+    /// `copy`: the conflicted copy's path, which names the conflict (the same file can have several).
+    async fn resolve_conflict(
+        self: &Arc<Self>,
+        id: &str,
+        copy: &Value,
+        choice: &Value,
+    ) -> R<Value> {
         let a = self.account(id)?;
         let c = self.st().runs.get(id).and_then(|r| {
             r.conflicts
                 .iter()
-                .find(|x| Some(x.path.as_str()) == rel.as_str())
+                .find(|x| Some(x.copy.as_str()) == copy.as_str())
                 .cloned()
         });
         let choice = choice
@@ -2049,12 +2038,12 @@ impl App {
         ) else {
             return Err(bad());
         };
-        // "server": only the system Trash, never a permanent delete (your copy may not be on the server yet).
-        // "local": what goes is the server's version (in its history) and your copy once it took that version's place.
-        let trash = self.trash_fn(choice == "local");
+        // Only the system Trash, never a permanent delete. When it refuses, both files stay and so does the conflict.
+        let trash = self.trash_fn();
+        let unchanged = |e: Error| Error::Other(format!("{} Nothing was changed.", e.message()));
         let r: crate::error::Result<()> = async {
             if choice == "server" {
-                trash(mine.clone()).await?;
+                trash(mine.clone()).await.map_err(unchanged)?;
             }
             if choice == "local" {
                 // Copied first under a name the engine ignores, then put in place right after the old one went: a pass
@@ -2083,7 +2072,7 @@ impl App {
                         ));
                     }
                     if crate::fsx::lstat_opt(&theirs).is_some() {
-                        trash(theirs.clone()).await?;
+                        trash(theirs.clone()).await.map_err(unchanged)?;
                     }
                     tokio::fs::rename(&tmp, &theirs).await?;
                     Ok(())
@@ -2091,7 +2080,9 @@ impl App {
                 .await;
                 let _ = tokio::fs::remove_file(&tmp).await;
                 placed?;
-                trash(mine.clone()).await?;
+                trash(mine.clone()).await.map_err(|e| {
+                    Error::Other(format!("Your version is in place now, but {}", e.message()))
+                })?;
             }
             Ok(())
         }
@@ -2441,7 +2432,7 @@ impl App {
         let folder = a.folder.clone().unwrap_or_default();
         let engine = self.st().runs.get(id).and_then(|r| r.engine.clone());
         self.stop_engine(id, false).await; // the stopped engine still holds what was last synced
-        let mut kept = 0;
+        let mut left = crate::sync::Left::default();
         if remove_local {
             let engine = match engine {
                 Some(e) => e,
@@ -2451,7 +2442,7 @@ impl App {
                         PathBuf::from(&folder),
                         a.root_id.unwrap_or(0),
                         Arc::new(|_| Box::pin(async { Ok(()) })),
-                        self.trash_fn(true),
+                        self.trash_fn(),
                     );
                     o.excluded = a.excluded.clone();
                     o.state = self.store.load_state(id);
@@ -2459,7 +2450,7 @@ impl App {
                     SyncEngine::new(o)
                 }
             };
-            kept = engine.remove_local_copies().await;
+            left = engine.remove_local_copies().await;
         }
         self.store.clear_state(id).await;
         let _ = self.store.save_conflicts(id, &[]).await; // an empty list, not none
@@ -2477,7 +2468,7 @@ impl App {
         self.save_settings().await;
         self.apply_open_at_login();
         self.refresh();
-        Ok(json!({ "ok": true, "kept": kept }))
+        Ok(json!({ "ok": true, "kept": left.changed, "refused": left.refused }))
     }
 
     /// Signed out by the server (token revoked or expired): sign in again, keeping the folder and what was synced.

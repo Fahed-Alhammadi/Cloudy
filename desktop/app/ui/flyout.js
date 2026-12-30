@@ -71,13 +71,13 @@ function render(d) {
   const first = d.accounts[0];
   const head = h('header', { class: 'fly-head' },
     h('span', { class: 'brand' }, h('img', { src: 'brand/cloud-symbol.svg', alt: '' }), 'Cloudy'),
-    first ? h('button', { class: 'btn icon-only', onclick: () => go('settings'), title: t('Settings'), 'aria-label': t('Settings') }, icon('settings')) : null,
+    h('button', { class: 'btn icon-only', onclick: () => go('settings'), title: t('Settings'), 'aria-label': t('Settings') }, icon('settings')),
     first ? h('button', { class: 'fly-me', onclick: () => go('account', first.id), title: first.displayName || first.user, 'aria-label': t('Open Cloudy') }, avatar(first)) : null);
 
   if (!first) {
     panel.replaceChildren(...[head,
       h('div', { class: 'fly-empty' }, h('p', {}, t('Sign in to start syncing.')),
-        h('button', { class: 'btn primary', onclick: () => go('settings') }, t('Sign in…'))),
+        h('button', { class: 'btn primary', onclick: () => go('account') }, t('Sign in…'))),
       foot(d)]);
     return;
   }

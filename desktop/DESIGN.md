@@ -118,6 +118,6 @@ desktop/
   check` and dev runs need no DLL or .so. Uninstall hooks: `packaging/windows/hooks.nsh` (skipped on updates) and the
   .deb's `packaging/linux/postinst.sh` / postrm. Legal texts: `app/scripts/notices.mjs` writes `src-tauri/legal/`.
 - **Badges:** `badges/windows.rs` (per-user DLL copy, HKCU handlers, the three names in HKLM through one elevated
-  `reg import`) and `badges/linux.rs` (Python extensions and emblems in `~/.local/share`); macOS turns the Finder
+  `cmd.exe` with constant `reg add` commands; at start they are served only when the names are still there) and `badges/linux.rs` (Python extensions and emblems in `~/.local/share`); macOS turns the Finder
   extension on or off with pluginkit. finder.json lives in `~/Library/Application Support/Cloudy` (macOS),
   `%APPDATA%\Cloudy` (Windows) and `~/.config/Cloudy` (Linux), where the extensions look for it.

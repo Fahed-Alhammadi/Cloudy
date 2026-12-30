@@ -51,6 +51,7 @@ Each side "changed" if it differs from base. Here is what each case does:
 | Same size, no history | The content is compared first, so a first sync into a folder that already has the files doesn't duplicate them. Servers from 1.16 list a SHA-256 per file: the local file is hashed and nothing is downloaded when they match. |
 | Renamed or moved | Detected by inode (local) or node id (server) and repeated on the other side, not transferred again. |
 | Deleted | Goes to the server trash or the computer's trash. |
+| The computer's trash refuses an item (a network drive without one, a file in use) | Never deleted for good: the item stays where it is, is listed under "Not synced", is not uploaded again, and every later pass tries again (the question below is not asked again for it while Cloudy runs). The same for a folder removed from "Folders to sync" (also after a restart), a conflict and "Stop syncing". |
 | ≥ 100 files that are a tenth of the account or more, ≥ 1,000 files, every file of an account with ≥ 10, or every file on one side, deleted at once | The app asks first. "Keep" copies the files back. |
 | A folder deleted on one side, but changed on the other | The changed files are kept and synced; only the unchanged ones are deleted. Checked again just before deleting. |
 | Same name in another case or Unicode form ("Docs"/"docs", "é" composed/decomposed) on a filesystem that treats them as one (probed: APFS, NTFS, exFAT…) | One item: the server's spelling is used, so nothing is duplicated or deleted. Case-only renames are repeated on the other side. |
@@ -154,8 +155,8 @@ loaded DLL cannot be replaced by an update; old copies are removed once unused) 
 current user (`HKCU\Software\Classes\CLSID\{…01-03}`, at every start, no administrator needed). Explorer reads its list
 of handlers only from HKLM (`…\Explorer\ShellIconOverlayIdentifiers\  Cloudy*`; tried on a Windows runner with
 Explorer screenshots: an HKCU list is ignored), so the badges are off by default on Windows and turning them on in
-Settings imports the three names with `reg import` as administrator (one Windows permission prompt; declined: they
-stay off). Two leading spaces in the names: Explorer uses only the first 15 handlers by name; this is after Dropbox's,
+Settings adds the three names with one `cmd.exe` running constant `reg add` commands as administrator (one Windows
+permission prompt; declined: they stay off). Two leading spaces in the names: Explorer uses only the first 15 handlers by name; this is after Dropbox's,
 before OneDrive's and Windows' own. Turning them off asks again to take the names out. Uninstalling (not updating)
 removes the handlers and asks to take the names out (`app/src-tauri/packaging/windows/hooks.nsh`). Explorer reads
 the list when it starts: the badges appear after signing in to Windows again. Tests: `core/tests/finder.rs`

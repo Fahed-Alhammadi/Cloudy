@@ -55,16 +55,21 @@ fn apply(shell: &Shell, on: bool, ask: bool) -> Result<String, String> {
         .map(std::path::PathBuf::from)
         .ok_or("no LOCALAPPDATA")?;
     let dir = local.join("Cloudy").join("Explorer");
+    // At start: not in Explorer's list any more (taken out by hand or by a clean-up tool): off, and the switch in
+    // Settings puts them back.
+    if on && !ask && !windows::listed() {
+        return Ok(state(false));
+    }
     if on {
         let copy = windows::install_dll(&dll, &dir, &shell.version).map_err(|e| e.to_string())?;
         windows::register_classes(&copy)?;
         if ask {
-            windows::add_to_list(&std::env::temp_dir())?;
+            windows::add_to_list()?;
         }
     } else {
         windows::unregister_classes();
         if ask {
-            windows::remove_from_list(&std::env::temp_dir());
+            windows::remove_from_list();
         }
     }
     Ok(state(on))

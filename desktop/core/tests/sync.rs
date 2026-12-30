@@ -2608,8 +2608,8 @@ async fn stop_syncing_with_remove_the_files_synced_files_go_to_the_trash_files_n
     write(a.p("Docs/a.txt"), "edited, not uploaded");
     write(a.p("Docs/Deep/new.txt"), "new");
     a.engine.stop(false).await;
-    let kept = a.engine.remove_local_copies().await;
-    assert_eq!(kept, 2);
+    let left = a.engine.remove_local_copies().await;
+    assert_eq!((left.changed, left.refused), (2, 0));
     assert_eq!(
         tree(&a.dir),
         map(&[
@@ -2824,6 +2824,367 @@ async fn an_excluded_folder_renamed_on_the_server_stays_out() {
     let mut top = names(&c.api, st.root_id).await;
     top.sort();
     assert_eq!(top, vec!["Archive", "Proj", "Videos 2025"]);
+}
+
+// ---------------------------------------------------------------- a trash that refuses
+
+fn paths(problems: &[Problem]) -> Vec<&str> {
+    let mut v: Vec<&str> = problems.iter().map(|p| p.path.as_str()).collect();
+    v.sort();
+    v
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_trash_refuses_stays_is_listed_and_goes_later_and_is_never_uploaded_again() {
+    let (_g, c) = server!();
+    let Setup { a, b, folder } = setup(&c, "no-trash", SetupOpts::default()).await;
+    mkdirp(a.p("Folder"));
+    write(a.p("Folder/x.txt"), "x");
+    write(a.p("gone.txt"), "gone");
+    write(a.p("keep.txt"), "keep");
+    a.sync().await;
+    b.sync().await;
+    std::fs::remove_file(a.p("gone.txt")).unwrap();
+    std::fs::remove_dir_all(a.p("Folder")).unwrap();
+    a.sync().await;
+    b.no_trash.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        let before = b.engine.cycles();
+        let problems = b.sync().await;
+        assert_eq!(paths(&problems), ["Folder", "gone.txt"]);
+        for p in &problems {
+            assert!(
+                p.message.contains("could not be moved to the Trash")
+                    && p.message.contains("tries again"),
+                "{}",
+                p.message
+            );
+        }
+        assert_eq!(b.engine.cycles(), before + 1, "no loop");
+        assert_eq!(read(b.p("gone.txt")), "gone");
+        assert_eq!(read(b.p("Folder/x.txt")), "x");
+        assert_eq!(names(&c.api, folder.id).await, vec!["keep.txt"]);
+    }
+    assert!(
+        !b.engine
+            .activity()
+            .iter()
+            .any(|x| x.kind == "deleted-local"),
+        "Activity does not say it went to the Trash"
+    );
+    b.no_trash.store(false, Ordering::SeqCst);
+    assert_eq!(b.sync().await, vec![]);
+    assert_eq!(b.trashed_sorted(), vec!["Folder", "gone.txt"]);
+    assert_eq!(tree(&b.dir), map(&[("keep.txt", "keep")]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deletions_the_trash_refused_are_not_asked_about_again() {
+    let (_g, c) = server!();
+    let Setup { a, b, .. } = setup(&c, "no-trash-ask", SetupOpts::default()).await;
+    for i in 0..12 {
+        write(a.p(&format!("f{i}.txt")), format!("{i}"));
+    }
+    a.sync().await;
+    b.sync().await;
+    for i in 0..12 {
+        std::fs::remove_file(a.p(&format!("f{i}.txt"))).unwrap();
+    }
+    a.sync().await;
+    b.no_trash.store(true, Ordering::SeqCst);
+    assert_eq!(b.sync().await.len(), 12);
+    assert_eq!(b.confirms(), vec![12]);
+    assert_eq!(b.sync().await.len(), 12);
+    assert_eq!(b.sync().await.len(), 12);
+    assert_eq!(b.confirms(), vec![12], "asked once");
+    b.no_trash.store(false, Ordering::SeqCst);
+    assert_eq!(b.sync().await, vec![]);
+    assert_eq!(b.confirms(), vec![12]);
+    assert!(tree(&b.dir).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turned_off_folder_the_trash_refuses_is_listed_and_tried_again_also_after_a_restart() {
+    let (_g, c) = server!();
+    let Setup { a, folder, .. } = setup(&c, "no-trash-exclude", SetupOpts::default()).await;
+    mkdirp(a.p("Photos"));
+    write(a.p("Photos/p.jpg"), "p");
+    write(a.p("top.txt"), "t");
+    a.sync().await;
+    let kept: Arc<Mutex<Vec<String>>> = Arc::default();
+    let k = kept.clone();
+    a.engine.on(Arc::new(move |ev| {
+        if let EngineEvent::Kept(f) = ev {
+            k.lock().unwrap().push(f.clone());
+        }
+    }));
+    a.no_trash.store(true, Ordering::SeqCst);
+    a.engine.set_excluded(vec!["Photos".into()]);
+    for _ in 0..3 {
+        let problems = a.sync().await;
+        assert_eq!(paths(&problems), ["Photos"]);
+        assert!(
+            problems[0]
+                .message
+                .contains("could not be moved to the Trash"),
+            "{}",
+            problems[0].message
+        );
+        assert_eq!(read(a.p("Photos/p.jpg")), "p");
+    }
+    assert!(
+        kept.lock().unwrap().is_empty(),
+        "no notification saying it has changes"
+    );
+    // turned on again: it is simply in sync, nothing is transferred
+    let before = a.engine.activity().len();
+    a.engine.set_excluded(vec![]);
+    assert_eq!(a.sync().await, vec![]);
+    assert_eq!(a.engine.activity().len(), before);
+    // off again, and Cloudy restarted: still tried, and gone once the trash takes it
+    a.engine.set_excluded(vec!["Photos".into()]);
+    assert_eq!(paths(&a.sync().await), ["Photos"]);
+    a.engine.stop(true).await;
+    let mut o = EngineOptions::new(
+        Api::new(&c.url, &c.token),
+        a.dir.clone(),
+        folder.id,
+        no_save(),
+        recording_trash(a.dir.clone(), a.trashed.clone()),
+    );
+    o.live = false;
+    o.excluded = vec!["Photos".into()];
+    o.state = Some(a.state());
+    let again = SyncEngine::new(o);
+    again.sync().await;
+    assert_eq!(again.problems(), vec![]);
+    assert_eq!(a.trashed(), vec!["Photos"]);
+    assert_eq!(tree(&a.dir), map(&[("top.txt", "t")]));
+    assert_eq!(names(&c.api, folder.id).await, vec!["Photos", "top.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deleted_folder_with_ignored_items_stays_whole_while_the_trash_refuses() {
+    let (_g, c) = server!();
+    let Setup { a, b, folder } = setup(&c, "no-trash-ignore", SetupOpts::default()).await;
+    mkdirp(a.p("Proj"));
+    write(a.p("Proj/x.txt"), "x");
+    write(a.p("Proj/y.txt"), "y");
+    a.sync().await;
+    b.sync().await;
+    a.engine.set_ignore(vec!["*.tmp".into()]);
+    write(a.p("Proj/cache.tmp"), "never synced");
+    a.sync().await;
+    std::fs::remove_dir_all(b.p("Proj")).unwrap();
+    b.sync().await;
+    a.no_trash.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(paths(&a.sync().await), ["Proj"]);
+        assert_eq!(read(a.p("Proj/x.txt")), "x");
+        assert_eq!(read(a.p("Proj/y.txt")), "y");
+        assert_eq!(names(&c.api, folder.id).await, Vec::<String>::new());
+    }
+    a.no_trash.store(false, Ordering::SeqCst);
+    a.sync().await;
+    assert_eq!(a.trashed_sorted(), vec!["Proj/x.txt", "Proj/y.txt"]);
+    assert_eq!(read(a.p("Proj/cache.tmp")), "never synced");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_syncing_with_remove_the_files_counts_what_the_trash_refuses_on_its_own() {
+    let (_g, c) = server!();
+    let Setup { a, .. } = setup(&c, "no-trash-stop", SetupOpts::default()).await;
+    mkdirp(a.p("Docs"));
+    write(a.p("Docs/a.txt"), "a");
+    write(a.p("Docs/b.txt"), "b");
+    write(a.p("top.txt"), "t");
+    a.sync().await;
+    later().await;
+    write(a.p("top.txt"), "edited, not uploaded");
+    a.engine.stop(false).await;
+    a.no_trash.store(true, Ordering::SeqCst);
+    let left = a.engine.remove_local_copies().await;
+    assert_eq!((left.changed, left.refused), (1, 2));
+    assert_eq!(read(a.p("Docs/a.txt")), "a");
+}
+
+// ---------------------------------------------------------------- moves
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rename_a_folder_and_move_a_file_into_it() {
+    let (_g, c) = server!();
+    let Setup { a, b, folder } = setup(&c, "rename-into", SetupOpts::default()).await;
+    // several, because the order the moves are found in differs from run to run
+    for i in 0..6 {
+        mkdirp(a.p(&format!("Old{i}/Sub")));
+        write(a.p(&format!("Old{i}/in.txt")), format!("in {i}"));
+        write(a.p(&format!("file{i}.txt")), format!("file {i}"));
+        write(a.p(&format!("deep{i}.txt")), format!("deep {i}"));
+        mkdirp(a.p(&format!("Moved{i}")));
+        write(a.p(&format!("Moved{i}/m.txt")), format!("m {i}"));
+    }
+    mkdirp(a.p("P/Old"));
+    write(a.p("P/Old/in.txt"), "nested");
+    write(a.p("shallow.txt"), "shallow");
+    a.sync().await;
+    b.sync().await;
+    let was = a.state().base;
+    let mut moved: Vec<(String, String)> = vec![
+        ("P/Old".into(), "P/New".into()),
+        ("shallow.txt".into(), "P/New/shallow.txt".into()),
+    ];
+    for i in 0..6 {
+        moved.push((format!("Old{i}"), format!("New{i}")));
+        moved.push((format!("file{i}.txt"), format!("New{i}/file{i}.txt")));
+        moved.push((format!("deep{i}.txt"), format!("New{i}/Sub/deep{i}.txt")));
+        moved.push((format!("Moved{i}"), format!("New{i}/Moved{i}")));
+    }
+    for (from, to) in &moved {
+        std::fs::rename(a.p(from), a.p(to)).unwrap();
+    }
+    let want = tree(&a.dir);
+    for side in [&a, &b] {
+        let before = side.engine.activity().len();
+        assert_eq!(side.sync().await, vec![]);
+        let now = side.state().base;
+        for (from, to) in &moved {
+            assert_eq!(now[to].id, was[from].id, "{from} -> {to}: the same item");
+        }
+        let log = side.engine.activity();
+        let kinds: Vec<&str> = log[..log.len() - before]
+            .iter()
+            .map(|x| x.kind.as_str())
+            .collect();
+        assert!(
+            kinds.iter().all(|k| *k == "moved"),
+            "nothing made or transferred again: {kinds:?}"
+        );
+        assert_eq!(side.trashed(), Vec::<String>::new());
+        assert_eq!(tree(&side.dir), want);
+    }
+    let mut top: Vec<String> = (0..6).map(|i| format!("New{i}")).collect();
+    top.push("P".into());
+    assert_eq!(names(&c.api, folder.id).await, top);
+}
+
+// ---------------------------------------------------------------- badges and folder-only rules
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn badges_a_folder_only_rule_hides_folders_not_files_of_that_name() {
+    let (_g, c) = server!();
+    let Setup { a, .. } = setup(&c, "badge-rule", SetupOpts::default()).await;
+    a.engine.set_ignore(vec!["build/".into()]);
+    mkdirp(a.p("Docs"));
+    mkdirp(a.p("build"));
+    write(a.p("build/out.txt"), "never synced");
+    write(a.p("Docs/build"), "a file");
+    assert_eq!(a.engine.badge("Docs/build"), Some(Badge::Syncing));
+    assert_eq!(a.engine.badge("build"), None);
+    a.sync().await;
+    assert_eq!(a.engine.badge("Docs/build"), Some(Badge::Synced));
+    assert_eq!(a.engine.badge("build"), None);
+    assert_eq!(a.engine.badge("build/out.txt"), None);
+}
+
+// ---------------------------------------------------------------- a server that answers nonsense (no server needed)
+
+/// An Api whose every request is answered by `answer`; the requests it saw.
+fn faked(
+    answer: impl Fn(&Method, &str) -> Fake + Send + Sync + 'static,
+) -> (Arc<Api>, Arc<Mutex<Vec<String>>>) {
+    let api = Api::new("http://127.0.0.1:1", "t");
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let s = seen.clone();
+    api.hooks.write().unwrap().request = Some(Arc::new(move |m, path| {
+        s.lock().unwrap().push(format!("{m} {path}"));
+        answer(m, path)
+    }));
+    (api, seen)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upload_that_makes_no_progress_or_has_no_chunk_size_fails_instead_of_going_on_for_ever()
+{
+    let dir = tempdir("cloudy-stuck-");
+    write(dir.path().join("f"), "hello");
+    for (chunk, received, puts) in [
+        ("0", "0", 0),
+        ("-5", "0", 0),
+        ("4", "0", 1),
+        ("4", "99999", 1),
+    ] {
+        let started = format!("{{\"id\":\"u1\",\"chunkSize\":{chunk}}}");
+        let stored = format!("{{\"received\":{received},\"done\":false}}");
+        let (api, seen) = faked(move |m, _| match *m {
+            Method::POST => Fake::Respond(200, started.clone()),
+            Method::PUT => Fake::Respond(200, stored.clone()),
+            _ => Fake::Respond(204, String::new()),
+        });
+        let r = tokio::time::timeout(
+            Duration::from_secs(10),
+            api.upload(1, "f", &dir.path().join("f"), 5, None, None),
+        )
+        .await
+        .expect("it ends");
+        let e = r.expect_err("refused");
+        assert!(!e.is_fatal(), "that file's problem only: {e}");
+        let seen = seen.lock().unwrap().clone();
+        let n = seen.iter().filter(|x| x.starts_with("PUT")).count();
+        assert_eq!(n, puts, "chunkSize {chunk}, received {received}: {seen:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_stops_past_the_announced_size() {
+    let dir = tempdir("cloudy-long-");
+    let to = dir.path().join("f");
+    let (api, _) = faked(|_, _| Fake::Respond(200, "x".repeat(100)));
+    api.download(1, &to, Some(5), None, None)
+        .await
+        .expect_err("more than announced");
+    assert!(std::fs::metadata(&to).map_or(0, |m| m.len()) <= 5);
+    api.download(1, &to, Some(100), None, None).await.unwrap();
+    assert_eq!(std::fs::metadata(&to).unwrap().len(), 100);
+}
+
+/// A small server that sends everything on to `target` (its answer) and counts what it gets itself.
+async fn forwarding(target: Option<String>) -> (String, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let app = axum::Router::new().fallback(move || {
+        let (h, target) = (h.clone(), target.clone());
+        async move {
+            h.fetch_add(1, Ordering::SeqCst);
+            match target {
+                Some(t) => (
+                    axum::http::StatusCode::TEMPORARY_REDIRECT,
+                    [("location", t)],
+                ),
+                None => (axum::http::StatusCode::OK, [("location", String::new())]),
+            }
+        }
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (url, hits)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_redirect_is_not_followed_with_the_password_and_is_said_in_plain_words() {
+    let (elsewhere, reached) = forwarding(None).await;
+    let (server, _) = forwarding(Some(format!("{elsewhere}/x?y=secret"))).await;
+    let e = Api::login(&server, "admin", "the password", None, "test")
+        .await
+        .expect_err("not signed in");
+    assert!(e.message().contains(&elsewhere), "{e}");
+    assert!(!e.message().contains("secret"), "{e}");
+    let e = Api::server_version(&server, None).await.expect_err("no");
+    assert!(e.message().contains(&elsewhere), "{e}");
+    let api = Api::new(&server, "token");
+    let e = api.node(1).await.expect_err("no listing");
+    assert!(e.is_fatal(), "the pass stops, not one problem per file");
+    assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing was sent on");
 }
 
 /// Windows: a file a program holds open so that nobody may change it (Excel, Word) is left alone, said to be in use,

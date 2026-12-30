@@ -52,70 +52,39 @@ fn reg(args: &[&str]) -> (bool, String) {
     }
 }
 
-/// A .reg file as reg.exe reads it: UTF-16LE with a byte order mark, Windows line ends.
-pub fn reg_file(lines: &[String]) -> Vec<u8> {
-    let mut text = vec![
-        "Windows Registry Editor Version 5.00".to_string(),
-        String::new(),
-    ];
-    text.extend(lines.iter().cloned());
-    text.push(String::new());
-    let mut out = vec![0xff, 0xfe];
-    for unit in text.join("\r\n").encode_utf16() {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
-    out
-}
-
-fn hklm_overlays() -> String {
-    format!(r"HKEY_LOCAL_MACHINE\{OVERLAYS}")
-}
-
-/// The lines that add Cloudy's three names to Explorer's list.
-pub fn add_lines() -> Vec<String> {
-    NAMES
+/// The command line for cmd.exe that puts Cloudy's three names into Explorer's list (`add`) or takes them out, all in
+/// one go. Constant but for reg.exe's full path: nothing on the way to the administrator's rights can be changed by
+/// another program of this user (a .reg file in %TEMP% could). `/d`: no AutoRun command of the user's either.
+/// `root`: `HKLM` (tests: a key of their own).
+fn list_command(reg_exe: &str, root: &str, add: bool) -> String {
+    let all: Vec<String> = NAMES
         .iter()
         .zip(CLSIDS)
-        .flat_map(|(n, id)| {
-            [
-                format!("[{}\\{n}]", hklm_overlays()),
-                format!("@=\"{id}\""),
-                String::new(),
-            ]
+        .map(|(n, id)| {
+            let key = format!(r"{root}\{OVERLAYS}\{n}");
+            if add {
+                format!(r#""{reg_exe}" add "{key}" /ve /t REG_SZ /d "{id}" /f /reg:64"#)
+            } else {
+                format!(r#""{reg_exe}" delete "{key}" /f /reg:64"#)
+            }
         })
-        .collect()
+        .collect();
+    format!(r#"/d /s /c "{}""#, all.join(" & "))
 }
 
-/// The lines that take them out again.
-pub fn remove_lines() -> Vec<String> {
-    NAMES
-        .iter()
-        .flat_map(|n| [format!("[-{}\\{n}]", hklm_overlays()), String::new()])
-        .collect()
-}
-
-/// Imports a .reg file as administrator: Windows asks the user ("Do you want to allow this app to make changes?").
-/// Explorer reads its list of overlay handlers only from HKLM (an HKCU list is ignored), so the three names need
-/// it, once; the handlers themselves (the DLL path, which changes with each version) stay in HKCU. Returns when
-/// done; whether it worked is checked by reading the registry afterwards (declined: unchanged).
-fn import_as_admin(lines: &[String], tmp: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(tmp)?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let file = tmp.join(format!("cloudy-badges-{}-{stamp}.reg", std::process::id()));
-    std::fs::write(&file, reg_file(lines))?;
-    let script = "$p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\reg.exe') -ArgumentList ('import \"' + $env:CLOUDY_REG + '\"') -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode";
+/// Changes Explorer's list as administrator: Windows asks the user once ("Do you want to allow this app to make
+/// changes?"). Explorer reads its list of overlay handlers only from HKLM (an HKCU list is ignored), so the three
+/// names need it, once; the handlers themselves (the DLL path, which changes with each version) stay in HKCU. Returns
+/// when done; whether it worked is checked by reading the registry afterwards (declined: unchanged).
+/// PowerShell only shows the prompt (`-Verb RunAs`); the system folder comes from Windows, not from the environment.
+fn change_list_as_admin(root: &str, add: bool) {
+    let command = list_command("*", root, add);
+    let script = format!(
+        "$s = [Environment]::SystemDirectory; $p = Start-Process -FilePath ($s + '\\cmd.exe') -ArgumentList ('{command}'.Replace('*', $s + '\\reg.exe')) -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode"
+    );
     let ps = system32(r"WindowsPowerShell\v1.0\powershell.exe");
-    let _ = hidden(
-        Command::new(ps)
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("CLOUDY_REG", &file),
-    )
-    .status();
-    let _ = std::fs::remove_file(&file);
-    Ok(())
+    let _ = hidden(Command::new(ps).args(["-NoProfile", "-NonInteractive", "-Command", &script]))
+        .status();
 }
 
 /// Whether Explorer's list (HKLM) has Cloudy's three handlers.
@@ -157,11 +126,11 @@ pub fn unregister_classes() {
 
 /// Puts Cloudy's handlers into Explorer's list, asking for administrator permission (only when missing). An error
 /// when they are still missing afterwards (the user declined).
-pub fn add_to_list(tmp: &Path) -> Result<(), String> {
+pub fn add_to_list() -> Result<(), String> {
     if listed() {
         return Ok(());
     }
-    import_as_admin(&add_lines(), tmp).map_err(|e| e.to_string())?;
+    change_list_as_admin("HKLM", true);
     if listed() {
         Ok(())
     } else {
@@ -170,12 +139,12 @@ pub fn add_to_list(tmp: &Path) -> Result<(), String> {
 }
 
 /// Takes them out of Explorer's list again (asks for administrator permission; declined: they stay listed, unused).
-pub fn remove_from_list(tmp: &Path) {
+pub fn remove_from_list() {
     let any = NAMES
         .iter()
         .any(|n| reg(&["query", &format!(r"HKLM\{OVERLAYS}\{n}"), "/reg:64"]).0);
     if any {
-        let _ = import_as_admin(&remove_lines(), tmp);
+        change_list_as_admin("HKLM", false);
     }
 }
 
@@ -230,27 +199,72 @@ mod tests {
     }
 
     #[test]
-    fn the_reg_file_is_utf16_with_a_bom_and_the_three_names() {
-        let bytes = reg_file(&add_lines());
-        assert_eq!(&bytes[..2], &[0xff, 0xfe]);
-        let units: Vec<u16> = bytes[2..]
-            .chunks(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        let text = String::from_utf16(&units).unwrap();
-        assert!(text.starts_with("Windows Registry Editor Version 5.00\r\n\r\n"));
+    fn one_command_changes_the_three_names_with_full_paths_and_the_leading_spaces() {
+        let exe = r"C:\Windows\System32\reg.exe";
+        let add = list_command(exe, "HKLM", true);
+        assert!(add.starts_with(&format!(r#"/d /s /c ""{exe}" add "#)));
         for (n, id) in NAMES.iter().zip(CLSIDS) {
-            assert!(text.contains(&format!(
-                "[HKEY_LOCAL_MACHINE\\{OVERLAYS}\\{n}]\r\n@=\"{id}\""
+            assert!(n.starts_with("  Cloudy"));
+            assert!(add.contains(&format!(
+                r#""{exe}" add "HKLM\{OVERLAYS}\{n}" /ve /t REG_SZ /d "{id}" /f /reg:64"#
             )));
         }
-        let gone = String::from_utf16(
-            &reg_file(&remove_lines())[2..]
-                .chunks(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
-        assert!(gone.contains(&format!("[-HKEY_LOCAL_MACHINE\\{OVERLAYS}\\  CloudyError]")));
+        let remove = list_command(exe, "HKLM", false);
+        for n in NAMES {
+            assert!(remove.contains(&format!(
+                r#""{exe}" delete "HKLM\{OVERLAYS}\{n}" /f /reg:64"#
+            )));
+        }
+        for c in [&add, &remove] {
+            assert_eq!(c.matches(exe).count(), 3);
+            // nothing cmd.exe or the PowerShell line around it would take for more than text
+            assert!(!c.contains(['%', '\'', '^', '|', '<', '>', '*', '\n']));
+        }
+    }
+
+    /// Runs `change` (add, then remove) on a key of this test's own, for this user: the names there after each.
+    #[cfg(windows)]
+    fn tried(what: &str, change: impl Fn(&str, bool)) -> [Vec<bool>; 2] {
+        let top = format!(r"HKCU\Software\Cloudy test {what} {}", std::process::id());
+        let there = || {
+            let one = |(n, id): (&str, &str)| {
+                let key = format!(r"{top}\{OVERLAYS}\{n}");
+                let (ok, out) = reg(&["query", &key, "/ve", "/reg:64"]);
+                ok && out.contains(id)
+            };
+            NAMES.into_iter().zip(CLSIDS).map(one).collect()
+        };
+        change(&top, true);
+        let added = there();
+        change(&top, false);
+        let left = there();
+        reg(&["delete", &top, "/f", "/reg:64"]);
+        [added, left]
+    }
+
+    /// The command as cmd.exe and reg.exe really read it (no administrator).
+    #[cfg(windows)]
+    #[test]
+    fn the_command_works_as_windows_reads_it() {
+        use std::os::windows::process::CommandExt;
+        let exe = system32("reg.exe").to_string_lossy().into_owned();
+        let got = tried("cmd", |root, add| {
+            let out = Command::new(system32("cmd.exe"))
+                .raw_arg(list_command(&exe, root, add))
+                .output()
+                .unwrap();
+            println!("{out:?}");
+        });
+        assert_eq!(got, [vec![true; 3], vec![false; 3]]);
+    }
+
+    /// The whole way through PowerShell and `-Verb RunAs`. By hand, from a terminal that already is an administrator's
+    /// (anywhere else Windows asks): `cargo test -p cloudy-desktop -- --ignored the_whole_way`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "asks for administrator permission"]
+    fn the_whole_way_as_administrator() {
+        let got = tried("runas", change_list_as_admin);
+        assert_eq!(got, [vec![true; 3], vec![false; 3]]);
     }
 }

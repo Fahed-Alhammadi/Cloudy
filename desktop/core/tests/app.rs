@@ -4,6 +4,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ struct Fake {
     notes: Mutex<Vec<(String, String)>>,
     opened: Mutex<Vec<String>>,
     choose: Mutex<Option<String>>,
+    no_trash: AtomicBool,
 }
 
 impl Platform for Fake {
@@ -36,6 +38,9 @@ impl Platform for Fake {
         self.secure
     }
     fn trash(&self, path: String) -> Result<(), String> {
+        if self.no_trash.load(Ordering::SeqCst) {
+            return Err("no trash here".into());
+        }
         let p = std::path::Path::new(&path);
         if p.is_dir() {
             std::fs::remove_dir_all(p)
@@ -272,6 +277,22 @@ async fn sign_in_set_up_sync_badges_conflicts_stop_and_sign_out() {
         .await
         .unwrap();
     assert!(r["error"].as_str().is_some(), "{r}");
+    // the tray panel's "show" takes the same plain paths only
+    e.fake.opened.lock().unwrap().clear();
+    for rel in [
+        format!("{name}/./hello.txt"),
+        format!("{name}//hello.txt"),
+        format!("../{name}/hello.txt"),
+    ] {
+        let r = e.app.call("flyoutDo", args(json!(["show", id, rel]))).await;
+        assert_eq!(r, Ok(Value::Null), "{rel}");
+    }
+    assert!(e.fake.opened.lock().unwrap().is_empty());
+    e.app
+        .call("flyoutDo", args(json!(["show", id, hello])))
+        .await
+        .unwrap();
+    assert_eq!(e.fake.opened.lock().unwrap().len(), 1);
     let entry = activity()
         .await
         .into_iter()
@@ -400,9 +421,35 @@ async fn sign_in_set_up_sync_badges_conflicts_stop_and_sign_out() {
             .iter()
             .any(|(t, _)| t == "Edited in two places")
     );
+    // a trash that refuses: nothing is deleted for good, both files stay and so does the conflict
+    let copy = list[0]["copy"].as_str().unwrap().to_string();
+    let files = || {
+        let mut v: Vec<String> = tree(&local).into_values().collect();
+        v.sort();
+        v
+    };
+    e.fake.no_trash.store(true, Ordering::SeqCst);
+    for choice in ["local", "server"] {
+        let r = e
+            .app
+            .call("resolveConflict", args(json!([id, copy, choice])))
+            .await
+            .unwrap();
+        let said = r["error"].as_str().expect("an error");
+        assert!(said.contains("Nothing was changed"), "{choice}: {said}");
+        assert_eq!(files(), ["edited here", "edited on the server"]);
+    }
+    e.fake.no_trash.store(false, Ordering::SeqCst);
+    // a conflict is named by its copy: one file can have several
+    assert_eq!(
+        e.app
+            .call("resolveConflict", args(json!([id, rel, "local"])))
+            .await,
+        Err("bad argument".into())
+    );
     let r = e
         .app
-        .call("resolveConflict", args(json!([id, rel, "local"])))
+        .call("resolveConflict", args(json!([id, copy, "local"])))
         .await
         .unwrap();
     assert_eq!(r, json!({ "ok": true }));
@@ -508,4 +555,34 @@ async fn without_a_secret_store_the_sign_in_lasts_the_session_unless_kept() {
     );
     again.call("logout", args(json!([id]))).await.unwrap();
     again.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_and_about_open_without_an_account_and_the_updater_asks_only_its_own_switch() {
+    let e = env(true).await;
+    let opened: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let o = opened.clone();
+    e.app.subscribe(Arc::new(move |kind, data| {
+        if kind == "open" {
+            o.lock().unwrap().push(serde_json::from_str(data).unwrap());
+        }
+    }));
+    for (what, page) in [
+        ("settings", "settings"),
+        ("about", "settings/about"),
+        ("account", "overview"),
+    ] {
+        e.app.call("flyoutDo", args(json!([what]))).await.unwrap();
+        assert_eq!(opened.lock().unwrap().last().unwrap()["page"], page);
+        let s = e.app.call("state", vec![]).await.unwrap();
+        assert_eq!(s["goTo"]["page"], page);
+        assert_eq!(s["goTo"]["id"], Value::Null);
+    }
+    assert_eq!(e.app.call("autoUpdate", vec![]).await, Ok(json!(true)));
+    e.app
+        .call("setAutoUpdate", args(json!([false])))
+        .await
+        .unwrap();
+    assert_eq!(e.app.call("autoUpdate", vec![]).await, Ok(json!(false)));
+    e.app.shutdown().await;
 }

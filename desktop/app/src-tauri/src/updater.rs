@@ -156,8 +156,8 @@ impl Updater {
         let Some(shell) = self.shell.upgrade() else {
             return false;
         };
-        let state = shell.core().await.call("state", vec![]).await;
-        state.map(|s| s["autoUpdate"] != false).unwrap_or(true)
+        let on = shell.core().await.call("autoUpdate", vec![]).await;
+        on.map(|v| v != false).unwrap_or(true)
     }
 
     pub async fn check(&self) {

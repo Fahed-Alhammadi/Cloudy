@@ -57,9 +57,14 @@ impl Error {
     }
 
     /// Signed out, no answer, or the server is restarting or unreachable behind its proxy (502/503/504): stops every
-    /// worker of the cycle instead of failing file by file.
+    /// worker of the cycle instead of failing file by file. A redirect too: something else answers at that address.
     pub fn is_fatal(&self) -> bool {
-        matches!(self.status(), Some(401 | 502..=504)) || self.is_network()
+        matches!(self.status(), Some(401 | 502..=504)) || self.is_redirect() || self.is_network()
+    }
+
+    /// The address answers with "go somewhere else", which is never followed (see `api::redirected`).
+    pub fn is_redirect(&self) -> bool {
+        matches!(self.status(), Some(300..=399))
     }
 
     /// Any other 5xx answered for one file's own request; "storage full" (507) is about one upload.

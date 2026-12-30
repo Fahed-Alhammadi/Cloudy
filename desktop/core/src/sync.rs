@@ -98,7 +98,7 @@ impl EngineOptions {
     }
 }
 
-const MESSAGES: [(&str, &str); 9] = [
+const MESSAGES: [(&str, &str); 11] = [
     (
         "case",
         "Another item has the same name with different upper/lower case",
@@ -117,7 +117,24 @@ const MESSAGES: [(&str, &str); 9] = [
         "Its folder links to a place outside the sync folder",
     ),
     ("cancelled", "Cancelled. It waits until you choose Retry."),
+    (
+        "notTrashed",
+        "Deleted on the server, but it could not be moved to the Trash, so it is still here. Close the programs that use it, or delete it yourself. Cloudy tries again later.",
+    ),
+    (
+        "offNotTrashed",
+        "No longer synced, but it could not be moved to the Trash, so it is still on this computer. Close the programs that use it, or delete it yourself. Cloudy tries again later.",
+    ),
 ];
+
+/// What `remove_local_copies` left on this computer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Left {
+    /// Files that are new, edited or unreadable.
+    pub changed: usize,
+    /// Items the trash refused.
+    pub refused: usize,
+}
 
 /// The "delete them too?" question: from this many files, when they are a tenth of the account's files or more…
 const MASS_DELETE: usize = 100;
@@ -304,7 +321,12 @@ struct Inner {
     watching: bool,
     live: Option<CancellationToken>,
     abort: CancellationToken,
+    /// Folders turned off that are still on this computer: they go to the trash at the start of a cycle, and stay in
+    /// this list (and in the base) while the trash refuses them.
     pending_remove: Vec<String>,
+    /// Deleted on the server, but refused by the trash here: tried again by every pass, without asking again whether
+    /// that many files may go.
+    not_trashed: HashSet<String>,
     fold: Option<Fold>,
     remote_names: HashMap<String, HashMap<String, String>>,
     last_save: i64,
@@ -444,6 +466,17 @@ impl SyncEngine {
             ),
         };
         state.root = Some(root_s);
+        // Turned off, but still in the base: Cloudy quit before the trash took it (see `remove_excluded`).
+        let pending_remove = if o.excluded.is_empty() {
+            vec![]
+        } else {
+            let mut there: HashSet<String> = state.base.keys().cloned().collect();
+            for k in state.base.keys() {
+                add_ancestors(&mut there, k);
+            }
+            let left = o.excluded.iter().filter(|e| there.contains(*e));
+            left.cloned().collect()
+        };
         let inner = Inner {
             excluded: Arc::new(o.excluded.clone()),
             state,
@@ -471,7 +504,8 @@ impl SyncEngine {
             watching: false,
             live: None,
             abort: CancellationToken::new(),
-            pending_remove: vec![],
+            pending_remove,
+            not_trashed: HashSet::new(),
             fold: None,
             remote_names: HashMap::new(),
             last_save: 0,
@@ -876,7 +910,8 @@ impl SyncEngine {
         }
     }
 
-    async fn wait_idle(&self) {
+    /// Returns once no cycle runs.
+    pub async fn wait_idle(&self) {
         loop {
             let n = self.idle.notified();
             tokio::pin!(n);
@@ -1268,7 +1303,7 @@ impl SyncEngine {
             && (is_ignored(name_of(rel))
                 || self.is_excluded(rel)
                 || rules.covers(rel)
-                || rules.matches(name_of(rel), true).is_some())
+                || (rules.matches(name_of(rel), true).is_some() && self.is_dir_here(rel)))
         {
             return None;
         }
@@ -1299,6 +1334,13 @@ impl SyncEngine {
                 Badge::Syncing
             })
         })
+    }
+
+    /// Whether `rel` is a folder: as last synced, else as it is on disk.
+    fn is_dir_here(&self, rel: &str) -> bool {
+        let key = self.badge_key(rel);
+        self.with(|i| i.state.base.get(&key).map(|b| b.dir))
+            .unwrap_or_else(|| fsx::lstat_opt(&self.full(rel)).is_some_and(|m| m.is_dir))
     }
 
     /// Counts what the sync state holds.
@@ -1382,12 +1424,13 @@ impl SyncEngine {
     }
 
     /// After "Stop syncing" with "Also remove the files" (the engine is stopped): everything exactly as last synced
-    /// goes to the Trash; new, edited or unreadable files stay. Returns how many files stayed.
-    pub async fn remove_local_copies(&self) -> usize {
-        let mut kept = 0usize;
+    /// goes to the Trash; new, edited or unreadable files stay, and so does what the Trash refuses. Returns how many
+    /// of each stayed.
+    pub async fn remove_local_copies(&self) -> Left {
+        let mut left = Left::default();
         let mut stack: Vec<String> = vec![];
         let Ok(names) = read_names(&self.root).await else {
-            return 0;
+            return left;
         };
         for n in names.into_iter().rev() {
             if !is_ignored(&n) {
@@ -1404,12 +1447,12 @@ impl SyncEngine {
                     continue;
                 }
                 if !st.is_dir {
-                    kept += 1;
+                    left.refused += 1;
                     continue;
                 }
             }
             if !st.is_dir {
-                kept += 1;
+                left.changed += 1;
                 continue;
             }
             match read_names(&file).await {
@@ -1420,10 +1463,10 @@ impl SyncEngine {
                         }
                     }
                 }
-                Err(_) => kept += 1,
+                Err(_) => left.changed += 1,
             }
         }
-        kept
+        left
     }
 
     /// `rel` as the state spells it: the file manager passes the name on disk, which can differ in form or case.
@@ -1777,8 +1820,11 @@ impl SyncEngine {
             .is_some()
     }
 
+    /// Folders turned off leave this computer. One the trash refuses stays where it is, is listed as a problem and
+    /// stays pending: the next cycle tries again.
     async fn remove_excluded(&self) {
         let pending = self.with(|i| std::mem::take(&mut i.pending_remove));
+        let mut refused = vec![];
         for e in pending {
             let skip = self.with(|i| {
                 !i.excluded.contains(&e) || !i.state.base.keys().any(|k| *k == e || under(k, &e))
@@ -1786,19 +1832,30 @@ impl SyncEngine {
             if skip {
                 continue;
             }
-            if self.local_tree_unchanged(&e).await {
+            if fsx::alstat_opt(&self.full(&e)).await.is_none() {
+                // gone already
+            } else if self.local_tree_unchanged(&e).await {
                 let w = self.begin_write(&[&e]);
-                // In use, so not removed: say so like a folder with changes ("kept on this computer").
-                if (self.o.trash)(self.full(&e)).await.is_err() {
-                    self.emit(EngineEvent::Kept(e.clone()));
-                }
+                let gone = (self.o.trash)(self.full(&e)).await.is_ok();
                 self.end_write(w).await;
+                if !gone {
+                    self.problem(&e, self.msg("offNotTrashed"));
+                    refused.push(e);
+                    continue;
+                }
             } else {
                 self.emit(EngineEvent::Kept(e.clone()));
             }
             self.forget(&e);
             self.with(|i| i.base_index = None);
         }
+        self.with(|i| {
+            for e in refused {
+                if i.excluded.contains(&e) && !i.pending_remove.contains(&e) {
+                    i.pending_remove.push(e);
+                }
+            }
+        });
     }
 
     /// True when everything at `rel` on this computer is exactly what was last synced (matched by inode): removing it
@@ -1950,8 +2007,9 @@ impl SyncEngine {
         })
     }
 
-    /// Trashes everything under `dir` except `keep` and the folders on the way to them.
-    async fn trash_around(&self, dir: &Path, keep: &[PathBuf]) -> Result<()> {
+    /// Trashes everything under `dir` except `keep` and the folders on the way to them. False: the trash refused some.
+    async fn trash_around(&self, dir: &Path, keep: &[PathBuf]) -> Result<bool> {
+        let mut all = true;
         let mut stack = vec![dir.to_path_buf()];
         while let Some(d) = stack.pop() {
             for n in read_names(&d).await? {
@@ -1963,10 +2021,17 @@ impl SyncEngine {
                     stack.push(f);
                     continue;
                 }
-                (self.o.trash)(f).await?;
+                all &= (self.o.trash)(f).await.is_ok();
             }
         }
-        Ok(())
+        Ok(all)
+    }
+
+    /// `p`, deleted on the server, could not be moved to the trash: it stays, and stays in the base, so it is not
+    /// taken for a new item and uploaded; the next pass tries again.
+    fn refused_by_trash(&self, p: &str) -> Error {
+        self.with(|i| i.not_trashed.insert(p.to_string()));
+        Error::Other(self.msg("notTrashed"))
     }
 
     // ------------------------------------------------------------ one cycle
@@ -2872,14 +2937,19 @@ impl SyncEngine {
             return Ok(false);
         }
         let mut moves = moves;
-        moves.sort_by_key(|m| depth(&m.from));
+        // By where they go, so the folder something moves into is there first (as itself, renamed or moved, not made
+        // anew); folders before files.
+        moves.sort_by_cached_key(|m| {
+            let dir = self.with(|i| i.state.base.get(&m.from).is_some_and(|b| b.dir));
+            (depth(&m.to), !dir)
+        });
         let mut done: HashSet<String> = HashSet::new();
         for m in moves {
             if self.with(|i| i.paused || i.stopped) {
                 break; // the rest waits for the next cycle
             }
-            if ancestor_in(&done, &m.from) {
-                continue; // moved along with its folder
+            if ancestor_in(&done, &m.from) || ancestor_in(&done, &m.to) {
+                continue; // moved along with its folder, or going into one that has just moved: the next cycle sees
             }
             if self.is_unknown(&m.from) || self.is_unknown(&m.to) {
                 continue;
@@ -2898,6 +2968,19 @@ impl SyncEngine {
                     let moved = self.api.move_node(id, parent_id, name_of(&m.to)).await?;
                     self.rebase(&m.from, &m.to);
                     self.spell(&m.to, name_of(&m.to)); // the server now has the local spelling
+                    // This cycle's listing follows, for the moves into this folder that come next.
+                    if moved.is_dir {
+                        let mut rem = remote.lock().unwrap();
+                        let keys: Vec<String> = rem
+                            .keys()
+                            .filter(|k| **k == m.from || under(k, &m.from))
+                            .cloned()
+                            .collect();
+                        for k in keys {
+                            let v = rem.remove(&k).unwrap();
+                            rem.insert(format!("{}{}", m.to, &k[m.from.len()..]), v);
+                        }
+                    }
                     if !moved.is_dir {
                         self.with(|i| {
                             if let Some(b) = i.state.base.get_mut(&m.to) {
@@ -2919,6 +3002,9 @@ impl SyncEngine {
                         self.problem(&m.to, self.msg("outside"));
                         return Ok(false);
                     }
+                    let Some(r) = remote.lock().unwrap().get(&m.to).cloned() else {
+                        return Ok(false);
+                    };
                     let w = self.begin_write(&[&m.from, &m.to]);
                     let res = async {
                         tokio::fs::create_dir_all(self.full(parent_of(&m.to))).await?;
@@ -2927,7 +3013,6 @@ impl SyncEngine {
                     .await;
                     self.end_write(w).await;
                     res?;
-                    let r = remote.lock().unwrap().get(&m.to).cloned().unwrap();
                     self.rebase(&m.from, &m.to);
                     self.spell(&m.to, name_of(&m.to)); // renamed here to the server's spelling
                     if !r.dir {
@@ -2967,7 +3052,13 @@ impl SyncEngine {
     ) -> Result<bool> {
         let mut ops: Vec<(Op, String)> = vec![];
         {
-            let (base, unknown) = self.with(|i| (i.state.base.clone(), i.unknown.clone()));
+            let (base, unknown, leaving) = self.with(|i| {
+                (
+                    i.state.base.clone(),
+                    i.unknown.clone(),
+                    i.pending_remove.clone(),
+                )
+            });
             let rem = remote.lock().unwrap().clone();
             let mut keys: Vec<&String> =
                 base.keys().chain(local.keys()).chain(rem.keys()).collect();
@@ -3001,7 +3092,8 @@ impl SyncEngine {
                 };
                 match (l, r) {
                     (None, None) => {
-                        if b.is_some() {
+                        // (a folder turned off that the trash refused is still here, just not looked at)
+                        if b.is_some() && !leaving.iter().any(|e| p == e || under(p, e)) {
                             ops.push((Op::Forget, p.clone()));
                         }
                     }
@@ -3105,6 +3197,22 @@ impl SyncEngine {
             return Ok(false); // paused meanwhile: no question, nothing carried out
         }
 
+        // What the trash refused before and is still to go: its deletion was agreed to already.
+        let refused = {
+            let mut to_go = HashSet::new();
+            for (_, p) in ops.iter().filter(|(o, _)| *o == Op::DeleteLocal) {
+                add_ancestors(&mut to_go, p);
+                to_go.insert(p.clone());
+            }
+            self.with(|i| {
+                i.not_trashed.retain(|p| to_go.contains(p));
+                i.not_trashed.clone()
+            })
+        };
+        let agreed = |o: Op, p: &str| {
+            o == Op::DeleteLocal && (refused.contains(p) || ancestor_in(&refused, p))
+        };
+
         // Many deletions at once usually mean something went wrong (a drive not mounted, a folder emptied).
         if ops
             .iter()
@@ -3145,7 +3253,7 @@ impl SyncEngine {
             for (where_, op) in [("local", Op::DeleteLocal), ("remote", Op::DeleteRemote)] {
                 let files: usize = ops
                     .iter()
-                    .filter(|(o, _)| *o == op)
+                    .filter(|(o, p)| *o == op && !agreed(*o, p))
                     .map(|(_, p)| files_at(p))
                     .sum();
                 // Ask for ≥ 100 files that are a tenth of the account or more, for ≥ 1,000 files in any account, for a
@@ -3166,7 +3274,7 @@ impl SyncEngine {
                 {
                     {
                         // Keep them: forgetting the base makes the files "new" on the side that still has them.
-                        for o in ops.iter_mut().filter(|(o, _)| *o == op) {
+                        for o in ops.iter_mut().filter(|(o, p)| *o == op && !agreed(*o, p)) {
                             self.forget(&o.1);
                             o.0 = Op::Forget;
                         }
@@ -3639,7 +3747,13 @@ impl SyncEngine {
         let tmp = self.tmp_for(p);
         let res: Result<()> = async {
             self.api
-                .download(r.id, &tmp, Some(self.signal_for(p)), self.progress(p))
+                .download(
+                    r.id,
+                    &tmp,
+                    Some(r.size),
+                    Some(self.signal_for(p)),
+                    self.progress(p),
+                )
                 .await?;
             // A short file must never replace a good one.
             if fsx::alstat(&tmp).await?.size != r.size {
@@ -4074,7 +4188,9 @@ impl SyncEngine {
                     // It holds items the ignore rules leave out: they are never deleted. What was synced goes (it is
                     // in the server's trash); the folder stays with them, and is no longer tracked, so this does not
                     // come back every pass (the next pass makes the folder again on the server, without them).
-                    self.trash_around(&self.full(p), &ruled).await?;
+                    if !self.trash_around(&self.full(p), &ruled).await? {
+                        return Err(self.refused_by_trash(p));
+                    }
                     self.forget(p);
                     self.log(p, "deleted-local", None, None, None);
                     self.problem(
@@ -4083,8 +4199,8 @@ impl SyncEngine {
                     );
                     return Ok(false);
                 }
-                if now.is_some() {
-                    (self.o.trash)(self.full(p)).await?;
+                if now.is_some() && (self.o.trash)(self.full(p)).await.is_err() {
+                    return Err(self.refused_by_trash(p));
                 }
                 self.forget(p);
                 self.log(p, "deleted-local", None, None, None);

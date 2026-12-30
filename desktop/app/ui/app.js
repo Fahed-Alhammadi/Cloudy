@@ -28,7 +28,7 @@ const ui = {
   ob: { step: 'server', server: '', version: '', secure: true, twoFactor: false }, // the sign-in steps
   activity: { query: '', kind: 'all' },
   transfers: 'all', // all | active | waiting | failed | done
-  conflict: null, // the conflict shown (its path)
+  conflict: null, // the conflict shown (its copy's path: one file can have several)
   choice: 'both',
   copied: false, // About: the version was just copied
   legal: null, // About: the license page shown ('license' | 'third-party')
@@ -116,6 +116,8 @@ const pageBox = (cls, ...kids) => fill(part('page', [cls], () => h('div', { clas
 
 function whatToShow() {
   const a = acc();
+  // Settings and About are about this computer: they open without an account too.
+  if (!a && !ui.adding && ui.page === 'settings') return { kind: 'settings', id: 'none' };
   if (!a || ui.adding) return { kind: 'signin', id: 'new' };
   if (ui.page === 'accounts' || ui.page === 'settings') return { kind: ui.page, id: a.id };
   if (!a.signedIn) return { kind: 'signin', id: a.id };
@@ -127,7 +129,7 @@ let mainEl = null;
 function render() {
   if (!state) return;
   const { kind, id } = whatToShow();
-  if (id !== 'new') ui.current = id;
+  if (id !== 'new' && id !== 'none') ui.current = id;
   const key = `${kind}:${id}:${ui.tab}`;
   const form = kind === 'signin' || kind === 'setup';
   // No account syncs yet: the sign-in steps fill the whole window.
@@ -527,7 +529,9 @@ function stopSyncingDialog(a, sum) {
         stop.disabled = false;
         if (r?.error) { error.textContent = r.error; return; }
         dlg.close();
-        if (r?.kept) cloudy.tell(plural(r.kept, '{count} file that is not on the server yet stayed in {folder}.', '{count} files that are not on the server yet stayed in {folder}.').replace('{folder}', () => folder));
+        const left = [r?.kept && plural(r.kept, '{count} file that is not on the server yet stayed in {folder}.', '{count} files that are not on the server yet stayed in {folder}.'),
+          r?.refused && plural(r.refused, '{count} file could not be moved to the Trash and stayed in {folder}. Delete it yourself if you no longer need it.', '{count} files could not be moved to the Trash and stayed in {folder}. Delete them yourself if you no longer need them.')].filter(Boolean);
+        if (left.length) cloudy.tell(left.join('\n\n').replaceAll('{folder}', () => folder));
       },
     },
     h('h2', { id: 'stop-title' }, t('Stop syncing this account?')),
@@ -680,8 +684,8 @@ function conflictsPage() {
   const a = acc();
   const have = wantConflicts(a);
   const list = have?.list ?? null;
-  let c = list?.find((x) => x.path === ui.conflict) ?? list?.[0] ?? null;
-  if (c && c.path !== ui.conflict) { ui.conflict = c.path; ui.choice = 'both'; }
+  let c = list?.find((x) => x.copy === ui.conflict) ?? list?.[0] ?? null;
+  if (c && c.copy !== ui.conflict) { ui.conflict = c.copy; ui.choice = 'both'; }
   const head = part('c-head', [], () => h('div', { class: 'head' },
     h('div', {}, h('h1', {}, t('Conflicts')), h('p', {}, t('Files edited on this computer and on the server before they could sync. Cloudy kept both.')))));
   const body = part('c-body', [a.id, list && JSON.stringify(list), ui.conflict, ui.choice, a.host], () => {
@@ -690,8 +694,8 @@ function conflictsPage() {
       h('b', {}, t('Nothing to review')),
       h('span', {}, t('When a file is edited here and on the server before it could sync, Cloudy keeps both and asks you here.'))));
     const rows = h('section', { class: 'card clist', role: 'listbox', 'aria-label': t('Conflicts') }, list.map((x) => h('button', {
-      class: 'cr', role: 'option', 'aria-selected': String(x.path === c.path), 'data-key': `conflict:${x.path}`,
-      onclick: () => { ui.conflict = x.path; ui.choice = 'both'; render(); },
+      class: 'cr', role: 'option', 'aria-selected': String(x.copy === c.copy), 'data-key': `conflict:${x.copy}`,
+      onclick: () => { ui.conflict = x.copy; ui.choice = 'both'; render(); },
     }, fileIcon(nameOf(x.path), false), h('span', { class: 'txt' }, h('b', { dir: 'auto' }, nameOf(x.path)), h('small', {}, `${where(x.path)} · ${when(x.time)}`)), syncIcon('conflict'))));
     const newer = c.server && c.local.mtime !== c.server.mtime ? (c.local.mtime > c.server.mtime ? 'local' : 'server') : null;
     const side = (which, title, ic, name, info, buttons) => h('div', { class: 'side-box' },
@@ -709,7 +713,7 @@ function conflictsPage() {
     const error = h('p', { class: 'error', role: 'alert' });
     const go_ = h('button', { class: 'btn primary', 'data-key': 'resolve', onclick: async () => {
       go_.disabled = true;
-      const r = await cloudy.call('resolveConflict', a.id, c.path, ui.choice).catch((e) => ({ error: cleanError(e) }));
+      const r = await cloudy.call('resolveConflict', a.id, c.copy, ui.choice).catch((e) => ({ error: cleanError(e) }));
       go_.disabled = false;
       if (r?.error) { error.textContent = r.error; return; }
       conflictLists.delete(a.id);
@@ -1360,6 +1364,8 @@ function merge(data) {
 }
 
 let seenGoTo = 0;
+/** Can this page be shown: its account is there, or it needs none because there is none. */
+const canGo = (g) => (g.id == null ? !state.accounts.length : state.accounts.some((a) => a.id === g.id));
 // An update that comes before the first `state` answer cannot be merged (and may be older or newer than that answer);
 // it may carry an account's problems, activity or picture, which are sent only once: the state is then asked for again.
 let missed = false;
@@ -1369,7 +1375,7 @@ cloudy.onUpdate((data) => {
   if (data.goTo && data.goTo.seq !== seenGoTo) { // a notification was clicked: show what it was about
     seenGoTo = data.goTo.seq;
     const [page, tab] = data.goTo.page.split('/'); // "settings/about": a page and its tab
-    if (state.accounts.some((a) => a.id === data.goTo.id)) { go(page, { account: data.goTo.id, tab }); return; }
+    if (canGo(data.goTo)) { go(page, { account: data.goTo.id, tab }); return; }
   }
   render();
 });
@@ -1378,7 +1384,7 @@ cloudy.call('state').then((s) => {
   state = s;
   if (missed) { missed = false; void cloudy.call('state').then((again) => { state = again; render(); }).catch(() => {}); }
   seenGoTo = s.goTo?.seq ?? 0;
-  if (s.goTo && s.accounts.some((a) => a.id === s.goTo.id)) {
+  if (s.goTo && canGo(s.goTo)) {
     const [page, tab] = s.goTo.page.split('/');
     ui.page = page; if (tab) ui.tab = tab; ui.current = s.goTo.id; render(); return;
   }

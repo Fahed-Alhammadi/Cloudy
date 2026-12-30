@@ -212,6 +212,8 @@ dialog.sheet .txt small { font: var(--type-metadata); color: var(--c-text-muted)
 .rows > .r .txt { flex: 1; min-width: 0; }
 .rows > .r .txt b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rows > .r .txt small { display: block; font: var(--type-metadata); color: var(--c-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Not synced: the message says what to do, so all of it shows. */
+#problems .rows > .r .txt small { white-space: normal; overflow-wrap: anywhere; }
 .rows > .r .end { font: var(--type-metadata); color: var(--c-text-muted); white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .rows .empty { padding: 20px 16px; color: var(--c-text-muted); }
 .stat-word { display: inline-flex; align-items: center; gap: 6px; font: var(--type-metadata); color: var(--c-text-muted); white-space: nowrap; }
