@@ -39,8 +39,12 @@ def seed():
     login = http('POST', '/api/login', {'user': ADMIN, 'password': PW})
     admin = {'Cookie': login.headers['Set-Cookie'].split(';')[0]}
     api('POST', '/api/admin/users', {'id': USER, 'password': USER_PW, 'displayName': 'Sam Rivers'}, admin)
-    team = api('POST', f"/api/nodes/{api('GET', '/api/me', auth=admin)['rootId']}/folders", {'name': f'Team {USER[8:]}'}, admin)
+    top = api('GET', '/api/me', auth=admin)['rootId']
+    team = api('POST', f"/api/nodes/{top}/folders", {'name': f'Team {USER[8:]}'}, admin)
     api('POST', f"/api/nodes/{team['id']}/shares", {'type': 'user', 'shareWith': USER}, admin)
+    for i in range(1, 15):  # enough of them to scroll the Shared tab
+        more = api('POST', f"/api/nodes/{top}/folders", {'name': f'Team {USER[8:]} {i}'}, admin)
+        api('POST', f"/api/nodes/{more['id']}/shares", {'type': 'user', 'shareWith': USER}, admin)
     token = api('POST', '/api/auth/token', {'user': USER, 'password': USER_PW, 'deviceName': 'Pictures'})['token']
     me = {'Authorization': f'Bearer {token}'}
     root = api('GET', '/api/me', auth=me)['rootId']
@@ -90,7 +94,9 @@ SCREENS = [  # name, seconds the steps take, launch steps
     ('6-add', 7, {'CLOUDY_TAB': '1', 'CLOUDY_SCRIPT': '3:add'}),
     ('7-photos', 5, {'CLOUDY_TAB': '2'}),
     ('8-shared', 5, {'CLOUDY_TAB': '3'}),
+    ('8-shared-scrolled', 8, {'CLOUDY_TAB': '3', 'CLOUDY_SCRIPT': '4:scroll:230'}),
     ('9-more', 5, {'CLOUDY_TAB': '4'}),
+    ('9-transfers', 6, {'CLOUDY_TAB': '4', 'CLOUDY_SCRIPT': '2:route:transfers'}),
 ]
 # The sign-in screen first, in both looks: afterwards the app is signed in.
 for look in ('light', 'dark'):

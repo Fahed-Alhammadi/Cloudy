@@ -36,15 +36,16 @@ enum SharedSide: Hashable { case withYou, byYou, links }
 
 extension View {
     /// A control pinned under the navigation bar, above the list (the Shared tab's switch). iOS 26 blurs the rows that
-    /// scroll behind it like those behind the bar itself; earlier versions get the bar's material.
+    /// scroll behind it like those behind the bar itself; on earlier versions they go under the screen's own background.
     @ViewBuilder
     func pinnedBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
         if #available(iOS 26, *) {
             safeAreaBar(edge: .top, spacing: 0) { bar() }
         } else {
-            // One strip of material together with the navigation bar above it (that one alone is clear at the top).
-            safeAreaInset(edge: .top, spacing: 0) { bar().background(.bar) }
-                .toolbarBackground(.visible, for: .navigationBar)
+            // Up to the top of the screen, so the navigation bar needs no background of its own (its material and this
+            // control's stood out as a grey block with a line through it).
+            safeAreaInset(edge: .top, spacing: 0) { bar().background { TopBackdrop() } }
+                .toolbarBackground(.hidden, for: .navigationBar)
         }
     }
 }

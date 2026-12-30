@@ -27,7 +27,7 @@ import UIKit
 /// `select:names:<name>|<name>` (these files of the folder ticked), `done`,
 /// `add` (the "+" sheet of the folder on screen), `open:<name>` (the top folder's file of that name in the viewer),
 /// `actions` (the viewer's actions sheet), `share:<name>` (the sharing sheet of the top folder's item of that name),
-/// `landscape`, `portrait`.
+/// `scroll:<points>` (the list on screen, down by that much), `landscape`, `portrait`.
 /// Example: `2:tab:1;1:tab:2;1:route:account;2:close;1:landscape`.
 /// `CLOUDY_LANDSCAPE=1` starts rotated, `CLOUDY_LOCK=1` shows the app-lock screen (and keeps it), `CLOUDY_ICONS=1` shows
 /// one row per file type, `CLOUDY_LOGIN_ERROR=<text>` shows the sign-in screen with that error.
@@ -255,6 +255,7 @@ enum Screenshots {
                 API.debugOffline = true
                 step = .reload
             case "open", "share": await openOrShare(p[1], name.isEmpty ? arg : arg + ":" + name)
+            case "scroll": await scroll(by: Double(arg) ?? 200)
             case "landscape", "portrait": await rotate(landscape: p[1] == "landscape")
             case "pin", "unpin": await offline(pin: p[1] == "pin", name: name.isEmpty ? arg : arg + ":" + name)
             case "download": await download(name.isEmpty ? arg : arg + ":" + name)
@@ -263,6 +264,17 @@ enum Screenshots {
             }
             if let step { await MainActor.run { NotificationCenter.default.post(name: .tour, object: step) } }
         }
+    }
+
+    /// `scroll:<points>`: moves the tallest list on screen, to see what its rows look like under the bars.
+    @MainActor private static func scroll(by points: Double) {
+        func lists(in view: UIView) -> [UIScrollView] {
+            view.isHidden ? [] : ((view as? UICollectionView).map { [$0] } ?? []) + view.subviews.flatMap(lists)
+        }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        let all = windows.flatMap(lists).filter { $0.window != nil && $0.bounds.height > 300 }
+        guard let list = all.max(by: { $0.contentSize.height < $1.contentSize.height }) else { return NSLog("CLOUDY scroll: no list on screen") }
+        list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + points), animated: true)
     }
 
     /// `pin:<name>` / `unpin:<name>`: the menu's "Make available offline" / "Remove offline copy" for the item of that

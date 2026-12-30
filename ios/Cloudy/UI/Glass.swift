@@ -18,6 +18,11 @@ extension EnvironmentValues {
 
 /// Behind every screen: four soft lights on a pale (dark: night) blue. Opaque, does not move with what scrolls over it.
 struct Ground: View {
+    var body: some View { GroundPicture().ignoresSafeArea() }
+}
+
+/// The ground's picture in the size it is given.
+private struct GroundPicture: View {
     private struct Light {
         let color: Color
         let x, y, w, h, end: CGFloat
@@ -27,7 +32,7 @@ struct Ground: View {
         }
     }
 
-    static let base = Color(light: 0xE8F0FC, dark: 0x090E1C) // also the launch screen's colour (LaunchBackground)
+    private static let base = Color(light: 0xE8F0FC, dark: 0x090E1C) // also the launch screen's colour (LaunchBackground)
     private static let lights = [
         Light(0x38BDF8, 0x0EA5E9, (0.30, 0.24), at: 0.12, 0.08, size: 0.62, 0.52, end: 0.65),
         Light(0x818CF8, 0x6366F1, (0.27, 0.26), at: 0.88, 0.11, size: 0.55, 0.49, end: 0.62),
@@ -49,7 +54,25 @@ struct Ground: View {
             }
             .clipped()
         }
-        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
+/// The top of a screen's background once more, over the rows that scroll there: behind a control pinned under the title
+/// before iOS 26. It goes up to the screen's edge and is as opaque as the background, so at rest nothing of it is seen.
+struct TopBackdrop: View {
+    @Environment(\.surface) private var surface
+
+    var body: some View {
+        GeometryReader { geo in
+            if surface == .glass {
+                GroundPicture()
+                    .frame(width: geo.size.width, height: UIScreen.main.bounds.height)
+                    .frame(height: geo.size.height, alignment: .top)
+                    .clipped()
+            } else { CloudyColor.sheet }
+        }
+        .ignoresSafeArea(edges: [.top, .horizontal])
         .accessibilityHidden(true)
     }
 }

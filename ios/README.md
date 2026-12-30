@@ -172,7 +172,7 @@ in Cloudy's viewer), `actions` (the viewer's ⋯ sheet), `share:<name>` (the sha
 `search:<text>` (Home's search field), `offline` (see Available offline above), `pop`, `grid`, `sort:date`, `select:3`,
 `select:names:<name>|<name>` (those files of the folder ticked), `done`, `download:<name>` (downloads that file of the
 top folder as opening it does, so it shows in Transfers; the listing needs the server),
-`landscape`; `CLOUDY_LANDSCAPE=1` starts rotated (the simulator can't be rotated from the command line),
+`scroll:<points>` (the list on screen), `landscape`; `CLOUDY_LANDSCAPE=1` starts rotated (the simulator can't be rotated from the command line),
 `CLOUDY_LOCK=1` shows the app-lock screen, `CLOUDY_ICONS=1` one row per file type, `CLOUDY_LOGIN_ERROR=<text>` the sign-in
 screen with an error, and `CLOUDY_SERVER` without a token fills in the sign-in screen's address.
 

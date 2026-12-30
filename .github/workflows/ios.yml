@@ -176,7 +176,7 @@ jobs:
       # To be looked at by a person: this iOS is on no machine of ours.
       - name: Pictures of the main screens, light and dark
         if: always() && env.UDID != ''
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: python3 tests/ios_pictures.py "$UDID" Cloudy.app http://127.0.0.1:8080 admin ci-admin-password shots/screens
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
