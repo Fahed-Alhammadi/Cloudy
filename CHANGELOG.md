@@ -11,7 +11,9 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
-## Unreleased
+## 2.16.1 (2026-12-30)
+
+A small fix in the web app. Nothing to do before updating.
 
 - A file changed the day before yesterday no longer says "yesterday" in the lists.
 
