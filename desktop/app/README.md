@@ -50,7 +50,7 @@ CLOUDY_USER_DATA=/tmp/cloudy-test/data CLOUDY_HOME=/tmp/cloudy-test/home cargo r
 
 It runs on a Mac as well (menu bar icon, the same window), which is handy for working on the window and the core.
 Tests: `cargo test -p cloudy-desktop` (panel placement, badge install/uninstall, registry command, DLL copies) and
-`node --test app/scripts/latest-json.test.mjs`. Lint: `cargo clippy --workspace --all-targets -- -D warnings`.
+`node --test app/scripts/latest-json.test.mjs app/scripts/names.test.mjs`. Lint: `cargo clippy --workspace --all-targets -- -D warnings`.
 
 ### Debug switches (debug builds only)
 

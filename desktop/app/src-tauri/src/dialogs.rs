@@ -11,7 +11,7 @@ use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResu
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::sync::oneshot;
 
-use crate::shell::MAIN;
+use crate::shell::{MAIN, shown_name};
 
 /// The window, when it is on screen (the dialog then belongs to it).
 fn parent(app: &AppHandle) -> Option<WebviewWindow> {
@@ -36,7 +36,7 @@ pub fn ask(
         };
         let mut d = AsyncMessageDialog::new()
             .set_title("Cloudy")
-            .set_description(text)
+            .set_description(shown_name(&text))
             .set_level(if warn {
                 MessageLevel::Warning
             } else {
@@ -68,7 +68,7 @@ pub fn pick_folder(
     let (tx, rx) = oneshot::channel();
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let mut d = AsyncFileDialog::new().set_title(title);
+        let mut d = AsyncFileDialog::new().set_title(shown_name(&title));
         if let Some(s) = start.filter(|s| !s.is_empty()) {
             d = d.set_directory(s);
         }

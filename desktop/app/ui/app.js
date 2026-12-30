@@ -2,7 +2,7 @@
 // Overview, Sync folders, Activity, Accounts, Settings. An account that is not signed in or has no folder yet shows its
 // sign-in or setup instead of its pages; the very first sign-in fills the whole window (Server → Sign in → Folders).
 // Everything comes from the Rust core through `cloudy.call` (bridge.js → the shell's `cloudy` command) and `cloudy.onUpdate`.
-import { t, h, icon, tile, badge, syncIcon, fileIcon, size, count, plural, dayLabel, clock, when, shortWhen, avatar, cleanError, showMenu } from './ui.js';
+import { t, h, icon, tile, badge, syncIcon, fileIcon, size, count, plural, dayLabel, clock, when, shortWhen, avatar, cleanError, showMenu, shownName } from './ui.js';
 
 const cloudy = window.cloudy;
 const app = document.getElementById('app');
@@ -164,7 +164,7 @@ function render() {
   watchTransfers(kind === 'transfers' ? id : null);
   const a = acc();
   const say = a?.configured ? `${a.id}|${a.status?.phase ?? ''}|${a.status?.phase === 'syncing' ? '' : a.statusText}` : '';
-  if (say !== announced) { announced = say; live.textContent = a?.configured ? a.statusText : ''; }
+  if (say !== announced) { announced = say; live.textContent = a?.configured ? shownName(a.statusText) : ''; }
 }
 
 function go(page, opts = {}) {
@@ -528,7 +528,7 @@ function stopSyncingDialog(a, sum) {
         stop.disabled = true;
         const r = await cloudy.call('stopSyncing', a.id, remove.checked).catch((err) => ({ error: cleanError(err) }));
         stop.disabled = false;
-        if (r?.error) { error.textContent = r.error; return; }
+        if (r?.error) { error.textContent = shownName(r.error); return; }
         dlg.close();
         const left = [r?.kept && plural(r.kept, '{count} file that is not on the server yet stayed in {folder}.', '{count} files that are not on the server yet stayed in {folder}.'),
           r?.refused && plural(r.refused, '{count} file could not be moved to the Trash and stayed in {folder}. Delete it yourself if you no longer need it.', '{count} files could not be moved to the Trash and stayed in {folder}. Delete them yourself if you no longer need them.')].filter(Boolean);
@@ -716,7 +716,7 @@ function conflictsPage() {
       go_.disabled = true;
       const r = await cloudy.call('resolveConflict', a.id, c.copy, ui.choice).catch((e) => ({ error: cleanError(e) }));
       go_.disabled = false;
-      if (r?.error) { error.textContent = r.error; return; }
+      if (r?.error) { error.textContent = shownName(r.error); return; }
       conflictLists.delete(a.id);
       ui.conflict = null;
       render();
@@ -936,7 +936,7 @@ function choosePicture(a) {
           save.disabled = true;
           const r = await cloudy.call('setAvatar', a.id, bytes).catch((err) => ({ error: cleanError(err) }));
           save.disabled = false;
-          if (r?.error) error.textContent = r.error;
+          if (r?.error) error.textContent = shownName(r.error);
           else dlg.close();
         },
       },
@@ -1079,7 +1079,7 @@ function syncTab() {
       e.preventDefault();
       if (!field.value.trim()) return;
       const r = await cloudy.call('addIgnore', field.value).catch((err) => ({ error: cleanError(err) }));
-      if (r?.error) { error.textContent = r.error; field.focus(); }
+      if (r?.error) { error.textContent = shownName(r.error); field.focus(); }
     } }, h('div', { class: 'row' }, h('label', { class: 'input' }, field), h('button', { class: 'btn secondary', type: 'submit', 'data-key': 'add-rule' }, t('Add'))), error);
   });
 
@@ -1206,7 +1206,7 @@ function signInPage() {
         const r = await cloudy.call('checkServer', input.value).catch((err) => ({ error: cleanError(err) }));
         next.disabled = false;
         next.textContent = t('Continue');
-        if (r.error) { error.textContent = r.error; input.focus(); return; }
+        if (r.error) { error.textContent = shownName(r.error); input.focus(); return; }
         Object.assign(ob, { step: 'signin', server: r.server, version: r.version, secure: r.secure });
         draw();
       } },
@@ -1246,7 +1246,7 @@ function signInPage() {
       button.disabled = false;
       button.textContent = t('Sign in');
       if (r.error) {
-        error.textContent = r.error;
+        error.textContent = shownName(r.error);
         if (r.twoFactor && !ob.twoFactor) { ob.twoFactor = true; codeRow.classList.remove('hidden'); code.focus(); }
       } else if (r.id) {
         // The new account may not have reached this window yet: take the whole state, or the page falls back to the
@@ -1302,7 +1302,7 @@ function setupPage() {
       start.disabled = true;
       const r = await cloudy.call('setup', a.id, setupFolder, setupExcluded).catch((err) => ({ error: cleanError(err) }));
       start.disabled = false;
-      if (r?.error) error.textContent = r.error;
+      if (r?.error) error.textContent = shownName(r.error);
     } }, t('Start syncing'));
     // Many folders: a filter and a count. Filtering only hides rows; choices made under one filter stay under the next.
     const all = sf?.list ?? [];

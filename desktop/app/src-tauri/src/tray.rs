@@ -15,7 +15,7 @@ use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::flyout;
-use crate::shell::Shell;
+use crate::shell::{Shell, shown_name};
 
 const MAC: &[u8] = include_bytes!("../../../assets/icons/trayMacTemplate@2x.png");
 const LINUX: &[u8] = include_bytes!("../../../assets/icons/tray@2x.png");
@@ -119,7 +119,7 @@ pub fn apply(shell: &Arc<Shell>, model: &Value) {
     let model = model.clone();
     let _ = shell.app.run_on_main_thread(move || {
         let tray = me.tray.lock().unwrap().clone();
-        let tip = model["tooltip"].as_str().unwrap_or("Cloudy");
+        let tip = &shown_name(model["tooltip"].as_str().unwrap_or("Cloudy"));
         match tray {
             Some(Tray::Tauri(tray)) => {
                 #[cfg(target_os = "linux")]
@@ -243,7 +243,7 @@ pub mod menu {
     fn item(id: impl Into<String>, text: impl Into<String>, enabled: bool) -> Entry {
         Entry {
             id: id.into(),
-            text: text.into(),
+            text: shown_name(&text.into()),
             enabled,
             children: vec![],
         }

@@ -451,6 +451,7 @@ impl Platform for Shell {
     }
 
     fn notify(&self, title: String, body: String, page: Option<String>, account: Option<String>) {
+        let (title, body) = (shown_name(&title), shown_name(&body));
         #[cfg(target_os = "macos")]
         if crate::mac::notifications::notifications_available() {
             crate::mac::notifications::post(&title, &body, page.as_deref(), account.as_deref());
@@ -604,6 +605,15 @@ pub fn poke_flyout(app: &AppHandle) {
     let _ = app.emit_to(flyout::LABEL, "cloudy:update", json!({}));
 }
 
+/// Text with names in it as it is shown (notifications, dialogs, the tray): a character that turns the writing
+/// direction becomes a visible sign, or "photo\u{202E}gpj.exe" reads as "photoexe.jpg". As `shownName` in ui/ui.js.
+pub fn shown_name(text: &str) -> String {
+    text.replace(
+        |c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'),
+        "\u{FFFD}",
+    )
+}
+
 #[cfg(test)]
 mod app_page_tests {
     use super::app_page;
@@ -629,6 +639,18 @@ mod app_page_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_cannot_disguise_itself_where_it_is_shown() {
+        assert_eq!(shown_name("photo\u{202E}gpj.exe"), "photo\u{FFFD}gpj.exe");
+        for c in ('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}') {
+            assert_eq!(shown_name(&format!("a{c}b")), "a\u{FFFD}b");
+        }
+        // everything else stays as it is: Arabic, emoji (with their joiners) and accents
+        for name in ["صورة.jpg", "👩\u{200D}👧.png", "L'été.txt", ""] {
+            assert_eq!(shown_name(name), name);
+        }
+    }
 
     #[test]
     fn the_windows_have_the_colours_of_the_pages() {

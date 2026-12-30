@@ -6,6 +6,13 @@ export function t(text, vars) {
   return vars ? text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : text;
 }
 
+const DIRECTION_MARKS = /[\u202A-\u202E\u2066-\u2069]/g;
+/**
+ * A name as it is shown: a character that turns the writing direction becomes a visible sign, or "photo\u202Egpj.exe"
+ * reads as "photoexe.jpg". h() does it for every text, tooltip and spoken label; paths and calls keep the real name.
+ */
+export const shownName = (name) => String(name ?? '').replace(DIRECTION_MARKS, '\uFFFD');
+
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -15,9 +22,9 @@ export function h(tag, attrs, ...kids) {
     else if (k === 'value') el.value = v;
     else if (k === 'style') el.style.cssText = v; // through the CSSOM: the window's CSP blocks style attributes
     else if (k === 'checked' || k === 'disabled' || k === 'indeterminate') el[k] = !!v;
-    else el.setAttribute(k, v === true ? '' : v);
+    else el.setAttribute(k, v === true ? '' : k === 'title' || k === 'aria-label' ? shownName(v) : v);
   }
-  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false && kid !== '') el.append(kid instanceof Node ? kid : String(kid));
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false && kid !== '') el.append(kid instanceof Node ? kid : shownName(kid));
   return el;
 }
 
@@ -106,7 +113,7 @@ export const when = (ms) => `${dayLabel(ms)}, ${clock(ms)}`;
 export const shortWhen = (ms) => (day(ms) === day(Date.now()) ? clock(ms) : dayLabel(ms));
 
 // People look the same everywhere: the web app's and the phone apps' colour for a name (Java's String.hashCode).
-const AVATAR_COLORS = ['#0B6BCB', '#0E9AA7', '#1F9D55', '#E8772E', '#E0457B', '#8B5CF6', '#D93A3A', '#3B66D9'];
+const AVATAR_COLORS = ['#0B6BCB', '#0A7884', '#187F44', '#B4540F', '#C93468', '#7C4DEB', '#CF2F2F', '#3B66D9']; // white initials: 4.9:1 and more
 function nameColor(name) {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (Math.imul(31, hash) + name.charCodeAt(i)) | 0;
@@ -120,7 +127,7 @@ export function avatar(a, cls = '') {
   const el = h('span', { class: `avatar ${cls}`, 'aria-hidden': 'true' });
   el.style.setProperty('--av', nameColor(name));
   if (a.avatar) el.append(h('img', { src: a.avatar, alt: '', draggable: 'false' }));
-  else el.textContent = initialsOf(name);
+  else el.textContent = initialsOf(shownName(name));
   return el;
 }
 
