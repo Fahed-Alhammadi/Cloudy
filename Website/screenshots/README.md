@@ -18,8 +18,8 @@ refresh the copies here at the same time, so after new captures one run updates 
 Website/screenshots/
 ├── feature-graphic.png   the site's og:image (copy of the Google Play feature graphic)
 ├── android/
-│   ├── phone/            1080×2400 PNG raw captures, Pixel 7 emulator, API 35 (site gallery + hero; all ten)
-│   ├── tablet-7-inch/    1200×1920 PNG raw captures (files, grid, more, dark)
+│   ├── phone/            1080×2400 PNG captures (made smaller by slim.sh), Pixel 7 emulator, API 35 (site gallery + hero; all ten)
+│   ├── tablet-7-inch/    1200×1920 PNG captures (same) (files, grid, more, dark)
 │   └── framed/           540×960 JPEG copies of the Play phone set (site's Android band + README)
 ├── ios/                  iPhone, 460×1000 JPEG (scaled from Store/Apple Store/raw/)
 └── desktop/              Cloudy's own Mac/Windows/Linux app: desktop.png (Overview), menu.png (the menu at the tray
@@ -28,20 +28,20 @@ Website/screenshots/
 
 ## Taking the Android captures
 
-Save them in `Store/Google Play/raw/<form>/`, where every form uses the same file names (app 1.32, tabs Home · Files ·
+Save them in `Store/Google Play/raw/<form>/`, where every form uses the same file names (app 1.34, tabs Home · Files ·
 Photos · Shared · More): `home.png` (Home tab), `files.png` (Files tab, list), `grid.png` (the Photos folder as a grid),
 `photos.png` (Photos tab), `sharing.png` (the sharing sheet of the Travel folder: ⋮ → Share), `shared.png` (Shared tab,
 With you), `preview.png` (Weekly planning.md in the text editor), `backup.png` (More → Camera backup, switched on),
 `more.png` (More tab), `dark.png` (Home in the dark theme). The Play slides use eight of them; `photos.png` and
 `more.png` are for the website only (see `android/playstore/README.md`). Forms: `phone/` (1080×2400, Pixel 7, API 35),
 `tablet-7-inch/` (1200×1920), `tablet-10-inch/` (2560×1600, landscape), `foldable/` (unfolded 2076×2152 + `outer-home.png`
-1080×2424), all four taken on one phone emulator with `wm size` (phone and 7-inch retaken 2026-12-22 from app 1.32 on
-a throwaway Pixel 7 emulator on the Linux test VM; 10-inch and foldable are still the 2026-12-08 captures of 1.26, which
-only the Play Console sets use). `desktop/` (2560×1440 JPEG, "desktop_medium" + android-desktop
+1080×2424), all four taken on one phone emulator with `wm size` (all retaken 2026-12-30 from app 1.34, the glass look, on a
+throwaway Pixel 7 emulator on the Linux test VM). `desktop/` (2560×1440 JPEG, "desktop_medium" + android-desktop
 image API 34, 3840×2160 scaled, the app in a resized window: `adb shell am task resize <task> 560 200 3280 1880`) and `xr/`
 (2048×2048 JPEG, "xr_headset_device" + google-xr image API 34: the headset view) are still from app version 1.19
 (Files · Recent · Shared · More) and `render.py` skips them until retaken with the names above. Then run
-`python3 -I android/playstore/render.py`.
+`python3 -I android/playstore/render.py`, and make the website's copies smaller (the soft colours of the glass look double
+the size of a PNG): `tests/screenshots/slim.sh Website/screenshots/android/*/*.png Website/screenshots/feature-graphic.png`.
 
 How they are taken: demo account from `ios/appstore/seed.py` (its quota shows as 50 GB in the app), the debug build
 (`io.cloudy.app.debug`, `./gradlew assembleDebug`), signed in with the password as `http://cloud.local`: `adb root` + a
@@ -61,7 +61,11 @@ bind-mounted hosts file (`127.0.0.1 cloud.local` pushed to `/data/local/tmp/host
 - **Tablets and the foldable** on the phone emulator: `wm size 1200x1920` + `wm density 320` (7-inch);
   `wm size 1600x2560` + `wm density 320` + `wm user-rotation lock 1` (10-inch, landscape); `wm size 2076x2152` +
   `wm density 390` (unfolded foldable); `wm size 1080x2424` + `wm density 420` (outer screen). Afterwards
-  `wm size reset; wm density reset; wm user-rotation lock 0`. The wider sizes show the navigation rail on the left.
+  `wm size reset; wm density reset; wm user-rotation lock 0`. The wider sizes show the navigation rail on the left. Send
+  the rotation lock again a few seconds after `wm size`, which can undo it. For the 10-inch set first switch off the Pixel's
+  camera hole, or a strip on the left stays empty: `cmd overlay disable com.android.internal.emulation.pixel_7` and
+  `com.android.systemui.emulation.pixel_7`. Wait until Home says "Connected" before a capture.
+  `files.png` of that set is taken with `wm density 288`, so that all nine rows stand above the + button.
 - A `wm size` change resets demo mode and brings a second (mobile) signal icon back: exit demo mode, enter it again and
   send `network -e mobile hide` before the next capture.
 - Undo on the server afterwards: sign out in the app (revokes its device token); the test server keeps no other trace
@@ -78,8 +82,12 @@ sheet dragged up to reach "Share".
 - **iOS** (`ios/*.jpg`): made by `ios/appstore/render.py` from `Store/Apple Store/raw/` (`sips -Z 1000 -s format jpeg`).
   How to take the captures: `ios/appstore/README.md`.
 - **Desktop** (`desktop/desktop.png` = Overview, `desktop/menu.png` = the menu at the tray icon, `desktop/settings.png` =
-  Settings → Sync): taken from the newest release on the Windows test VM by `desktop/app/scripts/windows-screenshots.mjs` (it installs the release, signs in to a server
+  Settings → Sync): taken on the Windows test VM by `desktop/app/scripts/windows-screenshots.mjs` (it installs the release, signs in to a server
   filled by `ios/appstore/seed.py`, switches to the light theme, captures 1100×760 at 2× through the WebView, then
-  uninstalls the app and removes its data and saved sign-in). How to run it: `desktop/app/README.md`.
+  uninstalls the app and removes its data and saved sign-in). How to run it: `desktop/app/README.md`. The present ones
+  (2026-12-30) show 3.3.0 before its release: a copy of that script started `cloudy.exe` built from the source with
+  `--features tauri/custom-protocol`, and waited for "Synced files 37", or the Overview still shows the first sync. Then
+  `tests/screenshots/slim.sh Website/screenshots/desktop/*.png`.
 - **README pictures** (`docs/assets/`): run `node tests/screenshots/readme.mjs` after any of the captures above or the
-  web app captures change. It draws the header and cuts the pictures to what they show.
+  web app captures change, then
+  `tests/screenshots/slim.sh docs/assets/*.png screenshots/web/app/*.png`. It draws the header and cuts the pictures to what they show.

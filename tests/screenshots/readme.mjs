@@ -1,6 +1,6 @@
 // Makes the README pictures in docs/assets/ from the screenshots: the header, and the features cut down to what they
 // show. Needs Google Chrome and the browser tests' Playwright (cd tests/web && npm ci). Run after web.mjs:
-//   node tests/screenshots/readme.mjs
+//   node tests/screenshots/readme.mjs && tests/screenshots/slim.sh docs/assets/*.png
 // Sources: screenshots/web/app/ (web.mjs), Website/screenshots/{android,ios,desktop}/ (the apps' own capture scripts).
 import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
@@ -48,10 +48,11 @@ h1 span{color:#60A5FA}
 <img class="ph" style="left:880px" src="${url('Website/screenshots/android/phone/photos.png')}" alt="">
 <img class="ph" style="left:1072px;top:206px" src="${url('Website/screenshots/ios/home.jpg')}" alt=""></div>`, 'header.png')
 
-// Web app pages, cut to what they show. The screenshots are 1440 wide in CSS pixels; the sidebar takes the first 240.
-for (const [shot, file, top, height] of [['02-files', 'files', 76, 590], ['03-photos', 'photos', 128, 440],
-  ['05-share', 'share', 236, 420], ['06-admin', 'admin', 0, 594]]) {
-  await draw(`<div id="c" style="width:1192px;height:${height}px;overflow:hidden;border-radius:14px;background:#fff;position:relative;border:1px solid #E2E8F0"><img src="${url(`screenshots/web/app/${shot}.png`)}" style="position:absolute;width:1440px;left:-240px;top:-${top}px"></div>`, file + '.png')
+// Web app pages, cut to what they show. The screenshots are 1440 wide in CSS pixels; the sidebar takes the first 272.
+// The share dialog is in the middle of the window, so its cut is narrower and has it in the middle too.
+for (const [shot, file, top, height, width = 1160] of [['02-files', 'files', 76, 672], ['03-photos', 'photos', 76, 506],
+  ['05-share', 'share', 226, 448, 894], ['06-admin', 'admin', 6, 586]]) {
+  await draw(`<div id="c" style="width:${width}px;height:${height}px;overflow:hidden;border-radius:16px;position:relative;border:1px solid #CBD5E1"><img src="${url(`screenshots/web/app/${shot}.png`)}" style="position:absolute;width:1440px;left:-273px;top:-${top}px"></div>`, file + '.png')
 }
 
 // The phone apps: three screens in a row, a little less sharp so that the picture stays small.
