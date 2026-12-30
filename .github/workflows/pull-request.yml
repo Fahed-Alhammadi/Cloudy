@@ -1,0 +1,16 @@
+# Runs for every pull request and checks nothing: its end is the signal for "CI passed" (ci-passed.yml), which must also
+# answer for a change that starts no product's workflow. It has no rights, so a pull request can do nothing with it.
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "CI passed looks at this commit now."

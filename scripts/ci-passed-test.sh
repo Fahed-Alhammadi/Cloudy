@@ -41,6 +41,8 @@ says() { # NAME WANT RUN...
 }
 ok="context CI passed success " no="context CI passed failure " wait="context CI passed pending "
 says "nothing had to run (only texts changed)" "$ok"
+says "the starting signal is not a check" "$ok" "$(run pull-request 7 completed cancelled)"
+says "the starting signal hides nothing" "$wait" "$(run pull-request 7 completed success)" "$(run server 5 queued '')"
 says "all that ran passed" "$ok" "$(run server 5 completed success)" "$(run desktop 9 completed success)"
 says "one still runs" "$wait" "$(run server 5 completed success)" "$(run desktop 9 in_progress '')"
 says "one waits for a machine" "$wait" "$(run server 5 completed success)" "$(run ios 9 queued '')"

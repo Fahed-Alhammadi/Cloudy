@@ -12,10 +12,11 @@ set -euo pipefail
 sha=$1
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit: $sha" >&2; exit 2; }
 
-# "name status conclusion" of the newest run of every workflow that started for this commit's pull request.
+# "name status conclusion" of the newest run of every workflow that started for this commit's pull request, without the
+# one that only gives the signal to look (pull-request.yml).
 for try in 1 2 3; do
   if runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$sha&event=pull_request&per_page=100" --jq \
-    '[.workflow_runs[]] | group_by(.path)[] | max_by(.run_number) | "\(.name) \(.status) \(.conclusion)"'); then break; fi
+    '[.workflow_runs[] | select(.path != ".github/workflows/pull-request.yml")] | group_by(.path)[] | max_by(.run_number) | "\(.name) \(.status) \(.conclusion)"'); then break; fi
   [ "$try" -lt 3 ] || { echo "::error::GitHub did not say which checks ran" >&2; exit 1; }
   sleep "${WAIT:-10}"
 done
