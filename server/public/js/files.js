@@ -1,7 +1,7 @@
 // Files app: folder browser, special lists (recent, favorites, shares, search, trash) and dialogs.
 import { get, post, patch, del, api } from './api.js';
 import {
-  h, icon, fileIcon, avatar, formatSize, formatDate, fullDate, toast, showError, modal, confirmDialog,
+  h, icon, fileIcon, avatar, formatSize, formatDate, fullDate, daysAgo, toast, showError, modal, confirmDialog,
   promptDialog, showMenu, copyText, navigate, currentView, switchControl, shownName,
 } from './ui.js';
 import { openViewer, kindOf } from './viewer.js';
@@ -1348,9 +1348,7 @@ async function listView(main, ctx, { title, iconName, items, emptyText, extraCol
 
 /** Today, Yesterday, Earlier this week, Earlier: Home's headings between the recent files. */
 function dayGroup(value) {
-  const d = new Date(value);
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  const days = Math.floor((start - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  const days = daysAgo(value);
   if (days <= 0) return t('Today');
   if (days === 1) return t('Yesterday');
   if (days < 7) return t('Earlier this week');

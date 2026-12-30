@@ -258,18 +258,7 @@ export function formatSize(bytes) {
   return `\u2068${i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)} ${units[i]}\u2069`;
 }
 
-export function formatDate(value) {
-  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
-  const d = new Date(value);
-  const diff = (d.getTime() - Date.now()) / 1000;
-  const abs = Math.abs(diff);
-  if (abs < 60) return rtf.format(Math.round(diff), 'second');
-  if (abs < 3600) return rtf.format(Math.round(diff / 60), 'minute');
-  if (abs < 86400) return rtf.format(Math.round(diff / 3600), 'hour');
-  if (abs < 86400 * 7) return rtf.format(Math.round(diff / 86400), 'day');
-  return d.toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
-}
-export const fullDate = (v) => new Date(v).toLocaleString(locale());
+export { formatDate, fullDate, daysAgo } from './i18n.js';
 
 export function clear(el) {
   while (el.firstChild) el.firstChild.remove();
