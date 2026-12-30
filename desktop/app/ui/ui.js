@@ -30,6 +30,22 @@ export function icon(name, cls = '') {
   return span;
 }
 
+/** The colours of the menu icons' tiles: one meaning, one colour, the same in every Cloudy app. */
+const TILES = {
+  overview: '#2563eb', web: '#0284c7', folders: '#0891b2', transfers: '#4f46e5', activity: '#9333ea', conflicts: '#d9560b',
+  accounts: '#0f8a7e', other: '#64748b',
+};
+/** A white line icon on its colour (`what`: a name in TILES, anything else is grey). */
+export function tile(name, what) {
+  const el = h('span', { class: 'tile-i', 'aria-hidden': 'true' }, icon(name));
+  el.style.setProperty('--t', TILES[what] ?? TILES.other);
+  return el;
+}
+
+const BADGES = { synced: 'check', syncing: 'refresh-cw', paused: 'pause', failed: 'circle-alert', conflict: 'triangle-alert' };
+/** A sync state as a large sign: its icon on a soft field of its colour. */
+export const badge = (state) => h('span', { class: `badge ${state}` }, icon(BADGES[state] ?? 'info'));
+
 const img = (cls, src) => {
   const span = h('span', { class: cls, 'aria-hidden': 'true' });
   span.append(h('img', { src, alt: '', draggable: 'false' }));

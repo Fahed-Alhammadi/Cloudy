@@ -9,6 +9,7 @@ use std::time::Duration;
 use cloudy_core::app::{App, Config, Platform};
 use serde_json::{Value, json};
 use tauri::webview::PageLoadEvent;
+use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 #[cfg(not(target_os = "macos"))]
 use tauri_plugin_autostart::ManagerExt as _;
@@ -317,6 +318,22 @@ impl Shell {
     }
 }
 
+/// The windows' own colours, light and dark: the same as under the pages (`--c-background` and `--c-pop` in
+/// ui/tokens.css), so that nothing white flashes while a page loads or the window grows.
+const GROUND: [Color; 2] = [Color(0xE8, 0xF0, 0xFC, 255), Color(0x09, 0x0E, 0x1C, 255)];
+const PANEL: [Color; 2] = [Color(0xFC, 0xFD, 0xFF, 255), Color(0x17, 0x21, 0x38, 255)];
+
+/// Gives a window its colour, for `theme` or the one it shows now.
+pub fn paint(w: &WebviewWindow, theme: Option<Theme>) {
+    // macOS: the panel is a clear window with round corners (mac.rs `round_panel`), it stays one.
+    if cfg!(target_os = "macos") && w.label() != MAIN {
+        return;
+    }
+    let colors = if w.label() == MAIN { GROUND } else { PANEL };
+    let dark = theme.or_else(|| w.theme().ok()) == Some(Theme::Dark);
+    let _ = w.set_background_color(Some(colors[dark as usize]));
+}
+
 /// The window (`ui/index.html`), 1100 × 720, at least 760 × 560; shown once its page has loaded.
 fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let w = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
@@ -336,10 +353,16 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(target_os = "macos")]
     let w = w
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
+        .hidden_title(true)
+        // inside the sidebar, which is a panel of its own
+        .traffic_light_position(tauri::LogicalPosition::new(26.0, 30.0));
     let w = w.build()?;
+    paint(&w, None);
     let hide = w.clone();
     w.on_window_event(move |e| {
+        if let tauri::WindowEvent::ThemeChanged(theme) = e {
+            paint(&hide, Some(*theme));
+        }
         if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             api.prevent_close();
             let _ = hide.hide();
@@ -531,10 +554,17 @@ impl Platform for Shell {
     }
 
     fn set_theme(&self, theme: String) {
-        self.app.set_theme(match theme.as_str() {
+        let theme = match theme.as_str() {
             "light" => Some(Theme::Light),
             "dark" => Some(Theme::Dark),
             _ => None,
+        };
+        self.app.set_theme(theme);
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            for w in app.webview_windows().values() {
+                paint(w, theme);
+            }
         });
     }
 
@@ -593,5 +623,24 @@ mod app_page_tests {
         assert!(!ok("tauri://localhost:5173/"));
         assert!(!ok("https://example.com/"));
         assert!(!ok("file:///etc/passwd"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_windows_have_the_colours_of_the_pages() {
+        let css = include_str!("../../ui/tokens.css");
+        let (light, dark) = css.split_once("prefers-color-scheme: dark").unwrap();
+        for (name, colors) in [("--c-background", GROUND), ("--c-pop", PANEL)] {
+            for (part, Color(r, g, b, _)) in [light, dark].into_iter().zip(colors) {
+                assert!(
+                    part.contains(&format!("{name}: #{r:02X}{g:02X}{b:02X};")),
+                    "{name}"
+                );
+            }
+        }
     }
 }

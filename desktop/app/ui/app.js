@@ -2,7 +2,7 @@
 // Overview, Sync folders, Activity, Accounts, Settings. An account that is not signed in or has no folder yet shows its
 // sign-in or setup instead of its pages; the very first sign-in fills the whole window (Server → Sign in → Folders).
 // Everything comes from the Rust core through `cloudy.call` (bridge.js → the shell's `cloudy` command) and `cloudy.onUpdate`.
-import { t, h, icon, syncIcon, fileIcon, size, count, plural, dayLabel, clock, when, shortWhen, avatar, cleanError, showMenu } from './ui.js';
+import { t, h, icon, tile, badge, syncIcon, fileIcon, size, count, plural, dayLabel, clock, when, shortWhen, avatar, cleanError, showMenu } from './ui.js';
 
 const cloudy = window.cloudy;
 const app = document.getElementById('app');
@@ -16,6 +16,7 @@ if (isMac) {
   strip.setAttribute('data-tauri-drag-region', '');
   document.body.prepend(strip);
 }
+if (cloudy.platform === 'linux') document.documentElement.classList.add('flat'); // no soft shadows (tokens.css)
 const isWin = cloudy.platform === 'win32';
 const sep = isWin ? '\\' : '/';
 
@@ -213,7 +214,7 @@ function sidebar() {
       'aria-current': !ui.adding && ui.page === page ? 'page' : null,
       onclick: () => (page === 'web' ? a && cloudy.call('openWeb', a.id) : go(page)),
       title: page === 'web' ? t('Opens Cloudy in your browser') : null,
-    }, icon(ic), h('span', {}, t(label)), page === 'web' && h('span', { class: 'trail' }, icon('arrow-up-right')),
+    }, tile(ic, page), h('span', {}, t(label)), page === 'web' && h('span', { class: 'trail' }, icon('arrow-up-right')),
     page === 'conflicts' && a?.conflicts > 0 && h('span', { class: 'count', 'aria-label': plural(a.conflicts, '{count} to review', '{count} to review') }, count(a.conflicts))));
     const s = a?.storage;
     const foot = a && h('div', { class: 'foot' },
@@ -284,7 +285,7 @@ function overviewPage() {
   const progress = syncing && s.total > 0;
   const status = part('o-status', [a.id, a.conflicts, tone(a), title, sub, progress && s.done, progress && s.total, syncing && s.current, a.problems?.length, s?.phase, a.paused], () =>
     h('section', { class: `card status ${tone(a)} ${progress ? 'top' : ''}`, 'aria-label': t('Status') },
-      h('span', { class: 'badge' }, syncIcon(TONE_ICON[tone(a)])),
+      badge(TONE_ICON[tone(a)]),
       h('div', { class: 'grow' },
         h('h2', {}, title),
         sub && h('p', { class: 'ellipsis', title: sub }, sub),
@@ -295,7 +296,7 @@ function overviewPage() {
         a.conflicts > 0 && h('button', { class: 'chip warning', 'data-key': 'see-conflicts', onclick: () => go('conflicts') },
           syncIcon('conflict'), plural(a.conflicts, '{count} edit to review', '{count} edits to review')),
         s?.phase === 'auth' && h('button', { class: 'btn primary', 'data-key': 'reauth', onclick: () => cloudy.call('signInAgain', a.id) }, t('Sign in again')),
-        a.problems?.length > 0 && s?.phase !== 'syncing' && h('button', { class: 'chip warning', 'data-key': 'see-problems', onclick: () => document.getElementById('problems')?.scrollIntoView({ behavior: 'smooth' }) },
+        a.problems?.length > 0 && s?.phase !== 'syncing' && h('button', { class: 'chip warning', 'data-key': 'see-problems', onclick: () => document.getElementById('problems')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) },
           icon('triangle-alert'), plural(a.problems.length, '{count} to look at', '{count} to look at')),
         syncing && pauseButton(a, t('Pause syncing')))));
 
@@ -1101,7 +1102,7 @@ function aboutTab() {
   return part('about', [state.version, ui.copied], () => {
     // ↗ leaves the app (a link in the browser), › opens a page here.
     const row = (key, ic, title, { detail, inside, onclick } = {}) => h('button', { class: 'lrow', 'data-key': key, onclick },
-      icon(ic), h('span', { class: 'txt' }, h('b', {}, title)), detail && h('span', { class: 'detail' }, detail),
+      tile(ic), h('span', { class: 'txt' }, h('b', {}, title)), detail && h('span', { class: 'detail' }, detail),
       icon(inside ? 'chevron-right' : 'arrow-up-right'));
     const link = (key, ic, title) => row(`link:${key}`, ic, title, { onclick: () => cloudy.call('openLink', key) });
     const inside = (key, ic, title, detail) => row(`legal:${key}`, ic, title, { detail, inside: true, onclick: () => openLegal(key) });

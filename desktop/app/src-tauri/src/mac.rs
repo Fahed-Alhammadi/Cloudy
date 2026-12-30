@@ -102,7 +102,7 @@ pub fn round_panel(w: &tauri::WebviewWindow) {
         let view: *mut AnyObject = msg_send![window, contentView];
         let _: () = msg_send![view, setWantsLayer: true];
         let layer: *mut AnyObject = msg_send![view, layer];
-        let _: () = msg_send![layer, setCornerRadius: 12.0f64];
+        let _: () = msg_send![layer, setCornerRadius: 16.0f64];
         let _: () = msg_send![layer, setMasksToBounds: true];
         let _: () = msg_send![window, invalidateShadow];
     }

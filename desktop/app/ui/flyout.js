@@ -1,9 +1,10 @@
 // The tray panel: status, what is going up or down, what happened lately, buttons (with several accounts, each its own).
 // It asks for its data once a second while shown; it may only use its own three calls (commands.rs).
-import { t, h, icon, syncIcon, fileIcon, size, count, shortWhen, avatar } from './ui.js';
+import { t, h, icon, badge, fileIcon, size, count, shortWhen, avatar } from './ui.js';
 
 const panel = document.getElementById('panel');
 document.body.classList.add(cloudy.platform);
+if (cloudy.platform === 'linux') document.documentElement.classList.add('flat'); // no soft shadows (tokens.css)
 const go = (what, id, rel) => cloudy.call('flyoutDo', what, id, rel);
 const files = { darwin: t('Finder'), win32: t('File Explorer') }[cloudy.platform] ?? t('the file manager');
 const nameOf = (p) => p.slice(p.lastIndexOf('/') + 1);
@@ -27,7 +28,7 @@ function statusCard(a, many) {
     : a.status;
   const sub = a.detail || `${a.user} · ${a.host}`;
   const card = h('button', { class: `fly-status ${a.icon}`, onclick: () => go('account', a.id), title: t('Open Cloudy') },
-    syncIcon(a.icon, 'lg'),
+    badge(a.icon),
     h('span', { class: 'grow' },
       h('span', { class: 'fly-line ellipsis' }, many ? `${a.label} · ${line}` : line),
       h('span', { class: 'fly-sub ellipsis' }, sub),

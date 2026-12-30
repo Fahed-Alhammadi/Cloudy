@@ -57,6 +57,12 @@ desktop/
 - **Window:** plain HTML, CSS and JS in `app/ui` (no build step). `ui/bridge.js` gives the pages `window.cloudy` over
   `invoke('cloudy', {name, args})` and the window's `cloudy:update` events. One command, `cloudy`: the main window may
   make every core call, the tray panel only `flyout`, `flyoutHeight`, `flyoutDo` (checked by window label).
+- **Look** (`ui/tokens.css`, kept by hand): clear panels on a still field of colour, light and dark; what opens over
+  content (menus, dialogs) and the tray panel are solid, and nothing is blurred. A list is one panel with rows. Menu icons are white
+  on a coloured tile (`TILES` in `ui/ui.js`): one meaning, one colour, the same in every Cloudy app. Text at least 4.5:1,
+  outlines of fields, boxes and switches 3:1. On Linux without soft shadows (`:root.flat`): drawn without a graphics card they
+  cost 20 ms of every full repaint. The windows' own colour is the page's (`GROUND`, `PANEL` in `shell.rs`; a test compares them),
+  so nothing white flashes at the start or while a window grows.
 - **CSP** in tauri.conf.json (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
   font-src 'self'; connect-src ipc: http://ipc.localhost`, nothing inline). Pages never navigate away.
 - **No dialog plugin:** it makes `confirm` asynchronous, so `if (!confirm(…))` would never stop anything. Dialogs come

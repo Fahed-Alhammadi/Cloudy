@@ -13,7 +13,8 @@
     ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  CloudySynced" ""
     SetRegView lastused
     ${If} $0 != ""
-      ExecShell "runas" "$SYSDIR\cmd.exe" '/c reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  CloudySynced" /f /reg:64 & reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  CloudySyncing" /f /reg:64 & reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  CloudyError" /f /reg:64' SW_HIDE
+      ; as in badges/windows.rs: full paths, and /d: nothing of this user's runs with the administrator's rights
+      ExecShell "runas" "$SYSDIR\cmd.exe" '/d /s /c ""$SYSDIR\reg.exe" delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  CloudySynced" /f /reg:64 & "$SYSDIR\reg.exe" delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  CloudySyncing" /f /reg:64 & "$SYSDIR\reg.exe" delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  CloudyError" /f /reg:64"' SW_HIDE
     ${EndIf}
     RMDir /r "$LOCALAPPDATA\Cloudy\Explorer"
   ${EndIf}

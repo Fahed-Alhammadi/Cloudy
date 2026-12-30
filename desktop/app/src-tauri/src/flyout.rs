@@ -12,7 +12,7 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::shell::{Shell, app_page, dev_env, platform_script, poke_flyout};
+use crate::shell::{Shell, app_page, dev_env, paint, platform_script, poke_flyout};
 
 pub const LABEL: &str = "flyout";
 const WIDTH: f64 = 380.0;
@@ -107,6 +107,7 @@ fn show(shell: &Shell) {
         .build();
     match built {
         Ok(w) => {
+            paint(&w, None);
             #[cfg(target_os = "macos")]
             crate::mac::round_panel(&w);
             #[cfg(target_os = "linux")]
@@ -117,6 +118,9 @@ fn show(shell: &Shell) {
             }
             let me = w.clone();
             w.on_window_event(move |e| {
+                if let WindowEvent::ThemeChanged(theme) = e {
+                    paint(&me, Some(*theme));
+                }
                 if let WindowEvent::Focused(false) = e
                     && me.is_visible().unwrap_or(false)
                     && !stay
