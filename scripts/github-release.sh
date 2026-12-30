@@ -45,7 +45,7 @@ delete_drafts() {
   done
 }
 
-have_assets() { [ -n "${ASSETS:-}" ] && [ -n "$(ls -A "$ASSETS" 2>/dev/null)" ] || fail "no packages in ASSETS"; }
+have_assets() { if [ -z "${ASSETS:-}" ] || [ -z "$(ls -A "$ASSETS" 2>/dev/null)" ]; then fail "no packages in ASSETS"; fi; }
 
 # "SHA-256  name" of every file in ASSETS.
 sums() { (cd "$ASSETS" && for f in *; do printf '%s  %s\n' "$(sha256sum <"$f" | cut -d' ' -f1)" "$f"; done) | LC_ALL=C sort -k2; }
