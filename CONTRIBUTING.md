@@ -125,6 +125,7 @@ scripts/             versions and release helpers
 Releases: each product has its own version and tag (`server-X.Y.Z`, `android-X.Y.Z`, `ios-X.Y.Z`, `desktop-X.Y.Z`).
 `scripts/version.py status` shows them. A tag releases only a commit that is on `main`. A pull request can be merged when its
 last commit has the status **CI passed**: every product it touches was tested; one that changes only texts needs no tests.
+GitHub lets a commit onto `main` only with that status, so every change goes through a pull request first.
 
 ## License
 
