@@ -118,7 +118,11 @@ const dropInPage = async (files, x, y, before) => {
   await fire(['drop']);
 };
 const children = async (id) => (await api('GET', `/api/nodes/${id}`)).body.children;
-const center = async (locator) => { const b = await locator.boundingBox(); return { x: b.x + Math.min(b.width / 2, 300), y: b.y + b.height / 2 }; };
+const center = async (locator) => {
+  let b = null;
+  for (let i = 0; i < 20 && !(b = await locator.boundingBox()); i++) await sleep(50); // a live update may just be replacing the row
+  return { x: b.x + Math.min(b.width / 2, 300), y: b.y + b.height / 2 };
+};
 const toasts = () => page.locator('.toasts .toast').allTextContents();
 /** Stores bytes as a file through the upload API (the JSON file endpoint takes text only). */
 const upload = async (parent, name, bytes) => {
@@ -185,6 +189,13 @@ console.log('== same name: asked once');
   const dlg = page.locator('dialog[open]');
   await dlg.waitFor({ timeout: 5000 });
   check('conflict question appears', /already exist/i.test(await dlg.innerText()), await dlg.innerText());
+  const size = page.viewportSize();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const cut = await dlg.evaluate((d) => { const o = d.getBoundingClientRect(); return [...d.querySelectorAll('footer button')].filter((b) => { const r = b.getBoundingClientRect(); return r.left < o.left || r.right > o.right || r.bottom > o.bottom; }).map((b) => b.textContent); });
+    check(`all its buttons are there at ${width} pixels`, cut.length === 0, cut);
+  }
+  await page.setViewportSize(size);
   await page.getByRole('button', { name: 'Keep both' }).click();
   await page.waitForSelector('.upload-panel li.done', { timeout: 15000 });
   await sleep(500);
@@ -453,6 +464,7 @@ console.log('== findings of the 1.19 review');
   // Selecting text by dragging out of the editor does not close it.
   await page.locator('.file-row', { hasText: 'notes.md' }).first().locator('.name').click();
   const area = await page.waitForSelector('dialog.viewer textarea');
+  check('a text file opens at its start', await area.evaluate((a) => a.value.length > 0 && a.selectionStart === 0 && a.scrollTop === 0));
   const box = await area.boundingBox();
   const stageBox = await page.locator('dialog.viewer .viewer-stage').boundingBox();
   // End the drag on the stage itself, beside or below the text area.
@@ -587,7 +599,9 @@ console.log('== settings: account');
   await page.waitForFunction(() => [...document.querySelectorAll('.toasts .toast')].some((x) => /Profile saved/.test(x.textContent)), null, { timeout: 5000 }).catch(() => {});
   check('...saving stores the name', (await api('GET', '/api/me')).body.displayName === before + ' X');
   await api('PATCH', '/api/me', { displayName: before });
-  check('Delete account is a plain row with its own button', await page.locator('.delete-row').getByRole('button', { name: 'Delete account…' }).isVisible());
+  // (The page is drawn again after saving: wait for it.)
+  const del = page.locator('.delete-row').getByRole('button', { name: 'Delete account…' });
+  check('Delete account is a plain row with its own button', await del.waitFor({ timeout: 5000 }).then(() => true, () => false));
 }
 
 console.log('== invitations');
@@ -797,6 +811,10 @@ console.log('== invitations');
       await admin('PUT', '/api/admin/sharing', { ...rules, publicLinks: true, requirePassword: true, maxExpiryDays: 30 });
       check('without a password the server refuses a new link', (await admin('POST', `/api/nodes/${file.id}/shares`, { type: 'link' })).status === 400);
       await openShare();
+      const old = ap.locator('dialog[open] .link-block').first();
+      const oldSwitch = old.getByRole('switch', { name: 'Password', exact: true });
+      check('a link from before the rule shows that it has no password, with the field to set one',
+        !(await oldSwitch.isChecked()) && await oldSwitch.isDisabled() && await old.getByLabel('Link password').isVisible());
       await ap.locator('dialog[open]').getByRole('button', { name: 'Add another link' }).click(); // the old link is still there
       const ask = ap.locator('dialog[open]').filter({ hasText: 'This server’s rules for links' });
       const asked = await ask.waitFor({ timeout: 5000 }).then(() => true, () => false);
@@ -1061,6 +1079,8 @@ console.log('== photos and the New button');
   const may = page.locator('.photo-day', { hasText: '2024' });
   check('a picture is filed under the day it was taken (EXIF)', (await may.count()) === 1 && /May 6, 2024/.test(await may.locator('h2').innerText()), await may.locator('h2').allInnerTexts());
   check('the timeline has that year', (await page.locator('.photo-rail button.year', { hasText: '2024' }).count()) === 1);
+  const box = await may.locator('.photo-check').first().evaluate((b) => getComputedStyle(b).backgroundColor);
+  check('the box on a photo is solid, so the photo does not shine through', /^rgb\(/.test(box) || /[,/] ?1\)$/.test(box), box);
   await may.locator('.photo-day-head input').check();
   check('a day\'s checkbox selects its pictures', /1 selected/.test(await page.locator('.photos-view .selection-bar').innerText()));
   await page.locator('.photos-view .selection-bar button[aria-label="Clear selection"]').click();
@@ -1283,6 +1303,558 @@ console.log('== settings: about');
   await page.locator('.about-back').click(); await page.waitForSelector('.about-panel');
   await page.getByRole('link', { name: /Third-party licenses/ }).click(); await page.waitForSelector('.about-text');
   check('Third-party licenses lists the fonts and icons', /Inter/.test(await page.locator('.about-text').innerText()) && /Lucide/.test(await page.locator('.about-text').innerText()));
+}
+
+console.log('== the review of 2.15: viewer, one after the other');
+{
+  const f = await mk(me.rootId, 'Viewer turns');
+  const a = await put(f.id, 'a.txt', 'text of A');
+  const b = await put(f.id, 'b.txt', 'text of B');
+  const editors = () => page.locator('dialog.viewer textarea');
+  const contentOf = async (id) => (await fetch(`${BASE}/api/nodes/${id}/download`, { headers: { cookie: await cookieOf(USER, PW) } })).text();
+  const isA = new RegExp(`/api/nodes/${a.id}/download`);
+  const openA = async () => {
+    await page.goto(`${BASE}/files/${f.id}`); await page.waitForSelector('.file-row');
+    await page.locator('.file-row', { hasText: 'a.txt' }).locator('.name').click();
+    await page.waitForSelector('dialog.viewer[open]');
+  };
+  // A, B and back to A while the first answer for A is still on its way: one editor, not two on top of each other.
+  let asked = 0;
+  await page.route(isA, async (r) => { if (!asked++) await sleep(1500); await r.continue().catch(() => {}); });
+  await openA();
+  await page.locator('dialog.viewer .next').click();
+  await page.waitForFunction(() => document.querySelector('dialog.viewer textarea')?.value === 'text of B', null, { timeout: 5000 }).catch(() => {});
+  await page.locator('dialog.viewer .next').click();
+  await page.waitForFunction(() => document.querySelector('dialog.viewer textarea')?.value === 'text of A', null, { timeout: 5000 }).catch(() => {});
+  await sleep(1800);
+  check('A, B, A in the viewer ends with one editor', (await editors().count()) === 1 && (await page.locator('dialog.viewer header .btn.primary').count()) === 1 && asked >= 2, { editors: await editors().count(), asked });
+  await page.unroute(isA);
+  // A fails after the user has gone on to B and typed there: B stays.
+  asked = 0;
+  await page.route(isA, async (r) => { asked++; await sleep(1500); await r.fulfill({ status: 500, json: { error: 'late failure' } }).catch(() => {}); });
+  await openA();
+  await page.locator('dialog.viewer .next').click();
+  await page.waitForSelector('dialog.viewer textarea');
+  await editors().first().fill('typed in B');
+  await sleep(1800);
+  check('a late failure of A leaves B and what was typed in it', asked === 1 && (await editors().count()) === 1 && (await editors().first().inputValue()) === 'typed in B');
+  await page.unroute(isA);
+  await page.locator('dialog.viewer header .btn.primary').click(); await sleep(500);
+  check('...and it can be saved', (await contentOf(b.id)) === 'typed in B', await contentOf(b.id));
+  // B changed elsewhere before it is opened from here: its new text is shown, so saving it overwrites nothing unseen.
+  await openA();
+  await page.waitForSelector('dialog.viewer textarea');
+  await fetch(`${BASE}/api/nodes/${b.id}/content`, { method: 'PUT', headers: { 'X-Cloudy-Request': '1', 'Content-Type': 'application/octet-stream', cookie: await cookieOf(USER, PW) }, body: 'newer B' });
+  await page.locator('dialog.viewer .next').click();
+  await page.waitForFunction(() => document.querySelector('dialog.viewer textarea')?.value === 'newer B', null, { timeout: 5000 }).catch(() => {});
+  await editors().first().fill('newer B, edited');
+  await page.locator('dialog.viewer header .btn.primary').click(); await sleep(700);
+  check('saving goes by the version of the text on screen, not by the older list', (await page.locator('dialog.modal[open]').count()) === 0 && (await contentOf(b.id)) === 'newer B, edited', await contentOf(b.id));
+  await page.goto(`${BASE}/files`); await page.waitForSelector('.file-row');
+}
+
+console.log('== the review of 2.15: file lists');
+{
+  // The list changes while the mouse button is down on a folder: the click still opens it, and the change comes after.
+  const press = await mk(me.rootId, 'Press me');
+  const inner = await mk(press.id, 'Open me');
+  await page.goto(`${BASE}/files/${press.id}`); await page.waitForSelector('.file-row'); await sleep(500);
+  const at = await center(page.locator('.file-row .name'));
+  await page.mouse.move(at.x, at.y); await page.mouse.down();
+  await put(press.id, 'came meanwhile.txt', 'x'); await sleep(1500);
+  const waited = (await page.locator('.file-row').count()) === 1;
+  await page.mouse.up();
+  const opened = await page.waitForURL((u) => u.pathname.endsWith(`/${inner.id}`), { timeout: 3000 }).then(() => true, () => false);
+  check('a click is not lost when the list changes under it', waited && opened, { waited, opened });
+  await page.goto(`${BASE}/files/${press.id}`); await page.waitForSelector('.file-row'); await sleep(500);
+  await page.mouse.move(at.x, 5); await page.mouse.down();
+  await put(press.id, 'second.txt', 'x'); await sleep(1000); await page.mouse.up();
+  check('...and the change shows after it', await page.waitForSelector('.file-row:has-text("second.txt")', { timeout: 5000 }).then(() => true, () => false));
+
+  // Someone types in "Filter this folder" while the folder changes: text, cursor and the narrowed list stay.
+  const f = await mk(me.rootId, 'Filter me');
+  for (let i = 0; i < 12; i++) await put(f.id, `${i % 2 ? 'apple' : 'pear'} ${i}.txt`, 'x');
+  await page.goto(`${BASE}/files/${f.id}`); await page.waitForSelector('.file-row');
+  const box = page.locator('.files-view .filter input');
+  await box.click(); await page.keyboard.type('apple');
+  await put(f.id, 'apple new.txt', 'x');
+  const came = await page.waitForFunction(() => [...document.querySelectorAll('.file-row')].some((r) => /apple new/.test(r.textContent)), null, { timeout: 8000 }).then(() => true, () => false);
+  await page.keyboard.type(' n');
+  const state = await page.evaluate(() => ({ text: document.querySelector('.files-view .filter input')?.value, rows: [...document.querySelectorAll('.file-row .name')].map((n) => n.textContent) }));
+  check('a live update keeps the filter\'s text and focus', came && state.text === 'apple n' && state.rows.length === 1 && state.rows[0] === 'apple new.txt', state);
+  await page.locator('.sidebar a[data-view="files"]').click(); await page.waitForSelector('.file-row:has-text("Invoices")');
+  await page.goBack(); await page.waitForSelector('.file-row:has-text("pear")').catch(() => {});
+  check('...but a folder opened again starts without a filter', (await box.inputValue()) === '' && (await page.locator('.file-row').count()) === 13);
+
+  // Several files that fail: one message, not one per file.
+  await page.route(/\/api\/nodes\/\d+$/, (r) => (r.request().method() === 'DELETE' ? r.fulfill({ status: 500, json: { error: 'It broke' } }) : r.continue()));
+  for (const n of [0, 1, 2]) await page.locator('.file-row').nth(n).locator('input[type=checkbox]').check();
+  await page.locator('.selection-bar').getByRole('button', { name: 'Delete' }).click();
+  await page.waitForSelector('.toast.error'); await sleep(500);
+  const failedToasts = await page.locator('.toast.error').allInnerTexts();
+  check('three files that cannot be deleted give one message', failedToasts.length === 1 && /3 of 3/.test(failedToasts[0]) && /It broke/.test(failedToasts[0]), failedToasts);
+  await page.unroute(/\/api\/nodes\/\d+$/);
+
+  // The details panel shows the file's icon when there is no picture of it.
+  await put(f.id, 'zz drawing.svg', 'not a picture at all');
+  await page.goto(`${BASE}/files/${f.id}`); await page.waitForSelector('.file-row');
+  await page.locator('.details-btn').click();
+  await page.locator('.file-row', { hasText: 'zz drawing.svg' }).focus();
+  const icon = await page.waitForSelector('.details-preview > .icon', { timeout: 5000 }).then(() => true, () => false);
+  check('Details shows the icon of a picture that cannot be shown', icon && (await page.locator('.details-preview > img').count()) === 0 && /zz drawing/.test(await page.locator('.details-name').innerText()));
+  await page.locator('.details-btn').click();
+
+  // Links opens a text file as everywhere else: to edit.
+  const doc = await put(f.id, 'linked.txt', 'linked text');
+  const link = (await api('POST', `/api/nodes/${doc.id}/shares`, { type: 'link' })).body;
+  await page.goto(`${BASE}/shared-links`); await page.waitForSelector('.links-view');
+  await page.locator('.links-table .link-name', { hasText: 'linked.txt' }).click();
+  check('a text file opened from Links can be edited', await page.waitForSelector('dialog.viewer textarea', { timeout: 5000 }).then(() => true, () => false));
+  await page.keyboard.press('Escape'); await sleep(300);
+  await api('DELETE', `/api/shares/${link.id}`);
+
+  // Suggestions in Share: a slow answer to what was typed first does not replace the newer one.
+  await page.route('**/api/sharees?*', async (r) => {
+    const q = new URL(r.request().url()).searchParams.get('q');
+    if (q === 'a') await sleep(1500);
+    await r.fulfill({ json: { users: [{ id: `found-${q}`, displayName: q }], groups: [] } }).catch(() => {});
+  });
+  await page.goto(`${BASE}/files/${f.id}`); await page.waitForSelector('.file-row');
+  await page.locator('.file-row', { hasText: 'linked.txt' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Share' }).click();
+  await page.waitForSelector('dialog[open] .share-tabs');
+  const who = page.locator('dialog[open]').getByLabel('Add people or groups');
+  await who.fill('a'); await sleep(400); await who.fill('ab'); await sleep(2000);
+  const offered = await page.evaluate(() => [...document.querySelectorAll('#sharee-options option')].map((o) => o.value));
+  check('late share suggestions are dropped', offered.length === 1 && offered[0] === 'found-ab', offered);
+  await page.unroute('**/api/sharees?*');
+  await page.keyboard.press('Escape');
+}
+{
+  // A browser that refuses the page its storage: folders open all the same.
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => { for (const k of ['getItem', 'setItem']) Storage.prototype[k] = () => { throw new DOMException('no storage', 'SecurityError'); }; });
+  await ctx.request.post(`${BASE}/api/login`, { headers: H, data: { user: USER, password: PW } });
+  const p = await ctx.newPage();
+  await p.goto(`${BASE}/files`);
+  check('a folder opens without browser storage', await p.waitForSelector('.file-row', { timeout: 8000 }).then(() => true, () => false));
+  await ctx.close();
+}
+
+console.log('== the review of 2.15: photos');
+{
+  // Invented pages: 200 pictures of this year, then 2019, then older ones without an end.
+  const now = new Date();
+  const thisYear = now.getFullYear();
+  const day = (y, m, d) => new Date(y, m, d, 12).toISOString();
+  const item = (id, at) => ({ id, name: `p${id}.jpg`, isDir: false, mime: 'image/jpeg', size: 10, etag: `e${id}`, mtime: at, at, owner: USER, parentId: me.rootId });
+  const pages = [
+    Array.from({ length: 200 }, (_, i) => item(900000 + i, day(thisYear, 0, 1))),
+    [...Array.from({ length: 5 }, (_, i) => item(901000 + i, day(thisYear, 0, 1))), ...Array.from({ length: 195 }, (_, i) => item(901005 + i, day(2019, 6, 28 - Math.floor(i / 10))))],
+  ];
+  let more = 0;
+  let broken = false;
+  await page.route(/\/api\/photos\?/, (r) => {
+    const after = new URL(r.request().url()).searchParams.get('after');
+    if (!after) return r.fulfill({ json: { items: pages[0], next: '1', pending: 0, months: [{ month: `${thisYear}-01`, count: 205 }, { month: '2019-07', count: 195 }, { month: '2001-01', count: 9000 }] } });
+    more++;
+    if (broken) return r.fulfill({ status: 500, json: { error: 'photos are broken' } });
+    const n = Number(after);
+    return r.fulfill({ json: { items: pages[n] ?? Array.from({ length: 200 }, (_, i) => item(910000 + n * 1000 + i, day(2001, 0, 20))), next: String(n + 1) } });
+  });
+  await page.goto(`${BASE}/photos`); await page.waitForSelector('.photo'); await sleep(500);
+  const before = more;
+  const firstDay = page.locator('.photo-day-head input').first();
+  await firstDay.check();
+  const whole = await firstDay.evaluate((b) => b.checked && !b.indeterminate);
+  await page.locator('.photo-rail button.year', { hasText: '2019' }).click();
+  const there = await page.waitForFunction(() => { const s = document.querySelector('.photo-day[data-month="2019-07"]'); return !!s && Math.abs(s.getBoundingClientRect().top) < 400; }, null, { timeout: 8000 }).then(() => true, () => false);
+  await sleep(700);
+  check('a year on the timeline is reached without loading everything', there && before === 0 && more >= 1 && more <= 4, { there, before, more });
+  const part = await firstDay.evaluate((b) => !b.checked && b.indeterminate);
+  check('a day ticked as a whole is only partly ticked once more of it has loaded', whole && part, { whole, part });
+  broken = true; more = 0;
+  await page.goto(`${BASE}/photos`); await page.waitForSelector('.photo');
+  await page.locator('.photo-rail button.year', { hasText: '2019' }).click();
+  await page.waitForSelector('.toast.error', { timeout: 5000 }).catch(() => {}); await sleep(1000);
+  check('when loading fails the jump stops, with one message', more === 1 && (await page.locator('.toast.error').count()) === 1, { more, toasts: await page.locator('.toast.error').count() });
+  await page.unroute(/\/api\/photos\?/);
+}
+
+console.log('== the review of 2.15: uploads');
+{
+  const dest = await mk(me.rootId, 'Upload turns');
+  const show = async () => { await page.goto(`${BASE}/files/${dest.id}`); await page.waitForSelector('.files-view'); };
+  const drop = async (file) => { const side = await page.locator('.sidebar').boundingBox(); await dropFiles([file], side.x + side.width / 2, side.y + side.height - 150); };
+  const big = path.join(dir, 'Turns.bin');
+  writeFileSync(big, Buffer.alloc(12 * 1024 * 1024, 5));
+  const CHUNK = /\/api\/uploads\/[^/]+$/;
+
+  // Cancel while an upload waits before it tries again: it ends at once.
+  let tries = 0;
+  await page.route(CHUNK, (r) => (r.request().method() === 'PUT' ? (tries++, r.fulfill({ status: 503, json: { error: 'The server is busy' } })) : r.continue()));
+  await show(); await drop(big);
+  for (let i = 0; i < 100 && tries < 3; i++) await sleep(150);
+  await sleep(500); // the third wait takes 8 seconds
+  const t0 = Date.now();
+  await page.locator('.upload-panel li.up-row .up-cancel').click();
+  const ended = await page.waitForSelector('.upload-panel li.up-row.cancelled', { timeout: 7000 }).then(() => Date.now() - t0, () => -1);
+  check('Cancel ends an upload that waits before a retry at once', tries === 3 && ended >= 0 && ended < 2500, { tries, ended });
+  await page.unroute(CHUNK);
+
+  // The refusal itself got lost on the way: asked again the server still says why, and the upload ends.
+  await page.route(CHUNK, (r) => (r.request().method() === 'PUT' ? r.abort() : r.request().method() === 'GET' ? r.fulfill({ status: 507, json: { error: 'Storage quota exceeded' } }) : r.continue()));
+  await show(); await drop(big);
+  const why = await page.waitForSelector('.upload-panel li.failed', { timeout: 12000 }).then((l) => l.innerText(), () => '');
+  check('a full quota whose answer was lost is said, without trying on and on', /quota/i.test(why), why);
+  await page.unroute(CHUNK);
+
+  // A batch that fails after every byte was out: its files go one by one, and can be cancelled again.
+  const small = path.join(dir, 'Turns small.txt');
+  writeFileSync(small, 'small');
+  let refused = 0;
+  await page.route('**/api/uploads/batch', (r) => { refused++; return r.fulfill({ status: 503, json: { error: 'The server is busy' } }); });
+  await page.route(/\/api\/uploads$/, async (r) => { await sleep(4000); await r.continue().catch(() => {}); });
+  await show();
+  // (A request answered here never reports its bytes as sent, as a real one does.)
+  await page.evaluate(() => { const { send } = XMLHttpRequest.prototype; XMLHttpRequest.prototype.send = function (body) { send.call(this, body); setTimeout(() => this.upload.onload?.(), 50); }; });
+  await drop(small);
+  await page.waitForFunction(() => document.querySelector('.upload-panel li.up-row') && !document.querySelector('.upload-panel li.up-row .up-cancel'), null, { timeout: 5000 }).catch(() => {});
+  const without = await page.locator('.upload-panel li.up-row .up-cancel').count();
+  for (let i = 0; i < 100 && refused < 3; i++) await sleep(100);
+  const back = await page.waitForSelector('.upload-panel li.up-row .up-cancel', { timeout: 2000 }).then(() => true, () => false);
+  check('the cancel button comes back when a batch fails', without === 0 && back, { without, back, refused });
+  await page.unroute('**/api/uploads/batch'); await page.unroute(/\/api\/uploads$/);
+  await page.waitForFunction(() => document.querySelector('.upload-panel .up-count')?.textContent === 'Done', null, { timeout: 15000 }).catch(() => {});
+
+  if (cdp) {
+    // An empty folder that cannot be made (a file has its name) is said, also when everything else went well.
+    const tree = path.join(dir, 'Tree');
+    mkdirSync(path.join(tree, 'taken'), { recursive: true });
+    writeFileSync(path.join(tree, 'fine.txt'), 'fine');
+    const top = await mk(dest.id, 'Tree');
+    await put(top.id, 'taken', 'a file with the name of the folder');
+    await show(); await drop(tree);
+    await page.locator('dialog[open]').getByRole('button', { name: 'Replace' }).click();
+    const line = page.locator('.upload-panel li.failed', { hasText: 'taken' });
+    await line.waitFor({ timeout: 8000 }).catch(() => {});
+    check('an empty folder that is refused is listed with the reason', (await line.count()) === 1 && /in the way/.test(await line.innerText()), await page.locator('.upload-panel').innerText().catch(() => ''));
+  }
+
+  // The session ends during an upload: the sign-in page, as after any other request.
+  await page.route(CHUNK, (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 401, json: { error: 'Not signed in' } }) : r.continue()));
+  await show(); await drop(big);
+  if (await page.locator('dialog[open]').waitFor({ timeout: 1000 }).then(() => true, () => false)) await page.getByRole('button', { name: 'Replace' }).click();
+  check('a session that ends during an upload leads to the sign-in page', await page.waitForSelector('.login-card', { timeout: 8000 }).then(() => true, () => false)
+    && /session has expired/.test(await page.locator('.login-card').innerText()));
+  await page.unroute(CHUNK);
+  await page.goto(`${BASE}/files`); await page.waitForSelector('.file-row');
+}
+
+console.log('== the review of 2.15: sign-in page, settings, public page');
+{
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  await p.goto(`${BASE}/`); await p.waitForSelector('.login-card');
+  await p.evaluate(() => sessionStorage.setItem('cloudy-notice', 'deleted'));
+  await p.reload(); await p.waitForSelector('.login-card');
+  const notice = p.locator('.login-card p[role=alert]');
+  const asNotice = await notice.getAttribute('class');
+  await p.route('**/api/login', (r) => r.fulfill({ status: 401, json: { error: 'Wrong username or password' } })); // (no real wrong guess: the limiter)
+  await p.fill('input[name=username]', 'x'); await p.fill('input[name=password]', 'y');
+  await p.locator('button[type=submit]').click();
+  await p.waitForFunction(() => /Wrong/.test(document.querySelector('.login-card p[role=alert]')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => {});
+  check('an error after a notice on the sign-in page looks like an error', asNotice === 'notice' && (await notice.getAttribute('class')) === 'error', { asNotice, now: await notice.getAttribute('class') });
+  await ctx.close();
+
+  check('the public page says that it needs JavaScript', /<noscript>[^<]+<\/noscript>/.test(await (await fetch(`${BASE}/s/anything`)).text()));
+
+  // A new picture leaves a name that is typed but not saved.
+  await page.goto(`${BASE}/settings`); await page.waitForSelector('.profile-card');
+  const name = page.locator('.profile-card label.field', { hasText: 'Name' }).first().locator('input');
+  await name.fill('Typed, not saved');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Upload picture' }).click();
+  await (await chooser).setFiles(path.join(dir, 'me.png'));
+  await page.locator('dialog[open]').getByRole('button', { name: 'Save picture' }).click();
+  const shown = await page.waitForFunction(() => document.querySelector('.avatar-btn img')?.naturalWidth > 0 && document.querySelector('.avatar-editor .avatar img')?.naturalWidth > 0, null, { timeout: 8000 }).then(() => true, () => false);
+  check('saving a picture keeps what is typed in the form', shown && (await name.inputValue()) === 'Typed, not saved' && await page.getByRole('button', { name: 'Save changes' }).isEnabled(), { shown, name: await name.inputValue() });
+  await api('DELETE', '/api/me/avatar');
+
+  await fetch(`${BASE}/api/auth/token`, { method: 'POST', headers: H, body: JSON.stringify({ user: USER, password: PW, deviceName: 'Test iPhone' }) });
+  await page.goto(`${BASE}/settings/security`); await page.waitForSelector('.sec-card');
+  const phone = page.locator('.sec-row', { hasText: 'iPhone' });
+  check('a phone in the device list has a phone\'s icon', (await phone.locator('.sec-tile svg rect').getAttribute('height')) === '20');
+}
+
+if (cdp) {
+  console.log('== the review of 2.15: sign in again with a passkey');
+  // Chromium's virtual authenticator. (Passkeys need a name, not an IP address: run against http://localhost:…)
+  const other = `pk${USER}`;
+  await admin('POST', '/api/admin/users', { id: other, password: PW });
+  const withPasskey = async (user) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.request.post(`${BASE}/api/login`, { headers: H, data: { user, password: PW } });
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push(e.message));
+    const c = await ctx.newCDPSession(p);
+    await c.send('WebAuthn.enable');
+    const { authenticatorId } = await c.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    await p.goto(`${BASE}/settings/security`); await p.waitForSelector('.sec-card');
+    await p.getByRole('button', { name: 'Add a passkey' }).click();
+    await p.locator('dialog[open] input[type=password]').fill(PW);
+    await p.locator('dialog[open]').getByRole('button', { name: 'Continue' }).click();
+    await p.waitForFunction(() => !document.querySelector('dialog[open]'), null, { timeout: 8000 }).catch(() => {});
+    const { credentials } = await c.send('WebAuthn.getCredentials', { authenticatorId });
+    return { ctx, p, c, authenticatorId, credentials };
+  };
+  const mine = await withPasskey(USER);
+  const theirs = await withPasskey(other);
+  check('both accounts have a passkey', mine.credentials.length === 1 && theirs.credentials.length === 1);
+  const note = await put(me.rootId, 'again.txt', 'before');
+  const { ctx, p, c, authenticatorId } = mine;
+  const dlg = p.locator('dialog.modal[open]');
+  const save = p.locator('dialog.viewer header .btn.primary');
+  await p.goto(`${BASE}/files`); await p.waitForSelector('.file-row');
+  await p.locator('.file-row', { hasText: 'again.txt' }).locator('.name').click();
+  await p.waitForSelector('dialog.viewer textarea');
+  await p.locator('dialog.viewer textarea').fill('typed before the session ended');
+  await ctx.clearCookies();
+  await save.click();
+  await dlg.waitFor({ timeout: 5000 }).catch(() => {});
+  const button = dlg.getByRole('button', { name: 'Sign in with a passkey' });
+  const offered = (await button.count()) === 1;
+  check('signing in again offers a passkey', offered);
+  if (offered) {
+    // Someone else's passkey first: that session is ended again, and the dialog says so.
+    await c.send('WebAuthn.clearCredentials', { authenticatorId });
+    await c.send('WebAuthn.addCredential', { authenticatorId, credential: theirs.credentials[0] });
+    await button.click();
+    await p.waitForFunction(() => document.querySelector('dialog.modal[open] .error')?.textContent, null, { timeout: 5000 }).catch(() => {});
+    const said = await dlg.locator('.error').innerText().catch(() => '');
+    const state = await p.evaluate(() => fetch('/api/me').then((r) => r.status));
+    check('the passkey of another account is refused and signed out again', /another account/.test(said) && state === 401, { said, state });
+    await c.send('WebAuthn.clearCredentials', { authenticatorId });
+    await c.send('WebAuthn.addCredential', { authenticatorId, credential: mine.credentials[0] });
+    await button.click();
+    await p.waitForFunction(() => !document.querySelector('dialog.modal[open]'), null, { timeout: 5000 }).catch(() => {});
+    check('one\'s own passkey signs in again, with the text still there', (await dlg.count()) === 0 && (await p.locator('dialog.viewer textarea').inputValue()) === 'typed before the session ended');
+    await save.click(); await sleep(700);
+    const stored = await (await fetch(`${BASE}/api/nodes/${note.id}/download`, { headers: { cookie: await cookieOf(USER, PW) } })).text();
+    check('...and it can be saved', stored === 'typed before the session ended', stored);
+  }
+  await ctx.close(); await theirs.ctx.close();
+  await admin('DELETE', `/api/admin/users/${other}`, { adminPassword: ADMIN_PW });
+}
+
+console.log('== the review of 2.15: administration');
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.request.post(`${BASE}/api/login`, { headers: H, data: { user: ADMIN, password: ADMIN_PW } });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const fail = (r) => r.fulfill({ status: 500, json: { error: 'It broke' } });
+
+  await p.route('**/api/admin/updates/check', fail);
+  await p.goto(`${BASE}/admin/updates`); await p.waitForSelector('.admin-updates');
+  const now = p.getByRole('button', { name: 'Check now' });
+  await now.click(); await p.waitForSelector('.toast.error');
+  check('Check now can be pressed again after it failed', await now.isEnabled());
+
+  // A rule that could not be saved: the choice goes back to what counts.
+  await p.route('**/api/admin/sharing', (r) => (r.request().method() === 'PUT' ? fail(r) : r.continue()));
+  await p.goto(`${BASE}/admin/sharing`); await p.waitForSelector('.admin-sharing');
+  const longest = p.getByLabel('Longest expiry').first();
+  const was = await longest.inputValue();
+  await longest.selectOption(was === '30' ? '90' : '30');
+  await p.waitForSelector('.toast.error'); await sleep(200);
+  check('a choice that could not be saved goes back', (await longest.inputValue()) === was, await longest.inputValue());
+
+  // The slow Overview answer comes when Users is open already.
+  await p.route('**/api/admin/overview', async (r) => { await sleep(1500); await r.continue().catch(() => {}); });
+  await p.goto(`${BASE}/admin/groups`); await p.waitForSelector('.admin-groups');
+  await p.locator('.admin-nav a[data-view="admin/"]').click(); await sleep(200);
+  await p.locator('.admin-nav a[href="/admin/users"]').click(); await p.waitForSelector('.admin-users');
+  await sleep(2000);
+  check('a late Overview does not put its title over another page', /^Users/.test(await p.title()) && (await p.locator('.topbar-title').innerText()).trim() === 'Users', await p.title());
+
+  await p.getByRole('button', { name: `Actions for ${ADMIN}`, exact: true }).click();
+  await p.getByRole('menuitem', { name: 'Edit…' }).click();
+  const d = p.locator('dialog[open]');
+  check('Administrator and Disabled are off limits for one\'s own account', await d.getByLabel('Administrator', { exact: true }).isDisabled() && await d.getByLabel('Disabled', { exact: true }).isDisabled());
+  await p.keyboard.press('Escape');
+
+  // Load more pressed twice in a row asks once.
+  let pages = 0;
+  const ev = (id) => ({ id, at: new Date().toISOString(), kind: 'signin', level: 'info', actor: ADMIN, actorName: ADMIN, subject: null, subjectName: null, detail: '', ip: '' });
+  await p.route('**/api/admin/events?*', async (r) => {
+    const before = new URL(r.request().url()).searchParams.get('before');
+    if (!before) return r.fulfill({ json: { events: [ev(9), ev(8)], more: true } });
+    pages++; await sleep(600);
+    return r.fulfill({ json: { events: [ev(7), ev(6)], more: true } });
+  });
+  await p.goto(`${BASE}/admin/security`); await p.waitForSelector('.admin-security');
+  await p.getByRole('button', { name: 'Load more' }).evaluate((b) => { b.click(); b.click(); });
+  await sleep(1200);
+  check('Load more pressed twice loads one page', pages === 1 && (await p.locator('.admin-security .table-wrap tbody tr').count()) === 4, { pages });
+
+  // Save and send test: saved once with the password; the second test sends without asking again, and its result stays.
+  let config = null;
+  let tests = 0;
+  await p.route('**/api/admin/mail', async (r) => {
+    if (r.request().method() !== 'PUT') return r.fulfill({ json: config });
+    const { adminPassword, password, ...rest } = r.request().postDataJSON();
+    config = { ...rest, hasPassword: !!password };
+    return r.fulfill({ status: 204, body: '' });
+  });
+  await p.route('**/api/admin/mail/test', async (r) => { tests++; await sleep(500); return r.fulfill({ status: 502, json: { error: 'Sending failed: no such server' } }); });
+  await p.goto(`${BASE}/admin/email`); await p.waitForSelector('.admin-view input[type=email]');
+  const form = p.locator('.admin-view form');
+  await form.locator('label.field', { hasText: 'SMTP server' }).locator('input').fill('smtp.invalid');
+  await form.locator('label.field', { hasText: 'Password' }).locator('input').fill('smtp-pass');
+  await form.locator('input[type=email]').fill('cloudy@example.com');
+  const test = form.getByRole('button', { name: 'Save and send test' });
+  const to = async () => { await test.click(); await p.locator('dialog[open] input').fill('me@example.com'); await p.locator('dialog[open]').getByRole('button', { name: 'Send' }).click(); };
+  await to();
+  const ask = p.locator('dialog[open] input[autocomplete=current-password]');
+  await ask.waitFor({ timeout: 5000 }); await ask.fill(ADMIN_PW);
+  await p.locator('dialog[open]').getByRole('button', { name: 'Save' }).click();
+  await p.waitForFunction(() => /Sending…/.test(document.querySelector('.admin-view form .row.end')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => {});
+  const locked = await test.isDisabled();
+  const said = () => p.waitForFunction(() => /no such server/.test(document.querySelector('.admin-view form .row.end')?.textContent ?? ''), null, { timeout: 5000 }).then(() => true, () => false);
+  const first = await said();
+  check('Save and send test is locked while it works and says how it went', locked && first && await test.isEnabled(), { locked, first });
+  await to(); await sleep(300);
+  const askedAgain = (await ask.count()) > 0;
+  await sleep(700);
+  check('...a second test does not ask for the password again', !askedAgain && tests === 2 && await said(), { askedAgain, tests });
+  await ctx.close();
+}
+
+console.log('== the look: solid menus and dialogs, one blurred bar, contrast');
+{
+  // The page as it is drawn, as pixels: the ground shows through the panels, so a computed colour alone says little.
+  const look = async (p) => {
+    const png = (await p.screenshot({ animations: 'disabled' })).toString('base64');
+    return p.evaluate(async (data) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const g = canvas.getContext('2d', { willReadFrequently: true });
+      g.drawImage(bitmap, 0, 0);
+      const at = (x, y) => [...g.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3);
+      // A colour as it lands on `under` (it may be see-through).
+      const rgb = (c, under) => { g.fillStyle = `rgb(${under.join(' ')})`; g.fillRect(0, 0, 1, 1); g.fillStyle = c; g.fillRect(0, 0, 1, 1); return at(0, 0); };
+      const lum = (c) => { const [r, gr, b] = c.map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * gr + 0.0722 * b; };
+      const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100; };
+      const seen = (sel) => [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 8 && r.top > 0 && r.bottom < innerHeight; });
+      const out = { text: {}, lines: {} };
+      // Text against the pixel beside it.
+      for (const sel of ['.view-title', '.home-head h2', '.home-head a', '.file-row .name', '.file-row .col-date', '.file-row .place', '.quick-text small', '.file-row.selected .name', '.file-row.selected .col-date',
+        '.file-table th.col-date', '.sidebar a span:not(.icon)', '.sidebar a.active span:not(.icon)', '.sidebar .usage span']) {
+        const all = seen(sel).map((e) => { const r = e.getBoundingClientRect(); const under = at(r.left + (/^(TD|TH)$/.test(e.tagName) ? 4 : -3), r.top + r.height / 2); return ratio(rgb(getComputedStyle(e).color, under), under); });
+        if (all.length) out.text[sel] = Math.min(...all);
+      }
+      // Outlines against both sides of them.
+      for (const sel of ['.search', '.file-row input[type=checkbox]:not(:checked)', '.toolbar .filter', '.login-card input', '.settings-view input[type=email]']) {
+        const all = seen(sel).map((e) => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e).borderBottomColor; const x = r.left + r.width / 2;
+          return Math.min(...[at(x, r.bottom + 2), at(x, r.bottom - 4)].map((side) => ratio(rgb(c, side), side))); });
+        if (all.length) out.lines[sel] = Math.min(...all);
+      }
+      return out;
+    }, png);
+  };
+  const alpha = (sel) => page.evaluate((q) => { const e = document.querySelector(q); if (!e) return 'missing'; const m = /rgba?\(([^)]*)\)/.exec(getComputedStyle(e).backgroundColor); const v = m ? m[1].split(/[ ,/]+/).filter(Boolean) : []; return v.length === 4 ? Number(v[3]) : v.length === 3 ? 1 : getComputedStyle(e).backgroundColor; }, sel);
+  const themeColor = () => page.evaluate(() => document.querySelector('meta[name=theme-color]').content);
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(`${BASE}/`); await page.waitForSelector('.home-view .file-row');
+    await page.locator('.home-view .file-row input').first().check();
+    await page.mouse.move(2, 2);
+    await sleep(300);
+    const home = await look(page);
+    check(`${theme}: text on Home has a contrast of 4.5:1 or more`, Object.keys(home.text).length >= 10 && Object.values(home.text).every((v) => v >= 4.5), home.text);
+    check(`${theme}: the outlines of the search field and the boxes have 3:1 or more`, Object.keys(home.lines).length >= 2 && Object.values(home.lines).every((v) => v >= 3), home.lines);
+    await page.goto(`${BASE}/settings`); await page.waitForSelector('.settings-view input[type=email]'); await sleep(300);
+    const fields = await look(page);
+    check(`${theme}: ...and the fields in Settings`, fields.lines['.settings-view input[type=email]'] >= 3, fields.lines);
+    check(`${theme}: the browser's own bar gets the colour of the page`, (await themeColor()) === (theme === 'dark' ? '#090E1C' : '#E8F0FC'), await themeColor());
+
+    await page.goto(`${BASE}/files`); await page.waitForSelector('.file-row');
+    await page.locator('.file-row .icon-btn').first().click();
+    const menu = await alpha('.menu');
+    await page.keyboard.press('Escape');
+    await page.locator('.new-btn').click();
+    await page.getByRole('menuitem', { name: 'New folder' }).click();
+    await page.waitForSelector('dialog.modal[open]');
+    const dialog = await alpha('dialog.modal[open]');
+    await page.evaluate(async () => (await import('/js/ui.js')).toast('hello'));
+    const toast = await alpha('dialog.modal[open] .toast');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog.modal[open]', { state: 'detached' });
+    check(`${theme}: menus, dialogs and messages are solid`, menu === 1 && dialog === 1 && toast === 1, { menu, dialog, toast });
+  }
+  await page.emulateMedia({ colorScheme: null });
+
+  // The blur of the top bar makes it the frame of everything fixed inside it: what opens from it must not be inside.
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await page.goto(`${BASE}/`); await page.waitForSelector('.home-view .file-row');
+  await page.evaluate(() => window.scrollTo(0, 120)); await sleep(200);
+  const spot = async (sel) => page.locator(sel).evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, right: r.right, bottom: r.bottom, left: r.left }; });
+  await page.locator('.avatar-btn').click(); await sleep(300);
+  const [button, account] = [await spot('.avatar-btn'), await spot('.menu')];
+  const blurred = await page.evaluate(() => [...document.querySelectorAll('*')].filter((e) => { const s = getComputedStyle(e); return ![undefined, '', 'none'].includes(s.backdropFilter) || ![undefined, '', 'none'].includes(s.webkitBackdropFilter); }).map((e) => e.className));
+  check('only the top bar is blurred', blurred.length === 1 && blurred[0] === 'topbar', blurred);
+  check('the account menu opens right below its button, also on a scrolled page', Math.abs(account.top - button.bottom - 4) < 2 && Math.abs(account.right - button.right) < 2, { button, account });
+  await page.keyboard.press('Escape');
+  const bar = await spot('.topbar');
+  check('the top bar floats at the top of a scrolled page', bar.top >= 8 && bar.top <= 16 && bar.bottom < 80, bar);
+  // Rows of a long folder end below its toolbar: panels are see-through, so nothing else hides them.
+  await page.setViewportSize({ width: 1440, height: 400 });
+  await page.goto(`${BASE}/files`); await page.waitForSelector('.file-row'); await sleep(200);
+  await page.evaluate(() => window.scrollTo(0, 200)); await sleep(200);
+  const cover = await page.evaluate(() => {
+    const t = document.querySelector('.files-view > .toolbar').getBoundingClientRect(); const s = getComputedStyle(document.querySelector('.files-view > .toolbar'), '::before');
+    return { scrolled: window.scrollY, toolbar: t.bottom, top: s.top, position: s.position, height: parseFloat(s.height), trapped: document.querySelector('.files-view').getBoundingClientRect().top };
+  });
+  check('a folder\'s toolbar covers the rows that scroll under it', cover.scrolled > 50 && cover.position === 'fixed' && cover.top === '0px' && Math.abs(cover.height - cover.toolbar - 6) < 3, cover);
+  const room = {};
+  for (const width of [1440, 1281, 1280, 1101, 1000, 901, 900, 761, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${BASE}/`); await page.waitForSelector('.home-view .file-row');
+    room[width] = await page.locator('.home-view .file-row .name-cell').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  }
+  check('the names on Home have room at every window width', Object.values(room).every((w) => w >= 150), room);
+  await page.locator('.menu-toggle').click(); await sleep(500);
+  const drawer = { ...(await spot('.sidebar')), solid: await alpha('.sidebar') };
+  check('...and the menu opens as a solid drawer inside the window', drawer.left >= 0 && drawer.bottom <= 801 && drawer.solid === 1, drawer);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+console.log('== names that hide their ending');
+{
+  // "photo" + U+202E + "gpj.exe" is drawn as "photoexe.jpg". The mark is shown, the stored name stays as it is.
+  const tricky = 'photo\u202Egpj.exe.txt', shown = 'photo\uFFFDgpj.exe.txt';
+  const folder = await mk(me.rootId, 'Tricky \u2066names');
+  const file = await put(folder.id, tricky, 'hello');
+  check('the name is stored as it was given', (await children(folder.id))[0]?.name === tricky, (await children(folder.id)).map((c) => escape(c.name)));
+  await page.goto(`${BASE}/files/${folder.id}`); await page.waitForSelector('.file-row');
+  const row = page.locator('.file-row .name');
+  check('a list shows the hidden character as a mark', (await row.textContent()) === shown && (await row.getAttribute('title')) === shown, escape(await row.textContent()));
+  check('...and so does the path', (await page.locator('.crumb[aria-current=page]').textContent()) === 'Tricky \uFFFDnames');
+  await row.click(); await page.waitForSelector('dialog.viewer .viewer-title strong');
+  check('...and the viewer, while the download keeps the real name', (await page.locator('.viewer-title strong').textContent()) === shown && (await page.locator('dialog.viewer a[download]').first().getAttribute('download')) === tricky);
+  await page.keyboard.press('Escape'); await page.waitForSelector('dialog.viewer', { state: 'detached' });
+  const link = (await api('POST', `/api/nodes/${folder.id}/shares`, { type: 'link' })).body;
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.goto(`${BASE}/s/${link.token}`); await visitor.waitForSelector('.file-row');
+  check('...and the page of a public link', (await visitor.locator('.file-row .name').textContent()) === shown && (await visitor.locator('.public-head h1').textContent()) === 'Tricky \uFFFDnames'
+    && !/[\u202A-\u202E\u2066-\u2069]/.test(await visitor.title()));
+  await visitor.locator('.seg button').nth(1).click(); await visitor.waitForSelector('.file-tiles');
+  check('tiles of a folder without folders: nothing but the tiles', await visitor.locator('.file-tiles').evaluate((t) => [...t.childNodes].every((n) => n.nodeType === 1)));
+  await visitor.context().close();
+  await api('DELETE', `/api/nodes/${folder.id}`);
 }
 
 console.log('== log out');

@@ -1,6 +1,6 @@
 // Public link page (/s/<token>, its folders /s/<token>/<id>): browse, preview, download and (optionally) upload.
 import { get, post } from './api.js';
-import { h, icon, fileIcon, formatSize, formatDate, fullDate, showError, promptDialog } from './ui.js';
+import { h, icon, fileIcon, formatSize, formatDate, fullDate, showError, promptDialog, shownName } from './ui.js';
 import { viewPrefs, chooseSort, setView, sortItems, tileArt } from './listprefs.js';
 import { openViewer, kindOf, consumeViewerBack } from './viewer.js';
 import { uploadAll, filesFromInput, filesFromDrop } from './upload.js';
@@ -133,7 +133,7 @@ async function showNode(info, id) {
   const by = info.ownerName ? t('shared by {name}', { name: info.ownerName }) : null;
   const head = (node, meta, ...buttons) => h('div', { class: 'public-head' },
     h('span', { class: 'public-icon', 'aria-hidden': 'true' }, fileIcon(node)),
-    h('div', { class: 'grow' }, h('h1', { dir: 'auto' }, node.name), h('p', {}, meta.filter(Boolean).join(' · '))),
+    h('div', { class: 'grow' }, h('h1', { dir: 'auto' }, shownName(node.name)), h('p', {}, meta.filter(Boolean).join(' · '))),
     ...buttons);
   const thumb = info.thumbnails ? (c) => `${base}/nodes/${c.id}/thumb?v=${encodeURIComponent(c.etag || c.mtime)}` : null;
   if (!data.node.isDir) {
@@ -143,8 +143,8 @@ async function showNode(info, id) {
     const full = () => openViewer([node], 0, { url, canEdit: false });
     // The preview: the picture, the PDF, the player or the text itself; otherwise the file's icon and Download.
     let preview;
-    if (kind === 'image') preview = h('button', { type: 'button', class: 'public-picture', 'aria-label': t('Full screen'), onclick: full }, h('img', { src: inline, alt: node.name }));
-    else if (kind === 'pdf') preview = h('iframe', { class: 'public-pdf', src: inline, title: node.name });
+    if (kind === 'image') preview = h('button', { type: 'button', class: 'public-picture', 'aria-label': t('Full screen'), onclick: full }, h('img', { src: inline, alt: shownName(node.name) }));
+    else if (kind === 'pdf') preview = h('iframe', { class: 'public-pdf', src: inline, title: shownName(node.name) });
     else if (kind === 'video') preview = h('video', { src: inline, controls: true, playsinline: true, preload: 'metadata' });
     else if (kind === 'audio') preview = h('div', { class: 'audio-card' }, icon('audio'), h('audio', { src: inline, controls: true, preload: 'metadata' }));
     else if (kind === 'text' && node.size <= 2 * 1024 * 1024) {
@@ -178,7 +178,7 @@ async function showNode(info, id) {
   const files = items.filter((c) => !c.isDir);
   const crumbs = h('nav', { class: 'breadcrumb' }, data.breadcrumb.map((c, i) => [
     i ? h('span', { class: 'sep' }, icon('right')) : null,
-    h('button', { class: 'crumb', dir: 'auto', 'aria-current': c.id === id ? 'location' : null, onclick: () => openFolder(c.id) }, c.name),
+    h('button', { class: 'crumb', dir: 'auto', 'aria-current': c.id === id ? 'location' : null, onclick: () => openFolder(c.id) }, shownName(c.name)),
   ]));
 
   const open = (c) => {
@@ -193,7 +193,7 @@ async function showNode(info, id) {
       if (to) { e.preventDefault(); to.focus(); }
     }
   };
-  const download = (c) => h('a', { class: 'icon-btn', href: url(c, false), download: c.name, 'aria-label': t('Download {name}', { name: c.name }), onclick: (e) => e.stopPropagation() }, icon('download'));
+  const download = (c) => h('a', { class: 'icon-btn', href: url(c, false), download: c.name, 'aria-label': t('Download {name}', { name: shownName(c.name) }), onclick: (e) => e.stopPropagation() }, icon('download'));
   const resort = (key) => { chooseSort(look, key); reload(); };
   const th = (key, label, cls) => {
     const on = look.key === key;
@@ -205,20 +205,20 @@ async function showNode(info, id) {
     list = h('div', { class: 'empty' }, icon('folder'), h('p', {}, info.canEdit ? t('Empty folder — drop files here to upload') : t('Empty folder')));
   } else if (look.view === 'grid') {
     const tile = (c) => (c.isDir
-      ? h('div', { class: 'file-row tile folder', tabindex: 0, role: 'listitem', onclick: () => open(c), onkeydown: keys(c) }, fileIcon(c), h('span', { class: 'tile-name', dir: 'auto' }, c.name))
+      ? h('div', { class: 'file-row tile folder', tabindex: 0, role: 'listitem', onclick: () => open(c), onkeydown: keys(c) }, fileIcon(c), h('span', { class: 'tile-name', dir: 'auto' }, shownName(c.name)))
       : h('div', { class: 'file-row tile', tabindex: 0, role: 'listitem', onclick: () => open(c), onkeydown: keys(c) }, tileArt(c, thumb),
-          h('div', { class: 'tile-name', dir: 'auto', title: c.name }, c.name),
+          h('div', { class: 'tile-name', dir: 'auto', title: shownName(c.name) }, shownName(c.name)),
           h('div', { class: 'tile-meta' }, h('span', {}, formatSize(c.size)), h('span', { title: fullDate(c.mtime) }, formatDate(c.mtime))),
           h('div', { class: 'tile-more' }, download(c))));
     const dirs = items.filter((c) => c.isDir);
     list = h('div', { class: 'file-tiles', role: 'list' },
-      dirs.length && h('div', { class: 'file-grid folders' }, dirs.map(tile)),
-      files.length && h('div', { class: 'file-grid' }, files.map(tile)));
+      dirs.length > 0 && h('div', { class: 'file-grid folders' }, dirs.map(tile)),
+      files.length > 0 && h('div', { class: 'file-grid' }, files.map(tile)));
   } else {
     list = h('table', { class: 'file-table' },
       h('thead', {}, h('tr', {}, th('name', t('Name'), 'col-name'), th('size', t('Size'), 'col-size'), th('mtime', t('Modified'), 'col-date'), h('th', { class: 'col-actions' }, h('span', { class: 'sr-only' }, t('Actions'))))),
       h('tbody', {}, items.map((c) => h('tr', { class: 'file-row', tabindex: 0, onclick: () => open(c), onkeydown: keys(c) },
-        h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(c), h('span', { class: 'name', dir: 'auto' }, c.name))),
+        h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(c), h('span', { class: 'name', dir: 'auto' }, shownName(c.name)))),
         h('td', { class: 'col-size' }, formatSize(c.size)),
         h('td', { class: 'col-date', title: fullDate(c.mtime) }, formatDate(c.mtime)),
         h('td', { class: 'col-actions' }, download(c))))));
@@ -272,7 +272,7 @@ async function start() {
     const info = await get(base);
     if (info.needsPassword) return passwordForm();
     linkInfo = info;
-    document.title = `${info.node.name} – Cloudy`;
+    document.title = `${shownName(info.node.name)} – Cloudy`;
     fromOldAddress();
     await showNode(info, shownFolder()).catch(showTop);
   } catch (e) {

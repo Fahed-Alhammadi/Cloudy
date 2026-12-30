@@ -147,6 +147,27 @@ export function isDiskFull(e: any): boolean {
 export const NO_SPACE = 'Not enough space on the server';
 export const OVER_QUOTA = 'Storage quota exceeded';
 
+/** How often a running request body asks for the free space again (spaceWatch). */
+const SPACE_STEP = 8 * 1024 * 1024;
+
+/**
+ * For the bytes of one request body: call it with each piece's length. About every 8 MiB it asks for the free space
+ * again and throws a 507 when less than `need()` bytes are left. Asked once at the start only, one long request (or
+ * several at the same time) could write far past the space that is to stay free. `also` runs at the same moments.
+ */
+export function spaceWatch(need: () => number, also?: () => Promise<void>): (bytes: number) => Promise<void> | undefined {
+  let since = 0;
+  return (bytes) => {
+    since += bytes;
+    if (since < SPACE_STEP) return undefined;
+    since = 0;
+    return (async () => {
+      if ((await freeSpace()) < need()) throw new HttpError(507, NO_SPACE);
+      await also?.();
+    })();
+  };
+}
+
 /** How many bytes may still be stored, and what to say (507) to an upload that is bigger. */
 export interface Room { max: number; message: string }
 
@@ -158,12 +179,15 @@ export async function streamToTemp(stream: Readable, room: Room = { max: Infinit
   const file = tmpPath(randomUUID());
   let size = 0;
   const hash = createHash('sha256');
+  const space = spaceWatch(() => 1);
   const counter = new Transform({
     transform(chunk, _enc, cb) {
       size += chunk.length;
       if (size > room.max) return cb(new HttpError(507, room.message));
       hash.update(chunk);
-      cb(null, chunk);
+      const asked = space(chunk.length);
+      if (asked) asked.then(() => cb(null, chunk), cb);
+      else cb(null, chunk);
     },
   });
   // A request body that stalls is cut off (it used to hold the connection and the temporary file for ever).
@@ -422,9 +446,12 @@ export function pathFromChain(chain: Node[]): string {
 
 // ---------------------------------------------------------------- access
 
-/** Effective permission of a user on a live node (owner or via user/group share). */
-export async function access(userId: string, node: Node): Promise<Access | null> {
-  const chain = await ancestors(node.id);
+/**
+ * Effective permission of a user on a live node (owner or via user/group share). Inside a transaction pass its `db`:
+ * a second connection from the pool, asked for while holding one, can wait for ever.
+ */
+export async function access(userId: string, node: Node, db: Db = pool): Promise<Access | null> {
+  const chain = await ancestors(node.id, db);
   if (chain.some((n) => n.deleted_at)) return null;
   if (node.owner === userId) return { perm: 'owner', shareRoot: null };
   const shares = await q<{ node_id: number; can_edit: boolean }>(
@@ -435,6 +462,7 @@ export async function access(userId: string, node: Node): Promise<Access | null>
         AND ((type = 'user' AND share_with = $2)
           OR (type = 'group' AND share_with IN (SELECT group_id FROM group_members WHERE user_id = $2)))`,
     [chain.map((n) => n.id), userId],
+    db,
   );
   if (!shares.length) return null;
   const ids = new Set(shares.map((s) => s.node_id));
@@ -448,18 +476,19 @@ export async function requireAccess(
   userId: string,
   id: number | string,
   need: 'read' | 'edit',
+  db: Db = pool,
 ): Promise<{ node: Node; acc: Access }> {
-  const node = await getNode(id);
-  const acc = node && (await access(userId, node));
+  const node = await getNode(id, db);
+  const acc = node && (await access(userId, node, db));
   if (!node || !acc) throw new HttpError(404, 'Not found');
   if (need === 'edit' && acc.perm === 'read') throw new HttpError(403, 'Read-only');
   return { node, acc };
 }
 
 /** For changing or removing a node itself, the user needs edit rights on its parent. */
-export async function requireParentEdit(userId: string, node: Node): Promise<Node> {
+export async function requireParentEdit(userId: string, node: Node, db: Db = pool): Promise<Node> {
   if (node.parent_id === null) throw new HttpError(400, 'Cannot modify the root folder');
-  const { node: parent } = await requireAccess(userId, node.parent_id, 'edit');
+  const { node: parent } = await requireAccess(userId, node.parent_id, 'edit', db);
   return parent;
 }
 
@@ -470,6 +499,13 @@ export async function breadcrumb(node: Node, acc: Access): Promise<{ id: number;
 }
 
 // ---------------------------------------------------------------- mutations
+
+/**
+ * The request's sign-in and access, checked again inside the transaction once the rows are locked (it throws what the
+ * first check would have thrown). A request can take long between its first check and its change: a body sent slowly, or
+ * a wait for another write. A share taken back meanwhile must count.
+ */
+export type Guard = (db: Db) => Promise<void>;
 
 /**
  * Locks `startId` and all its ancestors, always in id order. Concurrent writes in different folders share ancestors
@@ -598,9 +634,11 @@ export async function remainingQuota(owner: string): Promise<number> {
   const u = await one<{ quota_bytes: number | null }>(`SELECT quota_bytes FROM users WHERE id = $1`, [owner]);
   if (u?.quota_bytes == null) return Infinity;
   // Running uploads reserve their full size; one without a chunk for 15 minutes only what it has received (an
-  // interrupted 15 GB upload used to block the retry with "quota exceeded" for a whole day).
+  // interrupted 15 GB upload used to block the retry with "quota exceeded" for a whole day). Uploads through a public
+  // link always count by what they have received: a visitor who only announced big files could otherwise keep the
+  // owner from storing anything.
   const pending = await one<{ n: number }>(
-    `SELECT COALESCE(sum(CASE WHEN updated_at > now() - interval '15 minutes' THEN size ELSE received END), 0)::bigint AS n
+    `SELECT COALESCE(sum(CASE WHEN share_id IS NULL AND updated_at > now() - interval '15 minutes' THEN size ELSE received END), 0)::bigint AS n
        FROM uploads WHERE owner = $1`, [owner]);
   return Math.max(0, Number(u.quota_bytes) - (await usage(owner)) - Number(pending?.n ?? 0));
 }
@@ -626,9 +664,16 @@ export function splitName(name: string, isDir = false): [string, string] {
 export async function uniqueName(parentId: number, name: string, db: Db = pool, isDir = false): Promise<string> {
   if (!(await childByName(parentId, name, db))) return name;
   const [base, ext] = splitName(name, isDir);
-  for (let i = 2; ; i++) {
-    const candidate = numbered(base, ext, i);
-    if (!(await childByName(parentId, candidate, db))) return candidate;
+  // Many names per query: with one query for each number, a name used thousands of times held the folder's lock long.
+  for (let from = 2, n = 20; ; from += n, n = 500) {
+    const candidates = Array.from({ length: n }, (_, i) => numbered(base, ext, from + i));
+    const taken = new Set((await q<{ name: string }>(
+      `SELECT name FROM nodes WHERE parent_id = $1 AND name = ANY($2::text[]) AND deleted_at IS NULL`,
+      [parentId, candidates.map((c) => c.normalize('NFC'))],
+      db,
+    )).map((r) => r.name));
+    const free = candidates.find((c) => !taken.has(c.normalize('NFC')));
+    if (free !== undefined) return free;
   }
 }
 
@@ -652,13 +697,14 @@ async function depthOf(db: Db, id: number): Promise<number> {
   return r?.d ?? 0;
 }
 
-/** How many levels of folders lie inside folder `id` (0 when it holds no folders). */
+/** How many levels of folders lie inside folder `id` (0 when it holds no folders); of one in the trash, those deleted with it. */
 async function heightOf(db: Db, id: number): Promise<number> {
   const r = await one<{ h: number }>(
     `WITH RECURSIVE t AS (
        SELECT id, 0 AS h FROM nodes WHERE id = $1
        UNION ALL
-       SELECT n.id, t.h + 1 FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.is_dir AND n.deleted_at IS NULL AND t.h <= $2)
+       SELECT n.id, t.h + 1 FROM nodes n JOIN t ON n.parent_id = t.id
+        WHERE n.is_dir AND n.deleted_at IS NOT DISTINCT FROM (SELECT deleted_at FROM nodes WHERE id = $1) AND NOT n.trashed_root AND t.h <= $2)
      SELECT max(h)::int AS h FROM t`,
     [id, MAX_DEPTH],
     db,
@@ -673,11 +719,12 @@ async function assertDepth(db: Db, parentId: number, inside: number): Promise<vo
   }
 }
 
-export async function createDir(parent: Node, name: string): Promise<Node> {
+export async function createDir(parent: Node, name: string, guard?: Guard): Promise<Node> {
   if (!parent.is_dir) throw new HttpError(400, 'Parent is not a folder');
   return tx(async (db) => {
     await lockChain(db, parent.id);
     await assertLive(db, parent.id);
+    await guard?.(db);
     await assertDepth(db, parent.id, 0);
     const n = await one<Node>(
       `INSERT INTO nodes (owner, parent_id, name, is_dir) VALUES ($1, $2, $3, true) RETURNING ${COLS}`,
@@ -699,7 +746,7 @@ export async function writeFile(
   file: string,
   size: number,
   opts: {
-    noOverwrite?: boolean; sha256?: string; expectEtag?: string; expectId?: number;
+    noOverwrite?: boolean; sha256?: string; guard?: Guard;
     /** Leave `file` in place as well (see adoptBlob); the caller removes it once this returns. */
     keepSource?: boolean;
     /** Runs in the same transaction as the file, so what it changes is saved with the file or not at all. */
@@ -714,6 +761,7 @@ export async function writeFile(
     out = await tx(async (db) => {
       await lockChain(db, parent.id); // serializes writes to this folder (same name) without deadlocks
       await assertLive(db, parent.id);
+      await opts.guard?.(db);
       await opts.claim?.(db);
       let existing = await childByName(parent.id, name, db);
       // Under the lock, so nothing can take the name in between: a public-link visitor's file never replaces one
@@ -723,23 +771,11 @@ export async function writeFile(
         existing = undefined;
       }
       if (existing?.is_dir) throw new HttpError(409, 'A folder with that name exists');
-      if (opts.expectId && existing?.id !== opts.expectId) throw new HttpError(412, 'Someone else changed this file since you opened it');
-      // Checked again under the lock: a save that started from an older version never overwrites a newer one.
-      if (opts.expectEtag && existing && existing.etag !== opts.expectEtag) throw new HttpError(412, 'Someone else changed this file since you opened it');
       await checkQuota(db, parent.owner, size);
       if (existing) {
-        await q(`INSERT INTO versions (node_id, blob, size, mtime) VALUES ($1, $2, $3, $4)`,
-          [existing.id, existing.blob, existing.size, existing.mtime], db);
-        const node = (await one<Node>(
-          `UPDATE nodes SET blob = $2, size = $3, etag = md5(random()::text), mtime = now()
-            WHERE id = $1 RETURNING ${COLS}`,
-          [existing.id, blob, size],
-          db,
-        ))!;
-        await propagate(db, parent.id, size - existing.size);
-        pruned = await pruneVersions(db, existing.id);
-        await saveHash(db, blob, opts.sha256);
-        return { node, created: false };
+        const saved = await replaceContent(db, existing, blob, size, opts.sha256);
+        pruned = saved.pruned;
+        return { node: saved.node, created: false };
       }
       const node = (await one<Node>(
         `INSERT INTO nodes (owner, parent_id, name, is_dir, size, mime, blob)
@@ -762,6 +798,57 @@ export async function writeFile(
   await dropBlobs(pruned);
   if (!opts.sha256) queueHash(blob);
   return out;
+}
+
+/** Puts `blob` in the place of a file's content, inside the caller's transaction: the old content becomes a version. */
+async function replaceContent(db: Db, old: Node, blob: string, size: number, sha256: string | undefined): Promise<{ node: Node; pruned: string[] }> {
+  await q(`INSERT INTO versions (node_id, blob, size, mtime) VALUES ($1, $2, $3, $4)`, [old.id, old.blob, old.size, old.mtime], db);
+  const node = (await one<Node>(
+    `UPDATE nodes SET blob = $2, size = $3, etag = md5(random()::text), mtime = now()
+      WHERE id = $1 RETURNING ${COLS}`,
+    [old.id, blob, size],
+    db,
+  ))!;
+  await propagate(db, old.parent_id!, size - old.size);
+  const pruned = await pruneVersions(db, old.id);
+  await saveHash(db, blob, sha256);
+  return { node, pruned };
+}
+
+export const CHANGED = 'Someone else changed this file since you opened it';
+
+/**
+ * Stores a finished temp file as the new content of file `id`, whatever it is called and wherever it is by now. (Saved
+ * by name, a file renamed while its new text was on the way came back as a second file under the old name, and a save
+ * could land in another file that had taken the name.) `expectEtag`: only while the file is still that version, else 412.
+ */
+export async function saveContent(
+  id: number, file: string, size: number, opts: { sha256: string; expectEtag?: string; guard?: Guard },
+): Promise<Node> {
+  const blob = await adoptBlob(file);
+  let saved: { node: Node; pruned: string[] };
+  try {
+    saved = await tx(async (db) => {
+      await lockChain(db, id);
+      const chain = await ancestors(id, db);
+      if (!chain.length || chain.some((n) => n.deleted_at)) {
+        throw opts.expectEtag ? new HttpError(412, CHANGED) : new HttpError(404, 'Not found');
+      }
+      await opts.guard?.(db);
+      const cur = chain[0];
+      // Checked again under the lock: a save that started from an older version never overwrites a newer one.
+      if (opts.expectEtag && cur.etag !== opts.expectEtag) throw new HttpError(412, CHANGED);
+      await checkQuota(db, cur.owner, size);
+      return replaceContent(db, cur, blob, size, opts.sha256);
+    });
+  } catch (e) {
+    await dropBlobs([blob]);
+    throw e;
+  } finally {
+    unsettled.delete(blob);
+  }
+  await dropBlobs(saved.pruned); // (never inside the catch above, as in writeFile: the file is saved)
+  return saved.node;
 }
 
 const GONE = 'Target folder no longer exists';
@@ -1025,41 +1112,48 @@ export async function writeFiles(files: BatchFile[], record?: (db: Db, results: 
   return out;
 }
 
-export async function moveNode(node: Node, dest: Node, newName: string): Promise<Node> {
+/** `dest` null: it stays in the folder it is in, `newName` null: it keeps its name (as they are under the lock). */
+export async function moveNode(node: Node, dest: Node | null, newName: string | null, guard?: Guard): Promise<Node> {
   if (node.parent_id === null) throw new HttpError(400, 'Cannot move the root folder');
-  if (!dest.is_dir) throw new HttpError(400, 'Destination is not a folder');
-  if (dest.owner !== node.owner) throw new HttpError(403, "Items can only be moved within the owner's storage; copy instead");
-  if ((await ancestors(dest.id)).some((n) => n.id === node.id)) {
-    throw new HttpError(400, 'Cannot move a folder into itself');
-  }
-  return tx(async (db) => {
-    await lockChain(db, node.id, dest.id);
-    await assertLive(db, node.id, dest.id);
-    // Again under the lock: two parallel moves (a into b, b into a) both pass the check above, and the second one
-    // would make a cycle that no longer hangs off the root (every recursive query over it then runs for ever).
-    if ((await ancestors(dest.id, db)).some((n) => n.id === node.id)) {
+  if (dest) {
+    if (!dest.is_dir) throw new HttpError(400, 'Destination is not a folder');
+    if (dest.owner !== node.owner) throw new HttpError(403, "Items can only be moved within the owner's storage; copy instead");
+    if ((await ancestors(dest.id)).some((n) => n.id === node.id)) {
       throw new HttpError(400, 'Cannot move a folder into itself');
     }
-    if (node.is_dir && dest.id !== node.parent_id) await assertDepth(db, dest.id, await heightOf(db, node.id));
-    const cur = await current(db, node.id); // parent as it is now (a parallel move may have changed it)
+  }
+  return tx(async (db) => {
+    const ids = dest ? [node.id, dest.id] : [node.id];
+    await lockChain(db, ...ids);
+    await assertLive(db, ...ids);
+    await guard?.(db);
+    const cur = await current(db, node.id); // parent and name as they are now (a parallel move may have changed them)
+    const to = dest?.id ?? cur.parent_id!;
+    const name = newName ?? cur.name;
+    // Again under the lock: two parallel moves (a into b, b into a) both pass the check above, and the second one
+    // would make a cycle that no longer hangs off the root (every recursive query over it then runs for ever).
+    if ((await ancestors(to, db)).some((n) => n.id === node.id)) {
+      throw new HttpError(400, 'Cannot move a folder into itself');
+    }
+    if (node.is_dir && to !== cur.parent_id) await assertDepth(db, to, await heightOf(db, node.id));
     const size = await sizeOf(db, node.id);
     const moved = (await one<Node>(
       `UPDATE nodes SET parent_id = $2, name = $3, etag = md5(random()::text), mime = CASE WHEN is_dir THEN mime ELSE $4 END
         WHERE id = $1 RETURNING ${COLS}`,
-      [node.id, dest.id, newName, mimeOf(newName)],
+      [node.id, to, name, mimeOf(name)],
       db,
     ).catch(conflict))!;
-    if (dest.id === cur.parent_id) {
-      await propagate(db, dest.id, 0);
+    if (to === cur.parent_id) {
+      await propagate(db, to, 0);
     } else {
       await propagate(db, cur.parent_id!, -size);
-      await propagate(db, dest.id, size);
+      await propagate(db, to, size);
     }
     return moved;
   });
 }
 
-export async function copyNode(node: Node, dest: Node, newName: string): Promise<Node> {
+export async function copyNode(node: Node, dest: Node, newName: string, guard?: Guard): Promise<Node> {
   if (!dest.is_dir) throw new HttpError(400, 'Destination is not a folder');
   if (node.is_dir && (await ancestors(dest.id)).some((n) => n.id === node.id)) {
     throw new HttpError(400, 'Cannot copy a folder into itself');
@@ -1069,6 +1163,7 @@ export async function copyNode(node: Node, dest: Node, newName: string): Promise
     const out = await tx(async (db) => {
       await lockChain(db, dest.id, node.id);
       await assertLive(db, dest.id, node.id);
+      await guard?.(db);
       // Again under the lock: a parallel move could have put the destination inside the folder since the check above,
       // and the copy would then copy its own output without end.
       if (node.is_dir && (await ancestors(dest.id, db)).some((n) => n.id === node.id)) {
@@ -1176,6 +1271,8 @@ export async function restoreNode(node: Node): Promise<Node> {
     const size = await sizeOf(db, node.id);
     let target = node.parent_id ? await getNode(node.parent_id, db) : undefined;
     if (!target || target.deleted_at) target = await rootOf(node.owner, db);
+    // Its old folder may have been moved further down since: the top folder always has room for it.
+    else if (node.is_dir && (await depthOf(db, target.id)) + 1 + (await heightOf(db, node.id)) > MAX_DEPTH) target = await rootOf(node.owner, db);
     const name = await uniqueName(target.id, node.name, db, node.is_dir);
     // The item's contents first; the item itself comes back in one statement with its (possibly new) name and place.
     // Undeleting it under its old name first failed (500) whenever another item had taken that name meanwhile.
@@ -1234,7 +1331,8 @@ export async function purgeNode(id: number): Promise<void> {
     // Uploads still running into these folders would vanish with them (their rows go with the folder), and "upload
     // not found" reads as "stored" to the apps: they end as refusals instead (api/files.ts, upload_refusals).
     await q(
-      `WITH gone AS (DELETE FROM uploads WHERE parent_id = ANY($1::bigint[]) RETURNING id, user_id)
+      `WITH gone AS (DELETE FROM uploads WHERE parent_id = ANY($1::bigint[])
+                       OR share_id IN (SELECT id FROM shares WHERE node_id = ANY($1::bigint[])) RETURNING id, user_id)
        INSERT INTO upload_refusals (id, user_id, status, error)
          SELECT id, user_id, 409, 'Target folder no longer exists' FROM gone ON CONFLICT (id) DO NOTHING`,
       [rows.flatMap((r) => (r.id ? [r.id] : []))],

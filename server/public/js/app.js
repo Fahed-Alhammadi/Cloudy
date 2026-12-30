@@ -15,7 +15,12 @@ import { t } from './i18n.js';
 const app = document.getElementById('app');
 const ctx = { me: null, rerender: () => route({ refresh: true }), refreshMe, markNav: (view) => markNav(view),
   // A refresh that waits while the user is busy (a selection, a dialog, a menu), like the live updates do.
-  refreshWhenFree: () => scheduleRefresh(0) };
+  refreshWhenFree: () => scheduleRefresh(0),
+  // A new profile picture: only the top bar is drawn again, so a form being filled in stays as it is.
+  refreshPicture: async () => {
+    ctx.me.avatar = (await get('/api/me')).avatar;
+    app.querySelector('.avatar-btn .avatar')?.replaceWith(avatar(ctx.me, 'sm'));
+  } };
 // Back and Forward put each page back where it was scrolled to (the browser's own attempt runs before the page is drawn).
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
@@ -134,7 +139,15 @@ function affectsView(ev) {
   return ['home', 'photos', 'recent', 'favorites', 'shared-out', 'shared-links', 'search', 'trash'].includes(view) && ev.folders.length > 0;
 }
 
-const userIsBusy = () => !!document.querySelector('dialog[open], .menu') || !!main?.querySelector('.selection-bar:not([hidden])');
+// A press on the page that has not ended yet: rows replaced between press and release swallow the click. (Ten seconds at
+// most: a release outside the window is never heard.)
+let pressedAt = -Infinity;
+const pressing = () => performance.now() - pressedAt < 10_000;
+document.addEventListener('pointerdown', () => { pressedAt = performance.now(); }, true);
+// (WebKit ends a drag with neither pointerup nor pointercancel.)
+for (const end of ['pointerup', 'pointercancel', 'drop', 'dragend']) document.addEventListener(end, () => setTimeout(() => { pressedAt = -Infinity; }), true); // after the click
+
+const userIsBusy = () => pressing() || !!document.querySelector('dialog[open], .menu') || !!main?.querySelector('.selection-bar:not([hidden])');
 
 // One refresh at a time. A change that arrives while one is waiting or running does not push it back (while changes
 // kept arriving, e.g. another device uploading many files, the view used to wait for a quiet moment that never came
@@ -245,19 +258,21 @@ function renderLogin(message, notice = false, keep = {}) {
   passkeyAbort?.abort();
   passkeyAbort = null;
   if (/^\/(forgot|reset)(\/|$)/.test(location.pathname)) history.replaceState(null, '', '/');
-  const user = h('input', { type: 'text', name: 'username', autocomplete: 'username webauthn', required: true, autofocus: true, 'aria-label': t('Username'), value: keep.user ?? '' });
+  const user = h('input', { type: 'text', name: 'username', autocomplete: 'username webauthn', required: true, 'aria-label': t('Username'), value: keep.user ?? '' });
   const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true, 'aria-label': t('Password'), value: keep.pass ?? '' });
   // Second step for accounts with two-factor authentication; shown when the server asks for it.
   const code = h('input', { type: 'text', name: 'code', autocomplete: 'one-time-code', inputmode: 'numeric', 'aria-label': t('Authentication code'), placeholder: '123 456' });
   const codeField = h('label', { class: 'field', hidden: true }, h('span', {}, t('Authentication code')), code,
     h('small', { class: 'muted' }, t('From your authenticator app, or one of your recovery codes.')));
   const error = h('p', { class: notice ? 'notice' : 'error', role: 'alert' }, message || '');
+  // What comes after the notice the page opened with ("Your password was changed") is an error, and looks like one.
+  const say = (text) => { error.className = 'error'; error.textContent = text; };
   const forgot = h('a', { class: 'forgot-link', href: '/forgot', hidden: true, onclick: (e) => { e.preventDefault(); renderForgot(user.value.trim()); } }, t('Forgot password?'));
   const btn = h('button', { class: 'btn primary block', type: 'submit' }, t('Log in'));
   const passkeyLogin = async (conditional) => {
     passkeyAbort?.abort();
     const abort = (passkeyAbort = new AbortController());
-    if (!conditional) error.textContent = '';
+    if (!conditional) say('');
     let picked = false;
     try {
       const options = await post('/api/passkeys/login/options');
@@ -269,7 +284,7 @@ function renderLogin(message, notice = false, keep = {}) {
     } catch (err) {
       if (abort.signal.aborted) return;
       // A failing background (autofill) request stays quiet; errors after the user picked a passkey are shown.
-      if (!isPasskeyCancel(err) && (picked || !conditional)) error.textContent = t(err.message);
+      if (!isPasskeyCancel(err) && (picked || !conditional)) say(t(err.message));
       // Offer passkeys in autofill again after a dialog or a failed sign-in (not after the
       // autofill request itself failed, which would just fail again).
       if ((picked || !conditional) && passkeyAbort === abort && app.contains(user)) {
@@ -284,7 +299,7 @@ function renderLogin(message, notice = false, keep = {}) {
       e.preventDefault();
       passkeyAbort?.abort();
       btn.disabled = true;
-      error.textContent = '';
+      say('');
       try {
         const body = { user: user.value.trim(), password: pass.value };
         if (!codeField.hidden) body.code = code.value.trim();
@@ -295,10 +310,10 @@ function renderLogin(message, notice = false, keep = {}) {
           codeField.hidden = false;
           code.focus();
         } else if (err.body?.passkeyRequired) {
-          error.textContent = t(err.message);
+          say(t(err.message));
           if (passkeyBtn) passkeyBtn.focus();
         } else {
-          error.textContent = t(err.message);
+          say(t(err.message));
           if (!codeField.hidden) code.select();
           else if (err.status === 401) pass.select(); // the password, ready to type again
         }
@@ -652,6 +667,7 @@ async function route({ refresh = false, scrollTo = null, quiet = false } = {}) {
   const shown = () => {
     if (seq !== routeSeq) return;
     if (main.firstChild !== slot) {
+      if (quiet && pressing()) { refreshAgain = true; return; } // once more, after the click
       main.replaceChildren(slot);
       if (!refresh) window.scrollTo(0, 0); // a new view starts at its top
     }
@@ -663,14 +679,14 @@ async function route({ refresh = false, scrollTo = null, quiet = false } = {}) {
   try {
     switch (view) {
       // Only a numeric id goes into the API path (a crafted "/files/%2e%2e" would otherwise point the request elsewhere).
-      case 'files': await renderFolder(slot, /^\d+$/.test(arg) ? arg : ctx.me.rootId, ctx); break;
+      case 'files': await renderFolder(slot, /^\d+$/.test(arg) ? arg : ctx.me.rootId, ctx, { refresh }); break;
       case 'home': await renderHome(slot, ctx); break;
       case 'photos': await renderPhotos(slot, ctx); break;
       case 'recent': await renderRecent(slot, ctx); break;
       case 'favorites': await renderFavorites(slot, ctx); break;
       case 'shared-in': await renderSharedIn(slot, ctx); break;
       case 'shared-out': await renderSharedOut(slot, ctx); break;
-      case 'shared-links': await renderSharedLinks(slot, ctx); break;
+      case 'shared-links': await renderSharedLinks(slot, ctx, { refresh }); break;
       case 'search': {
         const query = new URLSearchParams(location.search).get('q') ?? '';
         if (search && document.activeElement !== search) search.value = query;
@@ -688,8 +704,8 @@ async function route({ refresh = false, scrollTo = null, quiet = false } = {}) {
         break;
     }
     if (seq === routeSeq) {
-      if (place) restorePlace(main, place);
-      else if (scrollTo != null) restoreScroll(scrollTo);
+      if (place && main.firstChild === slot) restorePlace(main, place);
+      else if (!place && scrollTo != null) restoreScroll(scrollTo);
       // Administration pages set their own title (admin.js).
       const label = nav.querySelector('.files-nav a.active span:not(.icon)')?.textContent;
       if (view !== 'admin') document.title = `${notFound ? t('Page not found') : label || t('My files')} – Cloudy`;
@@ -766,14 +782,45 @@ async function reauthenticate() {
   const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', 'aria-label': t('Authentication code') });
   const codeField = h('label', { class: 'field', hidden: true }, h('span', {}, t('Authentication code')), code);
   const error = h('p', { class: 'error', role: 'alert' });
+  const id = ctx.me.id;
+  /**
+   * Whether the account that signed in is the one whose page this is. A passkey may belong to someone else: that
+   * session is ended again, or the text on screen would be saved in their name.
+   */
+  const sameAccount = async (who) => {
+    if (who?.id === id) return true;
+    await post('/api/logout').catch(() => {});
+    error.textContent = t('That passkey belongs to another account. Sign in as {name} to save your changes.', { name: isolate(id) });
+    return false;
+  };
+  let abort = null;
+  let closed = false;
+  const passkeyBtn = passkeysSupported() && !ipAddressHost() && h('button', { class: 'btn block', type: 'button', onclick: async () => {
+    const mine = (abort = new AbortController());
+    passkeyBtn.disabled = true;
+    error.textContent = '';
+    try {
+      const options = await post('/api/passkeys/login/options');
+      const cred = await getPasskey(options, { signal: mine.signal });
+      if (mine.signal.aborted) return;
+      if (await sameAccount(await post('/api/passkeys/login', cred))) {
+        if (closed) startLiveUpdates(); // the dialog was closed meanwhile: signed in all the same
+        else passkeyBtn.closest('dialog').close('ok');
+      }
+    } catch (err) {
+      if (!mine.signal.aborted && !isPasskeyCancel(err)) error.textContent = t(err.message);
+    } finally { passkeyBtn.disabled = false; }
+  } }, icon('key'), t('Sign in with a passkey'));
   const ok = await modal({
     title: t('Sign in again'),
     body: h('div', {}, h('p', {}, t('Your session has ended. Sign in again to save your changes; nothing you typed is lost.')),
-      h('label', { class: 'field' }, h('span', {}, t('Password')), pass), codeField, error),
+      h('label', { class: 'field' }, h('span', {}, t('Password')), pass), codeField, error,
+      passkeyBtn && h('div', { class: 'login-or', 'aria-hidden': 'true' }, t('or')), passkeyBtn),
     buttons: [{ label: t('Cancel'), value: null }, { label: t('Sign in'), value: 'ok', primary: true }],
     onSubmit: async () => {
+      abort?.abort();
       try {
-        await post('/api/login', { user: ctx.me.id, password: pass.value, ...(codeField.hidden ? {} : { code: code.value.trim() }) });
+        await post('/api/login', { user: id, password: pass.value, ...(codeField.hidden ? {} : { code: code.value.trim() }) });
         return true;
       } catch (err) {
         if (err.body?.twoFactor && codeField.hidden) { codeField.hidden = false; code.focus(); return false; }
@@ -782,6 +829,8 @@ async function reauthenticate() {
       }
     },
   });
+  closed = true;
+  abort?.abort();
   reauthenticating = false;
   if (ok) {
     startLiveUpdates();

@@ -3,7 +3,7 @@
   "short_name": "Cloudy",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
+  "background_color": "#E8F0FC",
   "theme_color": "#2563EB",
   "icons": [
     { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },

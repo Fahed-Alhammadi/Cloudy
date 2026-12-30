@@ -22,9 +22,7 @@ export async function api(method, path, body) {
   const isJson = (res.headers.get('content-type') || '').includes('json');
   const data = res.status === 204 ? null : isJson ? await res.json() : await res.text();
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('/api/public') && !path.startsWith('/api/passkeys/') && path !== '/api/login') {
-      window.dispatchEvent(new CustomEvent('cloudy:unauthorized'));
-    }
+    if (res.status === 401 && !path.startsWith('/api/public') && !path.startsWith('/api/passkeys/') && path !== '/api/login') unauthorized();
     // The administrator started requiring two-step verification while this page was open.
     if (res.status === 403 && data?.twoStepRequired) window.dispatchEvent(new CustomEvent('cloudy:two-step'));
     throw new ApiError(res.status, (data && data.error) || res.statusText, data);
@@ -37,6 +35,8 @@ export const post = (p, b) => api('POST', p, b ?? {});
 export const put = (p, b) => api('PUT', p, b);
 export const patch = (p, b) => api('PATCH', p, b);
 export const del = (p, b) => api('DELETE', p, b);
+
+const unauthorized = () => window.dispatchEvent(new CustomEvent('cloudy:unauthorized'));
 
 /** PUT with upload progress (fetch has no upload progress events). */
 export function xhrPut(url, blob, headers, onProgress) {
@@ -51,7 +51,12 @@ export function xhrPut(url, blob, headers, onProgress) {
       let data = null;
       try { data = JSON.parse(xhr.responseText); } catch { /* not json */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-      else reject(new ApiError(xhr.status, (data && data.error) || xhr.statusText, data));
+      else {
+        // The session ended during an upload: asked to sign in again, as after any other request. (Nobody listens on a
+        // public link's page.)
+        if (xhr.status === 401) unauthorized();
+        reject(new ApiError(xhr.status, (data && data.error) || xhr.statusText, data));
+      }
     };
     xhr.onerror = () => reject(new ApiError(0, 'Network error'));
     xhr.onabort = () => reject(new ApiError(-1, 'Cancelled'));

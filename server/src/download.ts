@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -166,13 +167,24 @@ export async function sendItemsZip(res: ServerResponse, zipName: string, items: 
     const isDir = !node || node.is_dir;
     // Opened before anything of the entry is written: a stored file that can't be read (lost or damaged disk) is left
     // out, the rest of the archive still comes (it used to stop the whole download midway as a network error).
-    let file: Awaited<ReturnType<typeof open>> | undefined;
+    let file: FileHandle | undefined;
     if (!isDir && node!.blob) {
       try { file = await open(blobPath(node!.blob), 'r'); } catch (e: any) {
         console.error(`ZIP: left out "${name}": ${e?.code ?? e?.message}`);
         return;
       }
     }
+    try {
+      await writeEntry(name, node, file);
+    } finally {
+      // Also when the visitor left before the first byte was read: a file left open for the garbage collector to find
+      // is an error that ends the whole server. (Closing it twice does nothing.)
+      await file?.close().catch(() => {});
+    }
+  };
+
+  const writeEntry = async (name: string, node: Node | null, file: FileHandle | undefined) => {
+    const isDir = !node || node.is_dir;
     const nameBuf = Buffer.from(name, 'utf8');
     const when = node ? new Date(node.mtime) : new Date();
     const { time, date } = dosTime(when);

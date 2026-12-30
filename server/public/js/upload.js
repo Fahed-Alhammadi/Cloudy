@@ -2,10 +2,9 @@
 // Small files go up many to a request (POST /api/uploads/batch) when the server offers it; every other file is a
 // resumable chunked upload (POST /api/uploads, then PUT /api/uploads/<id>). Several requests run at once.
 import { api, xhrPut, ApiError } from './api.js';
-import { h, icon, fileIcon, formatSize, toast, modal } from './ui.js';
+import { h, icon, fileIcon, formatSize, toast, modal, shownName } from './ui.js';
 import { t, locale } from './i18n.js';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let panel = null;
 let shownDest = null; // the latest upload's destination: { onShow(), isOnScreen() } for the panel's "Show in folder"
 let active = 0;
@@ -35,6 +34,16 @@ function wake() {
   for (const fn of [...resumers]) fn();
   for (const job of jobs) job.pump?.();
   notify();
+}
+/** Waits `ms`, or until `gone()` turns true (a cancel): Cancel used to do nothing until the wait, up to a minute, was over. */
+function waitUnless(ms, gone) {
+  return new Promise((resolve) => {
+    const end = () => { clearTimeout(timer); resumers.delete(check); resolve(); };
+    const check = () => { if (gone()) end(); };
+    const timer = setTimeout(end, ms);
+    resumers.add(check);
+    check();
+  });
 }
 /** Pause or resume every upload (the panel's header). */
 export function pauseAll(on) {
@@ -248,10 +257,10 @@ async function askConflicts(items, existing) {
   const taken = new Map(existing.map((c) => [c.name, c]));
   const names = [...new Set(items.map((it) => it.path[0] ?? it.name).filter((n) => n && taken.has(n)))];
   if (!names.length) return 'replace';
-  const list = h('ul', { class: 'plain-list conflict-list' }, names.slice(0, 6).map((n) => h('li', {}, icon(taken.get(n).isDir ? 'folder' : 'file'), h('span', { class: 'grow', dir: 'auto' }, n))),
+  const list = h('ul', { class: 'plain-list conflict-list' }, names.slice(0, 6).map((n) => h('li', {}, icon(taken.get(n).isDir ? 'folder' : 'file'), h('span', { class: 'grow', dir: 'auto' }, shownName(n)))),
     names.length > 6 && h('li', { class: 'muted' }, t('and {n} more', { n: names.length - 6 })));
   return modal({
-    title: names.length === 1 ? t('"{name}" already exists', { name: names[0] }) : t('{n} items already exist', { n: names.length }),
+    title: names.length === 1 ? t('"{name}" already exists', { name: shownName(names[0]) }) : t('{n} items already exist', { n: names.length }),
     body: h('div', {}, h('p', {}, t('What should happen to the items that are already in this folder?')), list,
       h('p', { class: 'muted small' }, t('Replaced files keep their old content under Versions. Folders with the same name are merged.'))),
     buttons: [
@@ -310,7 +319,7 @@ async function makeFolders(paths, target, topListing, stopped) {
           const found = (await listing(parent)).find((c) => c.name === name);
           // A file has the folder's name: the server would refuse the folder; say so for the files that go in it (it
           // used to fail with "Cannot read properties of undefined").
-          if (found && !found.isDir) throw new ApiError(409, t('A file named "{name}" is in the way', { name }));
+          if (found && !found.isDir) throw new ApiError(409, t('A file named "{name}" is in the way', { name: shownName(name) }));
           id = found?.id;
         }
         if (!id) {
@@ -464,7 +473,7 @@ export async function uploadAll(items, target, onFinished, info = {}) {
   };
   jobs.add(job);
 
-  if (info.dest) ul.append(h('li', { class: 'up-dest' }, icon('folder'), h('span', { dir: 'auto' }, t('To {folder}', { folder: info.dest.name }))));
+  if (info.dest) ul.append(h('li', { class: 'up-dest' }, icon('folder'), h('span', { dir: 'auto' }, t('To {folder}', { folder: shownName(info.dest.name) }))));
 
   // ---- rows: one per file for a small drop; for a big one a summary, and rows only for files that failed
   let anchor = null; // failed files of a big drop are listed under its summary
@@ -500,13 +509,13 @@ export async function uploadAll(items, target, onFinished, info = {}) {
       const { file, path, name } = row;
       row.bar = h('progress', { max: 100, value: 0 });
       row.status = h('span', { class: 'muted' }, formatSize(file.size));
-      row.cancelBtn = h('button', { class: 'icon-btn up-cancel', 'aria-label': t('Cancel upload of {name}', { name }), onclick: () => cancelRow(row) }, icon('x'));
+      row.cancelBtn = h('button', { class: 'icon-btn up-cancel', 'aria-label': t('Cancel upload of {name}', { name: shownName(name) }), onclick: () => cancelRow(row) }, icon('x'));
       // Pause for a file sent on its own (small files go up packed together, too fast to pause one by one).
       row.pauseBtn = target.batch && file.size <= target.batch.bytes ? null : h('button', { class: 'icon-btn up-pause', onclick: () => pauseRow(row, !row.paused) });
-      row.bar.setAttribute('aria-label', name);
+      row.bar.setAttribute('aria-label', shownName(name));
       row.rate = rateMeter();
       row.li = h('li', { class: 'up-row' }, fileIcon({ name, mime: file.type }),
-        h('div', { class: 'up-main' }, h('div', { class: 'up-name', title: [...path, name].join('/'), dir: 'auto' }, name), row.bar, row.status),
+        h('div', { class: 'up-main' }, h('div', { class: 'up-name', title: shownName([...path, name].join('/')), dir: 'auto' }, shownName(name)), row.bar, row.status),
         row.pauseBtn, row.cancelBtn);
       drawPause(row);
       ul.append(row.li);
@@ -534,6 +543,19 @@ export async function uploadAll(items, target, onFinished, info = {}) {
     row.note = (text) => { if (row.status) row.status.textContent = text; };
     row.redraw = () => drawPause(row);
   }
+
+  let foldersFailed = 0; // empty dropped folders that could not be made
+  /** A line for something that failed and has no row of its own: at most FAILED_ROWS of them, then a count. */
+  const listFailed = (name, message) => {
+    const add = (li) => { if (anchor) anchor.after(li); else ul.append(li); anchor = li; };
+    if (failedRows < FAILED_ROWS) {
+      failedRows++;
+      add(h('li', { class: 'failed' }, h('div', { class: 'up-name', title: shownName(name), dir: 'auto' }, shownName(name)), h('span', { class: 'up-why' }, t(message))));
+    } else {
+      if (!moreFailed) add((moreFailed = h('li', { class: 'failed up-more' })));
+      moreFailed.textContent = t('and {n} more failed', { n: count(job.failures + foldersFailed - failedRows) });
+    }
+  };
 
   const settle = (row, outcome, message) => {
     if (row.state === 'settled') return;
@@ -566,19 +588,7 @@ export async function uploadAll(items, target, onFinished, info = {}) {
       row.cancelBtn.remove();
       row.pauseBtn?.remove();
     } else if (outcome === 'failed') {
-      if (failedRows < FAILED_ROWS) {
-        failedRows++;
-        const li = h('li', { class: 'failed' },
-          h('div', { class: 'up-name', title: [...row.path, row.name].join('/'), dir: 'auto' }, [...row.path, row.name].join('/')), h('span', { class: 'up-why' }, t(message)));
-        anchor.after(li);
-        anchor = li;
-      } else {
-        if (!moreFailed) {
-          moreFailed = h('li', { class: 'failed up-more' });
-          anchor.after(moreFailed);
-        }
-        moreFailed.textContent = t('and {n} more failed', { n: count(job.failures - failedRows) });
-      }
+      listFailed([...row.path, row.name].join('/'), message);
     }
     paint();
   };
@@ -588,7 +598,7 @@ export async function uploadAll(items, target, onFinished, info = {}) {
     if (!row.pauseBtn) return;
     const held = isPaused(row);
     row.pauseBtn.replaceChildren(icon(row.paused ? 'play' : 'pause'));
-    row.pauseBtn.setAttribute('aria-label', row.paused ? t('Resume upload of {name}', { name: row.name }) : t('Pause upload of {name}', { name: row.name }));
+    row.pauseBtn.setAttribute('aria-label', row.paused ? t('Resume upload of {name}', { name: shownName(row.name) }) : t('Pause upload of {name}', { name: shownName(row.name) }));
     row.pauseBtn.disabled = pausedAll; // "Resume all" first
     row.li.classList.toggle('paused', held);
     if (held) row.rate?.reset();
@@ -635,6 +645,13 @@ export async function uploadAll(items, target, onFinished, info = {}) {
   const folders = paths.size
     ? await makeFolders(paths, target, existing, () => job.cancelled)
     : { ids: new Map([['', target.parentId]]), errors: new Map() };
+  // An empty folder that was refused has no file to say so for it.
+  for (const it of items) {
+    const refused = it.folder && folders.errors.get(keyOf(it.path));
+    if (!refused) continue;
+    foldersFailed++;
+    listFailed(it.path.join('/'), refused.message);
+  }
   const ready = [];
   for (const row of uploads) {
     if (row.state === 'settled') continue;
@@ -687,7 +704,7 @@ export async function uploadAll(items, target, onFinished, info = {}) {
           // No answer, or a busy or failing server: the same batch again, twice, before the files go one by one.
           const again = e.status === 0 || e.status === 429 || (e.status >= 500 && e.status !== 507);
           if (!again || attempt >= 2) throw e;
-          await sleep(1000 * 2 ** attempt);
+          await waitUnless(1000 * 2 ** attempt, () => rows.some((r) => r.cancelled));
           if (rows.some((r) => r.cancelled)) throw new ApiError(-1, 'Cancelled');
           // req.sent stays as it was: once a try got every byte out, the server may hold the batch, and the files must
           // not be called back (the next try with the same id only fetches that answer).
@@ -703,8 +720,13 @@ export async function uploadAll(items, target, onFinished, info = {}) {
         if (r.state === 'settled') continue;
         r.sentTo(0);
         r.state = 'queued';
-        if (e.status === -1 && r.cancelled) settle(r, 'cancelled');
-        else left.push(r);
+        // ("Cancel all" pressed while the batch could not be called back any more: it failed, so its files end here.)
+        if (job.cancelled || (e.status === -1 && r.cancelled)) settle(r, 'cancelled');
+        else {
+          left.push(r);
+          // The files go again: they can be cancelled again (the button went when every byte was out).
+          if (r.cancelBtn && !r.cancelBtn.isConnected) r.li.append(r.cancelBtn);
+        }
       }
       if (!left.length) return;
       // Cancelled files are out; the others of that batch go again together.
@@ -768,11 +790,11 @@ export async function uploadAll(items, target, onFinished, info = {}) {
   notify();
   if (gen !== generation) return; // stopped at sign-out
   // Cancelled uploads are what the user asked for, not failures.
-  const failures = job.failures;
+  const failures = job.failures + foldersFailed;
   const uploaded = job.done;
   if (failures) toast(t('{n} upload(s) failed', { n: failures }), 'error');
   else if (uploaded) {
-    toast(info.dest ? t('Uploaded {n} file(s) to {folder}', { n: uploaded, folder: info.dest.name }) : t('Uploaded {n} file(s)', { n: uploaded }), 'info',
+    toast(info.dest ? t('Uploaded {n} file(s) to {folder}', { n: uploaded, folder: shownName(info.dest.name) }) : t('Uploaded {n} file(s)', { n: uploaded }), 'info',
       info.dest && info.onShow && !info.isOnScreen?.() ? { label: t('Show'), onclick: info.onShow } : undefined);
   }
   if (onFinished) onFinished();
@@ -843,7 +865,8 @@ async function uploadOne(row, startUrl, parentId, listChildren, onConflict) {
       if (final || ++errors > 6) throw e;
       const noAnswer = [0, 408, 502, 503, 504].includes(e.status);
       row.note(t('Retrying…'));
-      await sleep(1000 * 2 ** errors);
+      await waitUnless(1000 * 2 ** errors, () => row.cancelled);
+      if (row.cancelled) continue;
       // Still offline? That is one more failed attempt, not the end of the upload.
       try {
         offset = (await api('GET', `/api/uploads/${session.id}`)).received;
@@ -852,7 +875,7 @@ async function uploadOne(row, startUrl, parentId, listChildren, onConflict) {
         // it, so the file may well be stored. It counts as done only when it is there with its size (a failure
         // that also removes the upload, such as a deleted folder, is not reported as done).
         if (e2.status === 404 && noAnswer && offset + chunk.size >= file.size && await storedAlready(session, row, parentId, listChildren, started)) return null;
-        if (e2.status >= 400 && e2.status < 500 && e2.status !== 408) throw e2;
+        if (e2.status === 507 || (e2.status >= 400 && e2.status < 500 && e2.status !== 408)) throw e2;
       }
       continue;
     }

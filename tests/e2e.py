@@ -1,5 +1,5 @@
 """End-to-end smoke test for Cloudy. Usage: python3 -I e2e.py http://localhost:8088 admin <password>"""
-import base64, hashlib, email, email.header, http.cookiejar, io, json, os, socketserver, sys, threading, time, urllib.request, urllib.error, zipfile, re, uuid
+import base64, hashlib, email, email.header, http.client, http.cookiejar, io, json, os, socketserver, sys, threading, time, urllib.request, urllib.error, zipfile, re, uuid
 
 BASE, ADMIN, ADMIN_PW = sys.argv[1], sys.argv[2], sys.argv[3]
 passed = failed = 0
@@ -11,10 +11,19 @@ def check(name, cond, detail=''):
     else:
         failed += 1; print(f'  FAIL {name} {detail}')
 
+class Conn(http.client.HTTPConnection):
+    """A server that refuses a big body answers before it has read all of it: read that answer, as browsers and curl do."""
+    def send(self, data):
+        try: super().send(data)
+        except (BrokenPipeError, ConnectionResetError): pass
+
+class Opener(urllib.request.HTTPHandler):
+    def http_open(self, r): return self.do_open(Conn, r)
+
 class Client:
     def __init__(self, basic=None):
         self.jar = http.cookiejar.CookieJar()
-        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.op = urllib.request.build_opener(Opener, urllib.request.HTTPCookieProcessor(self.jar))
         self.basic = basic
     def req(self, method, path, body=None, headers=None, raw=False):
         h = {'X-Cloudy-Request': '1'}
@@ -981,11 +990,12 @@ check('invalid sender address rejected', s == 400)
 s, _ = Client().req('GET', '/api/admin/mail')
 check('mail settings need admin', s == 401)
 smtp_host = os.environ.get('CLOUDY_TEST_SMTP_HOST')
-s, _ = admin.req('PUT', '/api/admin/mail', {'host': smtp_host or 'smtp.invalid', 'port': 2525, 'security': 'none', 'adminPassword': ADMIN_PW,
+smtp_port = int(os.environ.get('CLOUDY_TEST_SMTP_PORT') or 2525)
+s, _ = admin.req('PUT', '/api/admin/mail', {'host': smtp_host or 'smtp.invalid', 'port': smtp_port, 'security': 'none', 'adminPassword': ADMIN_PW,
                                             'user': '', 'password': 'smtp-secret', 'fromName': 'Cloudy CI', 'fromEmail': 'cloudy@example.com'})
 check('save mail settings', s == 204)
 s, conf = admin.req('GET', '/api/admin/mail')
-check('mail password never returned', s == 200 and 'password' not in conf and conf['hasPassword'] is True and conf['port'] == 2525, conf)
+check('mail password never returned', s == 200 and 'password' not in conf and conf['hasPassword'] is True and conf['port'] == smtp_port, conf)
 s, opts = Client().req('GET', '/api/auth/options')
 check('login page offers password reset', s == 200 and opts['passwordReset'] is True)
 s, _ = Client().req('POST', '/api/auth/forgot', {'login': 'nobody-' + uuid.uuid4().hex})
@@ -996,7 +1006,7 @@ check('bad reset token rejected', s == 400)
 if not smtp_host:
     print('  skip delivery tests (set CLOUDY_TEST_SMTP_HOST to the address the server uses to reach this machine)')
 else:
-    srv = socketserver.ThreadingTCPServer(('0.0.0.0', 2525), FakeSMTP); srv.daemon_threads = True
+    srv = socketserver.ThreadingTCPServer(('0.0.0.0', smtp_port), FakeSMTP); srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     got = lambda pred: wait_for(lambda: any(pred(m) for m in mails), 15)
     s, r = admin.req('POST', '/api/admin/mail/test', {'to': 'admin@example.com'})
@@ -1027,6 +1037,17 @@ else:
     s, _ = Client().req('POST', '/api/login', {'user': dave, 'password': 'dave-new-pass-1'})
     check('login with new password', s == 200)
     check('password-changed notice emailed', got(lambda m: m['to'] == [f'{dave}@example.com'] and 'password was changed' in m['subject']), mails)
+    # the username in another case is the same account, as at sign-in; a disabled account's link does nothing
+    resets = lambda: [m for m in mails if m['to'] == [f'{dave}@example.com'] and '/reset#' in m['body']]
+    n = len(resets())
+    s, _ = Client().req('POST', '/api/auth/forgot', {'login': dave.upper()})
+    check('reset link emailed for the username in capitals', s == 204 and wait_for(lambda: len(resets()) == n + 1, 15), len(resets()))
+    token = re.search(r'/reset#([\w-]+)', resets()[-1]['body']).group(1)
+    admin.req('PATCH', f'/api/admin/users/{dave}', {'disabled': True})
+    s, _ = Client().req('POST', '/api/auth/reset', {'token': token, 'password': 'dave-new-pass-3'})
+    admin.req('PATCH', f'/api/admin/users/{dave}', {'disabled': False})
+    s2, _ = Client().req('POST', '/api/auth/reset', {'token': token, 'password': 'dave-new-pass-3'})
+    check('a reset link sent before the account was disabled is void, also after it is enabled again', s == 400 and s2 == 400, (s, s2))
     # invitations: emailed at once, so the administrator learns about a failure
     ina = f'ina-{uuid.uuid4().hex[:6]}@example.com'
     s, iv = admin.req('POST', '/api/admin/invitations', {'email': ina, 'displayName': 'Ina', 'send': True})
@@ -1531,6 +1552,16 @@ s, e = admin.req('PATCH', f"/api/nodes/{two['id']}", {'parentId': chain[-1]})
 check('moving it one level deeper is refused', s == 400 and '250' in (e or {}).get('error', ''), (s, e))
 s, e = admin.req('POST', f"/api/nodes/{two['id']}/copy", {'parentId': chain[-1]})
 check('copying it there is refused too', s == 400 and '250' in (e or {}).get('error', ''), (s, e))
+# ...but one whose old folder has moved down since still comes back from the trash, in the top folder
+s, up1 = admin.req('POST', f'/api/nodes/{F19}/folders', {'name': 'was higher'})
+s, held = admin.req('POST', f"/api/nodes/{up1['id']}/folders", {'name': 'held'})
+admin.req('POST', f"/api/nodes/{held['id']}/folders", {'name': 'inner'})
+admin.req('DELETE', f"/api/nodes/{held['id']}")
+s0, _ = admin.req('PATCH', f"/api/nodes/{up1['id']}", {'parentId': chain[-2]})
+s, e = admin.req('POST', f"/api/trash/{held['id']}/restore")
+check('a folder too deep for its old place is restored to the top folder', s0 == 200 and s == 200 and e.get('parentId') == root
+      and [c['name'] for c in admin.req('GET', f"/api/nodes/{held['id']}")[1]['children']] == ['inner'], (s0, s, e))
+admin.req('DELETE', f"/api/nodes/{held['id']}")
 # share lists name people
 s, _ = admin.req('POST', f'/api/nodes/{F19}/shares', {'type': 'user', 'shareWith': bob, 'canEdit': False})
 s, lst = admin.req('GET', f'/api/nodes/{F19}/shares')
@@ -1538,6 +1569,204 @@ check('a share names the person (display name)', any(x.get('shareWithName') == '
 s, out = admin.req('GET', '/api/shares/outgoing')
 check('so does "Shared by you"', any(x.get('shareWithName') == 'Bob' for x in out if x['nodeId'] == F19), [x.get('shareWithName') for x in out])
 admin.req('DELETE', f'/api/nodes/{F19}')
+
+print('== review 2026-12-29 (slow requests, links taken back, free space)')
+R29 = uuid.uuid4().hex[:6]
+def slow(client, method, path, body, between, head=None, first=None, rest=True):
+    """Sends part of the body, calls between(), sends the rest (rest=False: nothing more). Returns (status, answer)."""
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    u = urllib.parse.urlsplit(BASE)
+    c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30)
+    c.putrequest(method, path)
+    for k, v in {'X-Cloudy-Request': '1', 'Content-Length': str(len(data)), 'Cookie': '; '.join(f'{k.name}={k.value}' for k in client.jar), **(head or {})}.items(): c.putheader(k, v)
+    c.endheaders()
+    cut = first or len(data) // 2
+    c.send(data[:cut])
+    time.sleep(0.4)  # the server has the request and waits for the rest
+    between()
+    try:
+        if rest is True: c.send(data[cut:])
+        elif rest: c.send(data[cut:cut + rest])
+    except OSError: pass  # answered already
+    resp = c.getresponse(); raw = resp.read(); c.close()
+    return resp.status, (json.loads(raw) if raw else raw)
+s, R = admin.req('POST', f'/api/nodes/{root}/folders', {'name': f'slow-{R29}'})
+rid = R['id']
+bobroot = bobc.req('GET', '/api/me')[1]['rootId']
+kids = lambda client, folder: {c['name']: c for c in client.req('GET', f'/api/nodes/{folder}')[1]['children']}
+text = lambda i: admin.req('GET', f'/api/nodes/{i}/download', raw=True)[1]
+def shared(name, can_edit=True):
+    """A folder of the administrator with note.txt in it, shared with Bob → (folder, file, take it back)"""
+    d = admin.req('POST', f'/api/nodes/{rid}/folders', {'name': name})[1]['id']
+    f = admin.req('POST', f'/api/nodes/{d}/files', {'name': 'note.txt', 'content': 'secret'})[1]['id']
+    sh = admin.req('POST', f'/api/nodes/{d}/shares', {'type': 'user', 'shareWith': bob, 'canEdit': can_edit, 'notify': False})[1]
+    return d, f, lambda: admin.req('DELETE', f"/api/shares/{sh['id']}")
+d, f, back = shared('copy', False)
+s, e = slow(bobc, 'POST', f'/api/nodes/{f}/copy', {'parentId': bobroot, 'name': f'stolen-{R29}.txt'}, back)
+check('a copy sent slowly while the share is taken back: 404, nothing copied', s == 404 and f'stolen-{R29}.txt' not in kids(bobc, bobroot), (s, e))
+d, f, back = shared('content')
+s, e = slow(bobc, 'PUT', f'/api/nodes/{f}/content', b'written by bob', back)
+check('new content sent slowly while the share is taken back: 404, the file is as it was', s == 404 and text(f) == b'secret'
+      and admin.req('GET', f'/api/nodes/{f}/versions')[1] == [], (s, e, text(f)))
+got = []
+for name, method, path, body in [('folder', 'POST', '/folders', {'name': 'late'}), ('file', 'POST', '/files', {'name': 'late.txt', 'content': 'x'})]:
+    d, f, back = shared(name)
+    got.append((slow(bobc, method, f'/api/nodes/{d}{path}', body, back)[0], sorted(kids(admin, d))))
+d, f, back = shared('rename')
+got.append((slow(bobc, 'PATCH', f'/api/nodes/{f}', {'name': 'late.txt'}, back)[0], sorted(kids(admin, d))))
+check('the same for a new folder, a new file and a rename', got == [(404, ['note.txt'])] * 3, got)
+gone = Client(); gone.req('POST', '/api/login', {'user': bob, 'password': 'bob-pass-123'})
+s, bf = bobc.req('POST', f'/api/nodes/{bobroot}/files', {'name': f'own-{R29}.txt', 'content': 'before'})
+s, e = slow(gone, 'PUT', f"/api/nodes/{bf['id']}/content", b'after sign-out', lambda: Client.req(gone, 'POST', '/api/logout'))
+check('signed out while the content is on its way: 401, not saved', s == 401 and bobc.req('GET', f"/api/nodes/{bf['id']}/download", raw=True)[1] == b'before', (s, e))
+bobc.req('DELETE', f"/api/nodes/{bf['id']}")
+# A save is for the file, not for its name.
+s, sd = admin.req('POST', f'/api/nodes/{rid}/folders', {'name': 'saves'})
+s, sub2 = admin.req('POST', f'/api/nodes/{rid}/folders', {'name': 'elsewhere'})
+s, a1 = admin.req('POST', f"/api/nodes/{sd['id']}/files", {'name': 'a.txt', 'content': 'one'})
+def swap():
+    admin.req('PATCH', f"/api/nodes/{a1['id']}", {'name': 'b.txt', 'parentId': sub2['id']})
+    admin.req('POST', f"/api/nodes/{sd['id']}/files", {'name': 'a.txt', 'content': 'another file'})
+s, r = slow(admin, 'PUT', f"/api/nodes/{a1['id']}/content", b'one, edited', swap)
+check('moved and renamed while its content is on its way: saved in that file, the new one of the old name untouched',
+      s == 200 and r.get('id') == a1['id'] and r.get('name') == 'b.txt' and text(a1['id']) == b'one, edited'
+      and text(kids(admin, sd['id'])['a.txt']['id']) == b'another file' and list(kids(admin, sub2['id'])) == ['b.txt'], (s, r))
+tag = admin.req('GET', f"/api/nodes/{a1['id']}")[1]['node']['etag']
+s, r = slow(admin, 'PUT', f"/api/nodes/{a1['id']}/content", b'from the editor', lambda: admin.req('PATCH', f"/api/nodes/{a1['id']}", {'name': 'c.txt'}), {'If-Match': f'"{tag}"'})
+check('...with If-Match that is a change: 412', s == 412 and text(a1['id']) == b'one, edited', (s, r))
+s, r = slow(admin, 'PATCH', f"/api/nodes/{a1['id']}", {'name': 'd.txt'}, lambda: admin.req('PATCH', f"/api/nodes/{a1['id']}", {'parentId': sd['id']}))
+check('a rename without a folder never moves the file back', s == 200 and r.get('name') == 'd.txt' and r.get('parentId') == sd['id'], (s, r))
+s, r = slow(admin, 'PUT', f"/api/nodes/{a1['id']}/content", b'too late', lambda: admin.req('DELETE', f"/api/nodes/{a1['id']}"))
+check('deleted while its content is on its way: 404, no second file', s == 404 and list(kids(admin, sd['id'])) == ['a.txt'], (s, r))
+
+# Links taken back or with a new password: open uploads hear 403 (for a day), never "not found" (= stored).
+octets = lambda at=0: {'Upload-Offset': str(at), 'Content-Type': 'application/octet-stream'}
+s, ld = admin.req('POST', f'/api/nodes/{rid}/folders', {'name': 'link'})
+def link_upload(name, size, client=None, **share):
+    ln = admin.req('POST', f"/api/nodes/{ld['id']}/shares", {'type': 'link', 'canEdit': True, **share})[1]
+    v = client or Client()
+    if share.get('password'): v.req('POST', f"/api/public/{ln['token']}/auth", {'password': share['password']})
+    return ln, v, v.req('POST', f"/api/public/{ln['token']}/uploads", {'parentId': ld['id'], 'name': name, 'size': size})[1]
+ended = lambda v, i: [v.req('GET', f'/api/uploads/{i}')[0], v.req('PUT', f'/api/uploads/{i}', b'cd', headers=octets(2))[0], v.req('GET', f'/api/uploads/{i}')[0]]
+ln, v, up = link_upload('taken-back.bin', 4)
+v.req('PUT', f"/api/uploads/{up['id']}", b'ab', headers=octets())
+admin.req('DELETE', f"/api/shares/{ln['id']}")
+check('link removed: its open upload answers 403 from then on', ended(v, up['id']) == [403] * 3, ended(v, up['id']))
+ln, v, up = link_upload('admin-removed.bin', 4)
+v.req('PUT', f"/api/uploads/{up['id']}", b'ab', headers=octets())
+admin.req('DELETE', f"/api/admin/links/{ln['id']}")
+check('...removed under Administration too', ended(v, up['id']) == [403] * 3, ended(v, up['id']))
+ln, v, up = link_upload('mid-chunk.bin', 2000)
+s, e = slow(v, 'PUT', f"/api/uploads/{up['id']}", b'x' * 2000, lambda: admin.req('DELETE', f"/api/shares/{ln['id']}"), octets())
+check('...also while its last chunk is on its way', s == 403 and ended(v, up['id']) == [403] * 3, (s, e))
+ln, v, up = link_upload('old-password.bin', 4, password='first-pass')
+v.req('PUT', f"/api/uploads/{up['id']}", b'ab', headers=octets())
+s, _ = admin.req('PATCH', f"/api/shares/{ln['id']}", {'label': 'Same password'})
+check('another change of the link leaves uploads alone', s == 200 and v.req('GET', f"/api/uploads/{up['id']}") == (200, {'received': 2, 'size': 4}))
+s, _ = admin.req('PATCH', f"/api/shares/{ln['id']}", {'password': 'second-pass'})
+check('a new link password ends the uploads begun with the old one', s == 200 and ended(v, up['id']) == [403] * 3, ended(v, up['id']))
+s, _ = v.req('POST', f"/api/public/{ln['token']}/uploads", {'parentId': ld['id'], 'name': 'x', 'size': 1})
+check('...and no new one starts with it', s == 401, s)
+ln, v, up = link_upload('read-only.bin', 4)
+admin.req('PATCH', f"/api/shares/{ln['id']}", {'canEdit': False})
+s, e = v.req('PUT', f"/api/uploads/{up['id']}", b'ab', headers=octets())
+check('uploads turned off for the link: 403 at the first chunk, not after the last', s == 403 and v.req('GET', f"/api/uploads/{up['id']}")[0] == 403, (s, e))
+d, f, back = shared('upload')
+s, up = bobc.req('POST', '/api/uploads', {'parentId': d, 'name': 'late.bin', 'size': 4})
+back()
+s, e = bobc.req('PUT', f"/api/uploads/{up['id']}", b'ab', headers=octets())
+check('a share taken back: the same', s == 403 and bobc.req('GET', f"/api/uploads/{up['id']}")[0] == 403, (s, e))
+check('nothing of all this was stored', kids(admin, ld['id']) == {} and list(kids(admin, d)) == ['note.txt'])
+s, r = v.req('PUT', f"/api/uploads/{link_upload('one-chunk.bin', 9 * 1024 * 1024, v)[2]['id']}", b'x' * (9 * 1024 * 1024), headers=octets())
+check('a link takes one chunk per request', s == 413, (s, r))
+
+# What visitors only announce does not use up the owner's quota.
+s, bd = bobc.req('POST', f'/api/nodes/{bobroot}/folders', {'name': f'drop-{R29}'})
+s, bl = bobc.req('POST', f"/api/nodes/{bd['id']}/shares", {'type': 'link', 'canEdit': True})
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': bobc.req('GET', '/api/me')[1]['used'] + 1000})
+v = Client()
+announced = [v.req('POST', f"/api/public/{bl['token']}/uploads", {'parentId': bd['id'], 'name': f'v{i}', 'size': 1000}) for i in range(3)]
+s, own = put(bobc, bd['id'], 'mine.bin', b'm' * 900)[:2]
+check("the owner stores a file although visitors announced more than is left", [a[0] for a in announced] == [201] * 3 and s == 201, (announced, s, own))
+s, e = v.req('PUT', f"/api/uploads/{announced[0][1]['id']}", b'v' * 1000, headers=octets())
+check("a visitor's bytes past the quota: 507", s == 507 and e.get('error') == 'Storage quota exceeded', (s, e))
+put(bobc, bd['id'], 'full.bin', b'f' * 100)
+s, up = v.req('POST', f"/api/public/{bl['token']}/uploads", {'parentId': bd['id'], 'name': 'empty.txt', 'size': 0})
+s, r = v.req('PUT', f"/api/uploads/{up['id']}", b'', headers=octets())
+check('an empty file still goes with the quota used up', s == 200 and r.get('done'), (s, r))
+# Two that do not fit together: the first to run out ends and makes room, the other one is stored.
+CH = 8 * 1024 * 1024
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': bobc.req('GET', '/api/me')[1]['used'] + 5 * CH // 2})
+two = [v.req('POST', f"/api/public/{bl['token']}/uploads", {'parentId': bd['id'], 'name': f'half{i}', 'size': 2 * CH})[1] for i in range(2)]
+sent = [v.req('PUT', f"/api/uploads/{u['id']}", b'h' * CH, headers=octets())[0] for u in two]
+s, e = v.req('PUT', f"/api/uploads/{two[0]['id']}", b'h' * CH, headers=octets(CH))
+s2, r = v.req('PUT', f"/api/uploads/{two[1]['id']}", b'h' * CH, headers=octets(CH))
+check('two link uploads too big together: one ends with 507, the other is stored', sent == [200, 200] and s == 507 and s2 == 200 and r.get('done'), (sent, s, e, s2, r))
+check('...asked again it is still 507, never "not found"', v.req('GET', f"/api/uploads/{two[0]['id']}")[0] == 507)
+admin.req('PATCH', f'/api/admin/users/{bob}', {'quotaBytes': 0})
+bobc.req('DELETE', f"/api/nodes/{bd['id']}")
+
+# The space to keep free holds inside one long request too.
+s, lim = admin.req('GET', '/api/admin/limits')
+full = lambda: admin.req('PUT', '/api/admin/limits', {'diskReserveMb': 1000000})
+MB = 1024 * 1024
+long_body = bytes(24 * MB)
+s, up = admin.req('POST', '/api/uploads', {'parentId': rid, 'name': 'long.bin', 'size': len(long_body)})
+try:
+    s, e = slow(admin, 'PUT', f"/api/uploads/{up['id']}", long_body, full, octets(), first=MB, rest=9 * MB)
+    s0, r0 = admin.req('PUT', f"/api/uploads/{up['id']}", b'', headers=octets())
+finally: admin.req('PUT', '/api/admin/limits', {'diskReserveMb': lim['diskReserveMb']})
+check('the disk fills during one long chunk: 507 before its end', s == 507 and e.get('error') == 'Not enough space on the server', (s, e))
+check('...the upload stays, and is told where to go on', admin.req('GET', f"/api/uploads/{up['id']}") == (200, {'received': 0, 'size': len(long_body)}), (s0, r0))
+admin.req('DELETE', f"/api/uploads/{up['id']}")
+try: s, e = slow(admin, 'PUT', f'/api/nodes/{rid}/files/long.bin', long_body, full, first=MB, rest=9 * MB)
+finally: admin.req('PUT', '/api/admin/limits', {'diskReserveMb': lim['diskReserveMb']})
+check('...the same for a file sent in one request', s == 507 and 'long.bin' not in kids(admin, rid), (s, e))
+
+# The password rule and links made before it.
+s, l0 = admin.req('POST', f"/api/nodes/{ld['id']}/shares", {'type': 'link', 'label': 'old link'})
+pol = admin.req('GET', '/api/admin/sharing')[1]['policy']
+one_share = lambda: next(x for x in admin.req('GET', f"/api/nodes/{ld['id']}/shares")[1] if x['id'] == l0['id'])
+try:
+    admin.req('PUT', '/api/admin/sharing', {'requirePassword': True})
+    s, e = admin.req('PATCH', f"/api/shares/{l0['id']}", {'canEdit': True, 'label': 'changed'})
+    check('uploads cannot be turned on for a link without a password when links need one', s == 400 and 'password' in e.get('error', '')
+          and one_share()['canEdit'] is False and one_share()['label'] == 'old link', (s, e))
+    s, e = admin.req('PATCH', f"/api/shares/{l0['id']}", {'label': 'renamed'})
+    check('...its label can still be changed', s == 200 and e['label'] == 'renamed', (s, e))
+    s, e = admin.req('PATCH', f"/api/shares/{l0['id']}", {'label': 'half', 'canEdit': True, 'password': 'abc'})
+    check('a refused change changes nothing', s == 400 and one_share()['label'] == 'renamed' and one_share()['canEdit'] is False, (s, one_share()))
+    s, e = admin.req('PATCH', f"/api/shares/{l0['id']}", {'canEdit': True, 'password': 'long enough'})
+    s2, e2 = admin.req('PATCH', f"/api/shares/{l0['id']}", {'canEdit': True})
+    check('...with a password in the same change they can', s == 200 and e['canEdit'] and e['hasPassword'] and s2 == 200, (s, e, s2))
+finally: admin.req('PUT', '/api/admin/sharing', pol)
+
+# A name taken many times over.
+s, md = admin.req('POST', f'/api/nodes/{rid}/folders', {'name': 'many'})
+numbers = [f'many ({i}).txt' if i > 1 else 'many.txt' for i in range(1, 601)]
+for part in (numbers[:400], numbers[400:]): batch(admin, [{'parentId': md['id'], 'name': n, 'data': b''} for n in part])
+s, up = admin.req('POST', '/api/uploads', {'parentId': md['id'], 'name': 'many.txt', 'size': 1, 'onConflict': 'rename'})
+check('"Keep both" after 600 files of that name: the next number', s == 201 and up.get('name') == 'many (601).txt', (s, up))
+admin.req('DELETE', f"/api/uploads/{up['id']}")
+gap = kids(admin, md['id'])['many (333).txt']['id']
+admin.req('DELETE', f'/api/nodes/{gap}')
+s, up = admin.req('POST', '/api/uploads', {'parentId': md['id'], 'name': 'many.txt', 'size': 1, 'onConflict': 'rename'})
+check('...or the first gap', s == 201 and up.get('name') == 'many (333).txt', (s, up))
+admin.req('DELETE', f"/api/uploads/{up['id']}")
+long2 = 'é' * 125 + '.txt'  # 254 bytes
+admin.req('POST', f"/api/nodes/{md['id']}/files", {'name': long2, 'content': ''})
+s, up = admin.req('POST', '/api/uploads', {'parentId': md['id'], 'name': long2, 'size': 1, 'onConflict': 'rename'})
+check('...and never longer than 255 bytes', s == 201 and up['name'].endswith('é (2).txt') and len(up['name'].encode()) <= 255, (s, up))
+admin.req('DELETE', f"/api/uploads/{up['id']}")
+
+# Administration → Users: a refused change changes nothing.
+bobs = lambda: next(u for u in admin.req('GET', '/api/admin/users')[1] if u['id'] == bob)
+was = bobs()
+got = [admin.req('PATCH', f'/api/admin/users/{bob}', {'displayName': 'Half', 'disabled': True, **bad})[0]
+       for bad in ({'quotaBytes': 'lots'}, {'groups': ['no-such-group']}, {'password': 'short', 'adminPassword': ADMIN_PW})]
+now = bobs()
+check('a user change with a mistake in it changes nothing', got == [400] * 3 and {k: now[k] for k in ('displayName', 'disabled', 'groups')} == {k: was[k] for k in ('displayName', 'disabled', 'groups')}, (got, now))
+admin.req('DELETE', f'/api/nodes/{rid}')
 
 print('== review 2026-11-28 (search, upload links, two-factor setup, administration)')
 # (sign-ins here all succeed: the sections above have used most of the wrong guesses an address gets in 15 minutes)

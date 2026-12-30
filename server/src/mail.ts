@@ -9,7 +9,7 @@ import { json, noContent, readJson, HttpError, publicOrigin, clientIp, clientNet
 import { config } from './config.ts';
 import { q, one } from './db.ts';
 import type { User } from './auth.ts';
-import { hashPassword, checkPasswordStrength, newToken, sha256, requirePassword } from './auth.ts';
+import { hashPassword, checkPasswordStrength, newToken, sha256, requirePassword, namedAccount } from './auth.ts';
 import { twoStepRuleCovers } from './policy.ts';
 import { mailText } from './mailtext.ts';
 import { logEvent } from './activity.ts';
@@ -266,8 +266,10 @@ export function registerMail(r: Router, authed: Wrap, admin: Wrap) {
       return noContent(res);
     }
     // The username first; otherwise every account using that address (a family may share one) gets its own link.
-    const byId = await q<{ id: string; email: string; display_name: string }>(
-      `SELECT id, email, display_name FROM users WHERE id = $1 AND NOT disabled AND email <> ''`, [login]);
+    // The name as at sign-in, in any case ("Sarah" is "sarah"): it used to be asked for exactly, and nothing told the person.
+    const named = namedAccount(await q<{ id: string; email: string; display_name: string; disabled: boolean }>(
+      `SELECT id, email, display_name, disabled FROM users WHERE lower(id) = lower($1)`, [login]), login);
+    const byId = named && !named.disabled && named.email ? [named] : [];
     const matches = byId.length ? byId : await q<{ id: string; email: string; display_name: string }>(
       `SELECT id, email, display_name FROM users WHERE lower(email) = lower($1) AND NOT disabled ORDER BY id LIMIT 5`, [login]);
     for (const u of matches) {
@@ -293,7 +295,8 @@ export function registerMail(r: Router, authed: Wrap, admin: Wrap) {
     const b = await readJson(req, 64 * 1024);
     const password = checkPasswordStrength(b.password);
     const row = await one<{ user_id: string }>(
-      `DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > now() RETURNING user_id`, [sha256(String(b.token ?? ''))]);
+      `DELETE FROM password_resets r USING users u
+        WHERE r.token_hash = $1 AND r.expires_at > now() AND u.id = r.user_id AND NOT u.disabled RETURNING r.user_id`, [sha256(String(b.token ?? ''))]);
     if (!row) throw new HttpError(400, 'This reset link is invalid or has expired. Ask for a new one.');
     await q(`UPDATE users SET password_hash = $2 WHERE id = $1`, [row.user_id, await hashPassword(password)]);
     await q(`DELETE FROM sessions WHERE user_id = $1`, [row.user_id]);

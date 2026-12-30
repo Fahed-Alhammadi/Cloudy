@@ -30,6 +30,8 @@ function formatter(tz: string): Intl.DateTimeFormat {
     f = new Intl.DateTimeFormat('en-US', {
       timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
     });
+    // A name is known in any mix of capitals, so there are far more spellings than zones: never keep them without end.
+    if (formatters.size >= 1000) formatters.clear();
     formatters.set(tz, f);
   }
   return f;

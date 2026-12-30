@@ -11,6 +11,63 @@ Sections marked **Before you update** need an action from you. The apps (Android
 their stores and the [releases page](https://github.com/Fahed-Alhammadi/Cloudy/releases), each with its own notes.
 Newer apps work with older servers and the other way round.
 
+## 2.16.0 (2026-12-30)
+
+**A new look, and security and reliability fixes from a review of the whole server.** Update soon, above all when you use
+public links. Nothing to do before updating.
+
+The web app has a new look: clear panels on a soft coloured ground, a floating menu with coloured icons, round buttons, in
+light and dark. Everything is where it was.
+
+Sharing and access:
+
+- ZIP downloads that break off are cleaned up correctly.
+- When you take a share back, or sign a device out, requests that had already begun no longer go through: copying, new
+  folders and files, renaming, moving and saving a file check the access again right before the change.
+- Removing a public link, turning off its uploads or giving it a new password ends the uploads still running through it.
+  Before, they went on to the last byte.
+- When links on your server need a password, uploads can no longer be turned on for an older link that has none.
+- A change to a link or an account that is refused because of one wrong value no longer saves the other values.
+- Two administrators who removed each other at the same moment could leave the server without any administrator.
+- A password reset link no longer works once the account has been disabled.
+
+Files and storage:
+
+- The free space to keep (*Administration → Limits*) is now also watched during a long upload, not only at its start.
+- Uploads through a public link count toward the owner's quota with what has arrived, no longer with the size that was
+  announced.
+- A file that is renamed or moved while a new version of it is being saved is updated where it is now. Before, a second
+  file with the old name could appear.
+- An upload whose data was lost on the server is reported as failed, so the app sends the file again.
+- *Keep both* is fast in folders with thousands of files of the same name.
+- A folder that would end up more than 250 levels deep in its old place is restored to the top folder.
+
+Sign-in and other fixes:
+
+- *Forgot password* finds your username in upper or lower case, as signing in does.
+- Behind two reverse proxies in a row, Cloudy recognises HTTPS correctly.
+- At most 20 office documents wait for their preview at a time. More get "The server is busy, try again in a moment".
+- New recovery codes always replace the old ones completely.
+
+In the web app:
+
+- Going quickly from one text file to another and back no longer opens two editors, where typed text could be lost.
+- Signing in again after the session ended also works with a passkey.
+- Photos: a year on the timeline opens without loading everything before it.
+- The folder filter keeps its text while files change.
+- A link without a password no longer shows its *Password* switch as on.
+- Files opened from *Shared › Links* can be edited, and Office documents show their preview.
+- *Cancel* works at once while an upload waits to try again, and a folder that could not be made is listed.
+- Several files that fail give one message instead of one each.
+- A new profile picture no longer discards unsaved changes in the form.
+- *Administration*: "Check now", "Load more" and "Save and send test" can no longer get stuck or run twice.
+- Invisible characters that can disguise the end of a file name (a program shown as a picture) are now made visible.
+- On phones, the file names under *Recent files* on Home are readable again.
+- A click is no longer lost when the list changes at that moment.
+- On phones, all buttons of the *already exists* question fit on the screen.
+- A text file opens at its start, no longer at its end.
+- The tiles on a public link's page no longer have a stray "0" above them.
+
 ## 2.15.1 (2026-12-29)
 
 **Email addresses that no email can be sent to are refused.** Nothing to do before updating.

@@ -26,7 +26,7 @@ const MAIL: Record<MailKey, string> = {
   inviteAction: 'Create your account',
 };
 
-/** Email text with {placeholders} filled in. */
+/** Email text with {placeholders} filled in. Characters that turn the reading direction round are shown as a mark: see shownName in the web app's ui.js. */
 export function mailText(key: MailKey, vars: Record<string, string | number> = {}): string {
-  return MAIL[key].replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  return MAIL[key].replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]).replace(/[\u202A-\u202E\u2066-\u2069]/g, '\uFFFD') : m));
 }

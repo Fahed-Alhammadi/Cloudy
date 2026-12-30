@@ -11,6 +11,7 @@ process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
 const { pool } = await import('../src/db.ts');
 const { splitName, mimeOf } = await import('../src/files.ts');
 const { contentDisposition } = await import('../src/download.ts');
+const { mailText } = await import('../src/mailtext.ts');
 after(async () => { await pool.end().catch(() => {}); await rm(dataDir, { recursive: true, force: true }); });
 
 /** The name a browser takes from filename* (RFC 5987: charset'language'value, exactly three parts). */
@@ -41,4 +42,8 @@ test('camera and TV videos are videos', () => {
   for (const n of ['clip.ts', 'a.mts', 'a.m2ts', 'a.3gp', 'a.avi', 'a.mpg', 'a.wmv']) assert.match(mimeOf(n), /^video\//, n);
   assert.equal(mimeOf('x.jfif'), 'image/jpeg');
   assert.equal(mimeOf('nginx.conf'), 'text/plain');
+});
+
+test('an email shows characters that disguise a name as a mark', () => {
+  assert.equal(mailText('shareSubject', { who: 'Ann', name: 'photo\u202Egpj.exe' }), 'Ann shared "photo\uFFFDgpj.exe" with you');
 });

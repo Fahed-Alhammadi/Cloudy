@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { Router, Ctx } from './http.ts';
 import { json, HttpError } from './http.ts';
 import { config } from './config.ts';
+import { BUSY_MESSAGE } from './db.ts';
 import type { User } from './auth.ts';
 import { contentDisposition, sendFile } from './download.ts';
 import * as F from './files.ts';
@@ -43,6 +44,8 @@ function converterEnv(): NodeJS.ProcessEnv {
 
 let queue: Promise<unknown> = Promise.resolve();
 const inFlight = new Map<string, Promise<string>>();
+/** Documents converted or waiting at a time. One is converted at a time (two minutes at most): more would wait too long. */
+const MAX_WAITING = 20;
 
 // Own profile outside DATA_DIR (which may be NFS); reused between runs so startup stays fast.
 const PROFILE = path.join(process.env.TMPDIR || '/tmp', 'cloudy-libreoffice');
@@ -117,6 +120,7 @@ async function convert(node: F.Node): Promise<string> {
   const key = out;
   const running = inFlight.get(key);
   if (running) return running;
+  if (inFlight.size >= MAX_WAITING) throw new HttpError(503, BUSY_MESSAGE);
   const job = (queue = queue.catch(() => {}).then(async () => {
     await mkdir(cacheDir(), { recursive: true });
     await prepareProfile();
@@ -186,6 +190,7 @@ export function registerOffice(r: Router, authed: (h: Authed) => (ctx: Ctx) => P
     try {
       pdf = await convert(node);
     } catch (e: any) {
+      if (e instanceof HttpError) throw e;
       console.error(`preview of node ${node.id} failed:`, e.message);
       throw new HttpError(422, e.code === 'ENOENT' ? 'Office previews are not available on this server' : 'This document could not be converted for preview');
     }

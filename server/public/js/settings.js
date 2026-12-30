@@ -132,19 +132,27 @@ function pictureSection(me, ctx) {
     URL.revokeObjectURL(url);
     if (saved) {
       toast(t('Profile picture saved'));
-      await ctx.refreshMe();
+      await redraw();
     }
+  };
+  // Only the picture is drawn again: the whole page used to be, and a name typed but not saved yet was gone.
+  const redraw = async () => {
+    await ctx.refreshPicture();
+    me.avatar = ctx.me.avatar;
+    const next = pictureSection(me, ctx);
+    row.replaceWith(next);
+    next.querySelector('button')?.focus({ preventScroll: true });
   };
   const remove = async () => {
     if (!(await confirmDialog(t('Remove profile picture'), t('Your initials are shown instead.'), t('Remove'), true))) return;
     try {
       await del('/api/me/avatar');
       toast(t('Profile picture removed'));
-      await ctx.refreshMe();
+      await redraw();
     } catch (e) { showError(e); }
   };
   // One row of the Profile card: the picture, what it is for, and its buttons at the end.
-  return h('div', { class: 'avatar-editor' }, avatar(me, 'xl'),
+  const row = h('div', { class: 'avatar-editor' }, avatar(me, 'xl'),
     h('div', { class: 'avatar-text' },
       h('strong', {}, t('Profile picture')),
       h('small', {}, t('Shown to people you share with. JPEG, PNG or WebP.'))),
@@ -152,6 +160,7 @@ function pictureSection(me, ctx) {
       h('button', { class: 'btn', type: 'button', onclick: () => input.click() }, icon('image'), me.avatar ? t('Change picture') : t('Upload picture')),
       me.avatar && h('button', { class: 'btn ghost', type: 'button', onclick: remove }, t('Remove'))),
     input);
+  return row;
 }
 
 async function accountSections(me, ctx, rerender) {
@@ -249,7 +258,7 @@ function appearanceCard() {
 
 /** One line of a Security card: a symbol on a tile, a title with a short explanation, and its action at the end. */
 function secRow(symbol, title, sub, ...actions) {
-  return h('div', { class: 'sec-row' }, h('span', { class: 'sec-tile', 'aria-hidden': 'true' }, icon(symbol)),
+  return h('div', { class: 'sec-row' }, h('span', { class: 'sec-tile', 'data-tile': symbol, 'aria-hidden': 'true' }, icon(symbol)),
     h('div', { class: 'sec-text' }, h('strong', { dir: 'auto' }, title), sub && h('small', {}, sub)),
     h('div', { class: 'sec-actions' }, actions));
 }
@@ -307,7 +316,7 @@ function shortWhen(v) {
 
 /** A device's symbol from the name the app gave it ("Sarah's iPhone", "MacBook Pro", "Pixel 9"). */
 function deviceSymbol(name) {
-  return /iphone|android|pixel|galaxy|phone|ipad|tablet/i.test(name || '') ? 'monitor' : 'laptop';
+  return /iphone|android|pixel|galaxy|phone|ipad|tablet/i.test(name || '') ? 'phone' : 'laptop';
 }
 
 function devicesCard(devices, rerender) {

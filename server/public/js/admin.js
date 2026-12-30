@@ -1,7 +1,7 @@
 // Administration (/admin/<page>): its own sidebar (built by app.js from ADMIN_PAGES) and these pages. Only
 // administrators get here from the app; the server answers every /api/admin request from anyone else with 403.
 import { get, post, put, patch, del } from './api.js';
-import { h, icon, avatar, isolate, formatSize, fullDate, toast, showError, modal, confirmDialog, promptDialog, copyText, showMenu, navigate, fileIcon, switchControl } from './ui.js';
+import { h, icon, avatar, isolate, formatSize, fullDate, toast, showError, modal, confirmDialog, promptDialog, copyText, showMenu, navigate, fileIcon, switchControl, shownName } from './ui.js';
 import { t, locale } from './i18n.js';
 import { until, meter, withPasswordDialog } from './settings.js';
 
@@ -58,8 +58,13 @@ function stat(ic, label, value, sub, cls = '') {
   return h('div', { class: `a-stat ${cls}` }, h('div', { class: 'a-stat-label' }, icon(ic), label), h('div', { class: 'a-stat-value' }, value), h('div', { class: 'a-stat-sub' }, sub));
 }
 
+/** A labelled choice. When `onchange(value)` fails, the error is shown and the choice goes back to what it was. */
 function selectBox(label, options, value, onchange) {
-  const sel = h('select', { 'aria-label': label, onchange: () => onchange(sel.value) },
+  let before = value;
+  const sel = h('select', { 'aria-label': label, onchange: async () => {
+    const want = sel.value;
+    try { await onchange(want); before = want; } catch (e) { if (sel.value === want) sel.value = String(before); showError(e); }
+  } },
     options.map(([v, text]) => h('option', { value: v, selected: String(v) === String(value) }, text)));
   return h('label', { class: 'a-select' }, h('span', {}, label), sel, icon('chevronDown'));
 }
@@ -113,7 +118,9 @@ export async function renderAdmin(main, ctx, page = '') {
   }
   const entry = ADMIN_PAGES.find(([k]) => k === page) ?? ADMIN_PAGES[0];
   setTitle(t(entry[1]));
-  const rerender = () => renderAdmin(main, ctx, entry[0]).catch(showError);
+  const at = location.pathname;
+  // Not once the user has gone to another page: it would put this page's title over that one.
+  const rerender = () => (location.pathname === at ? renderAdmin(main, ctx, entry[0]).catch(showError) : undefined);
   const view = {
     '': overviewPage, users: usersPage, groups: groupsPage, storage: storagePage, sharing: sharingPage, devices: devicesPage,
     security: securityPage, email: emailPage, jobs: jobsPage, backup: backupPage, logs: logsPage, updates: updatesPage, settings: settingsPage,
@@ -125,8 +132,10 @@ export async function renderAdmin(main, ctx, page = '') {
 // ---------------------------------------------------------------- overview
 
 async function overviewPage(ctx) {
+  const at = location.pathname;
   const o = await get('/api/admin/overview');
-  setTitle(t('Overview'), h('span', { class: `health ${o.health}`, title: o.problems.join('\n') || null },
+  // The answer can come after the user has opened another page: that page keeps its title.
+  if (location.pathname === at) setTitle(t('Overview'), h('span', { class: `health ${o.health}`, title: o.problems.join('\n') || null },
     icon(o.health === 'healthy' ? 'okCircle' : 'warning'), o.health === 'healthy' ? t('Healthy') : t('Needs attention')));
   setBadge('users', o.users.total);
   setBadge('jobs', o.services.jobs.failed.length || '', true);
@@ -281,7 +290,7 @@ async function usersPage(ctx, rerender) {
   return [
     h('div', { class: 'a-toolbar' },
       searchBox(t('Search name, username or email'), (v) => { query = v; draw(); }), seg, h('div', { class: 'grow' }),
-      h('button', { class: 'btn', type: 'button', onclick: () => userDialog(null, groups, rerender) }, icon('userPlus'), t('Create user')),
+      h('button', { class: 'btn', type: 'button', onclick: () => userDialog(null, groups, rerender, false) }, icon('userPlus'), t('Create user')),
       h('button', { class: 'btn primary', type: 'button', onclick: () => inviteDialog(groups, mailOn, rerender) }, icon('send'), t('Invite'))),
     h('div', { class: 'a-card flush' }, h('div', { class: 'table-wrap' }, h('table', { class: 'data-table a-table users-table' },
       h('thead', {}, h('tr', {}, h('th', {}, t('Name')), h('th', { class: 'col-email' }, t('Email')), h('th', { class: 'col-role' }, t('Role')),
@@ -315,7 +324,7 @@ function userRow(u, ctx, groups, rerender) {
     h('td', { class: 'col-status nowrap' }, u.disabled ? status('off', t('Disabled')) : status('ok', t('Active'))),
     h('td', { class: 'col-actions' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('Actions for {name}', { name: u.id }), 'aria-haspopup': 'menu',
       onclick: (e) => showMenu(e.currentTarget, [
-        { label: t('Edit…'), icon: 'edit', onclick: () => userDialog(u, groups, rerender) },
+        { label: t('Edit…'), icon: 'edit', onclick: () => userDialog(u, groups, rerender, me) },
         { label: t('Reset password…'), icon: 'key', onclick: () => resetPassword(u, rerender) },
         u.twoFactor && { label: t('Reset two-step verification…'), icon: 'phone', onclick: () => resetTwoStep(u, rerender) },
         !me && '-',
@@ -389,7 +398,8 @@ async function groupsPage(ctx, rerender) {
     outside.map((u) => h('option', { value: u.id }, `${u.displayName} (${u.id})`)));
   const add = async () => {
     if (!pick.value) return;
-    await post(`/api/admin/groups/${encodeURIComponent(g.id)}/members`, { user: pick.value }).then(() => { toast(t('Added to {group}', { group: g.id })); rerender(); }, showError);
+    await post(`/api/admin/groups/${encodeURIComponent(g.id)}/members`, { user: pick.value }).then(() => { toast(t('Added to {group}', { group: g.id })); rerender(); },
+      (e) => { pick.value = ''; showError(e); });
   };
   pick.addEventListener('change', add);
   const remove = (m) => async () => {
@@ -424,7 +434,7 @@ async function groupsPage(ctx, rerender) {
       h('div', { class: 'a-head pad' }, h('h2', {}, t('Shared with {group}', { group: g.id })), h('span', { class: 'count' }, String(g.shares.length)),
         h('div', { class: 'grow' }), h('small', { class: 'muted' }, t('Removed when the group is deleted'))),
       g.shares.length ? h('ul', { class: 'a-rows' }, g.shares.map((s) => h('li', {}, fileIcon({ name: s.name, isDir: s.isDir, mime: s.mime }),
-        h('strong', { class: 'grow', dir: 'auto' }, s.name), h('span', { class: 'muted' }, t('Shared by {name}', { name: s.ownerName })),
+        h('strong', { class: 'grow', dir: 'auto' }, shownName(s.name)), h('span', { class: 'muted' }, t('Shared by {name}', { name: s.ownerName })),
         h('span', { class: 'pill quiet' }, s.canEdit ? t('Can edit') : t('Can view'))))) : h('p', { class: 'muted a-empty' }, t('Nothing is shared with this group.')))));
 }
 
@@ -496,14 +506,14 @@ async function sharingPage(ctx, rerender) {
       && (!owner || l.owner === owner) && (!type || (type === 'upload') === l.canEdit));
     tbody.replaceChildren(...rows.map((l) => h('tr', {},
       h('td', {}, h('div', { class: 'a-item' }, fileIcon({ name: l.name, isDir: l.isDir, mime: l.mime }),
-        h('div', { class: 'who' }, h('strong', { dir: 'auto' }, l.name), h('small', { dir: 'auto' }, [l.atTop ? t('My files') : l.location, l.label].filter(Boolean).join(' · '))))),
+        h('div', { class: 'who' }, h('strong', { dir: 'auto' }, shownName(l.name)), h('small', { dir: 'auto' }, [l.atTop ? t('My files') : shownName(l.location), l.label].filter(Boolean).join(' · '))))),
       h('td', { class: 'col-owner' }, person(l.owner, l.ownerName, null)),
       h('td', {}, l.canEdit ? h('span', { class: 'role up' }, icon('upload'), t('Upload')) : h('span', { class: 'role' }, icon('eye'), t('View'))),
       h('td', { class: 'nowrap' }, l.hasPassword ? h('span', { class: 'state ok' }, icon('lock'), t('Password')) : h('span', { class: 'state warn' }, icon('lock'), t('None'))),
       h('td', { class: 'nowrap col-exp' }, l.expiresAt ? day(l.expiresAt) : t('Never')),
       h('td', { class: 'nowrap col-created' }, when(l.createdAt)),
       h('td', { class: 'col-actions' }, h('button', { class: 'btn', type: 'button', onclick: async () => {
-        if (!(await confirmDialog(t('Revoke link'), t('The link to "{name}" stops working at once. {owner} sees it gone from their sharing.', { name: l.name, owner: l.ownerName }), t('Revoke'), true))) return;
+        if (!(await confirmDialog(t('Revoke link'), t('The link to "{name}" stops working at once. {owner} sees it gone from their sharing.', { name: shownName(l.name), owner: l.ownerName }), t('Revoke'), true))) return;
         await del(`/api/admin/links/${l.id}`).then(() => { toast(t('Link revoked')); rerender(); }, showError);
       } }, t('Revoke'))))));
     none.hidden = rows.length > 0;
@@ -526,7 +536,7 @@ async function sharingPage(ctx, rerender) {
         switchControl(policy.requirePassword, t('Require a password'), (on) => save({ requirePassword: on }))),
       rule(t('Longest expiry'), t('New links must expire within this time.'),
         selectBox(t('Longest expiry'), [[0, t('No limit')], [7, t('7 days')], [30, t('30 days')], [90, t('90 days')], [365, t('1 year')]], policy.maxExpiryDays,
-          (v) => save({ maxExpiryDays: Number(v) }).catch(showError))),
+          (v) => save({ maxExpiryDays: Number(v) }))),
       rule(t('Allow upload links'), t('Links that let anyone add files to a folder. Off: existing upload links still show their files but take none.'),
         switchControl(policy.uploadLinks, t('Allow upload links'), (on) => save({ uploadLinks: on })))),
     h('div', { class: 'a-toolbar' }, h('h2', {}, t('Active public links')), h('span', { class: 'count' }, String(active.length)), h('small', { class: 'muted' }, summary), h('div', { class: 'grow' }),
@@ -603,8 +613,14 @@ async function securityPage(ctx, rerender) {
   let seq = 0;
   const load = async (append) => {
     const mine = append ? seq : ++seq;
+    const hadMore = !more.hidden;
     if (!append) more.hidden = true; // "Load more" would continue the old list
-    const r = await get(`/api/admin/events?${query(append ? { before: lastId } : {})}`);
+    let r;
+    try { r = await get(`/api/admin/events?${query(append ? { before: lastId } : {})}`); } catch (e) {
+      if (mine !== seq) return;
+      more.hidden = !hadMore; // the old list stays
+      throw e;
+    }
     if (mine !== seq) return;
     const rows = r.events.map((e) => {
       const ev = eventInfo(e);
@@ -621,9 +637,17 @@ async function securityPage(ctx, rerender) {
     more.hidden = !r.more;
     exportLink.href = `/api/admin/events?${query({ format: 'csv' })}`;
   };
-  more.onclick = () => load(true).catch(showError);
+  // One page at a time: a second click asked for the same page again, and its events stood there twice.
+  more.onclick = async () => {
+    more.disabled = true;
+    try { await load(true); } catch (e) { showError(e); } finally { more.disabled = false; }
+  };
   await load(false);
-  const filterChanged = (k) => (v) => { f[k] = v; load(false).catch(showError); };
+  const filterChanged = (k) => async (v) => {
+    const was = f[k];
+    f[k] = v;
+    try { await load(false); } catch (e) { if (f[k] === v) f[k] = was; throw e; }
+  };
   return [
     h('div', { class: 'a-grid three' },
       card(h('div', { class: 'a-head-row' }, h('h2', {}, t('Sign-in protection')), h('div', { class: 'grow' }), h('span', { class: 'pill quiet' }, icon('lock'), t('Built in'))),
@@ -772,7 +796,7 @@ async function logsPage(ctx, rerender, main) {
     if (more) tbody.prepend(...rows); else tbody.replaceChildren(...rows);
     if (!more && !rows.length) tbody.replaceChildren(h('tr', { class: 'none' }, h('td', { colspan: 4, class: 'muted' }, t('No lines match.'))));
     if (more && rows.length) tbody.querySelector('tr.none')?.remove();
-    lastId = r.lines.at(-1)?.id ?? lastId;
+    lastId = r.lines.at(-1)?.id ?? (more ? lastId : 0);
     countsEl.replaceChildren(
       h('span', { class: 'lv error' }, icon('xCircle'), t('{n} errors', { n: r.counts.error })),
       h('span', { class: 'lv warning' }, icon('warning'), t('{n} warnings', { n: r.counts.warning })),
@@ -780,7 +804,12 @@ async function logsPage(ctx, rerender, main) {
       h('small', { class: 'muted' }, t('The last {n} lines since the start · newest first', { n: num(r.counts.error + r.counts.warning + r.counts.info) })));
     exportLink.href = `/api/admin/logs?${query({ format: 'text' })}`;
   };
-  const reload = () => { lastId = 0; load(false).catch(showError); };
+  const reload = () => load(false).catch(showError);
+  const filterChanged = (k) => async (v) => {
+    const was = f[k];
+    f[k] = v;
+    try { await load(false); } catch (e) { if (f[k] === v) f[k] = was; throw e; }
+  };
   const tick = () => {
     timer = setTimeout(async () => {
       if (!tbody.isConnected) return; // the page was left
@@ -794,8 +823,8 @@ async function logsPage(ctx, rerender, main) {
   return [
     h('div', { class: 'a-toolbar' },
       searchBox(t('Filter messages'), (v) => { f.q = v; clearTimeout(typing); typing = setTimeout(reload, 250); }),
-      selectBox(t('Level'), [['', t('All levels')], ['error', t('Errors')], ['warning', t('Warnings')], ['info', t('Info')]], '', (v) => { f.level = v; reload(); }),
-      selectBox(t('Source'), [['', t('All sources')], ...['server', 'security', 'jobs', 'email', 'office', 'thumbnails', 'database'].map((s) => [s, s])], '', (v) => { f.source = v; reload(); }),
+      selectBox(t('Level'), [['', t('All levels')], ['error', t('Errors')], ['warning', t('Warnings')], ['info', t('Info')]], '', filterChanged('level')),
+      selectBox(t('Source'), [['', t('All sources')], ...['server', 'security', 'jobs', 'email', 'office', 'thumbnails', 'database'].map((s) => [s, s])], '', filterChanged('source')),
       h('div', { class: 'grow' }),
       h('span', { class: 'a-follow' }, switchControl(true, t('Follow new lines'), (on) => { follow = on; }), t('Follow new lines')),
       exportLink),
@@ -829,12 +858,13 @@ async function updatesPage(ctx, rerender) {
   const u = await get('/api/admin/updates');
   const latest = u.releases?.[0];
   const checkNow = async (e) => {
-    e.currentTarget.disabled = true;
+    const btn = e.currentTarget;
+    btn.disabled = true;
     try {
       const r = await post('/api/admin/updates/check');
       toast(r.error ? t('Could not check: {error}', { error: r.error }) : t('Checked'), r.error ? 'error' : 'info');
       rerender();
-    } catch (err) { showError(err); }
+    } catch (err) { showError(err); btn.disabled = false; }
   };
   const state = !u.check ? status('off', t('Update check is off'))
     : u.upToDate === true ? status('ok', t('Up to date'))
@@ -881,7 +911,8 @@ async function settingsPage(ctx, rerender) {
 
 const GB = 1024 ** 3;
 
-async function userDialog(user, groups, rerender) {
+/** `own`: the administrator's own account, which they can neither disable nor take the administrator role from. */
+async function userDialog(user, groups, rerender, own) {
   const isNew = !user;
   const f = {
     id: h('input', { type: 'text', required: true, value: user?.id ?? '', disabled: !isNew, pattern: isNew ? '[A-Za-z0-9][A-Za-z0-9._@\\-]{0,63}' : null, maxlength: 64 }),
@@ -889,8 +920,8 @@ async function userDialog(user, groups, rerender) {
     email: h('input', { type: 'email', value: user?.email ?? '' }),
     password: h('input', { type: 'password', autocomplete: 'new-password', minlength: 8, required: isNew, placeholder: isNew ? '' : t('Leave empty to keep') }),
     quota: h('input', { type: 'number', min: 0, step: 0.5, value: user?.quotaBytes ? +(user.quotaBytes / GB).toFixed(2) : '', placeholder: t('Unlimited'), title: t('Empty or 0 = unlimited') }),
-    isAdmin: h('input', { type: 'checkbox', checked: !!user?.isAdmin }),
-    disabled: h('input', { type: 'checkbox', checked: !!user?.disabled }),
+    isAdmin: h('input', { type: 'checkbox', checked: !!user?.isAdmin, disabled: own }),
+    disabled: h('input', { type: 'checkbox', checked: !!user?.disabled, disabled: own }),
     resetTwoFactor: h('input', { type: 'checkbox' }),
     removePasskeys: h('input', { type: 'checkbox' }),
     removeAvatar: h('input', { type: 'checkbox' }),
@@ -910,6 +941,7 @@ async function userDialog(user, groups, rerender) {
       user?.passkeys > 0 && h('label', { class: 'check' }, f.removePasskeys, t('Remove all passkeys ({n})', { n: user.passkeys })),
       user?.avatar && h('label', { class: 'check' }, f.removeAvatar, t('Remove profile picture')),
       !isNew && h('label', { class: 'check' }, f.disabled, t('Disabled')),
+      own && h('p', { class: 'muted small wide' }, t('Administrator and Disabled can’t be changed for your own account.')),
     ),
     buttons: [{ label: t('Cancel'), value: null }, { label: isNew ? t('Create') : t('Save'), value: 'save', primary: true }],
     onSubmit: async () => {
@@ -1146,12 +1178,27 @@ function mailCard(mail, ctx, rerender) {
     if (failure) throw failure;
     return confirmed;
   };
-  return h('form', { class: 'card form-grid first', onsubmit: async (e) => {
+  /** The buttons stay off while one of them works: a second click sent a second test, or asked for the password again. */
+  const busy = async (fn) => {
+    const buttons = [...form.querySelectorAll('button')];
+    buttons.forEach((b) => { b.disabled = true; });
+    try { await fn(); } finally { buttons.forEach((b) => { b.disabled = false; }); }
+  };
+  /** After "Save and send test": the form is what is stored now, so the next test sends without saving (and asking) again. */
+  const stored = async () => {
+    mail = await get('/api/admin/mail');
+    f.password.value = '';
+    f.password.placeholder = mail?.hasPassword ? t('Unchanged') : '';
+    for (const k of ['host', 'port', 'security', 'user', 'fromName', 'fromEmail']) if (mail) f[k].value = mail[k] ?? '';
+  };
+  const form = h('form', { class: 'card form-grid first', onsubmit: (e) => {
     e.preventDefault();
-    try {
-      if (!(await save())) return;
-      toast(f.host.value.trim() ? t('Email settings saved') : t('Email turned off')); rerender();
-    } catch (err) { showError(err); }
+    return busy(async () => {
+      try {
+        if (!(await save())) return;
+        toast(f.host.value.trim() ? t('Email settings saved') : t('Email turned off')); rerender();
+      } catch (err) { showError(err); }
+    });
   } },
     h('h2', { class: 'wide' }, t('Email (SMTP)')),
     h('p', { class: 'muted wide' }, t("Lets Cloudy send password reset links, share notifications and security notices to the email address in each user's profile. Leave the server empty to turn email off.")),
@@ -1163,17 +1210,21 @@ function mailCard(mail, ctx, rerender) {
     h('label', { class: 'field' }, h('span', {}, t('From name')), f.fromName),
     h('label', { class: 'field wide' }, h('span', {}, t('From email')), f.fromEmail),
     h('div', { class: 'wide row end' }, status,
-      h('button', { class: 'btn', type: 'button', onclick: async () => {
+      h('button', { class: 'btn', type: 'button', onclick: () => busy(async () => {
         const to = await promptDialog(t('Send test email'), t('Send to'), ctx.me.email || '', t('Send'));
         if (!to) return;
         try {
-          if (changed() && !(await save())) return;
+          if (changed()) {
+            if (!(await save())) return;
+            await stored();
+          }
           status.textContent = t('Sending…');
           const r = await post('/api/admin/mail/test', { to });
           status.textContent = t('Test email sent to {to}.', { to: r.to });
           toast(t('Test email sent'));
         } catch (err) { status.textContent = t(err.message); showError(err); }
-      } }, t('Save and send test')),
+      }) }, t('Save and send test')),
       h('button', { class: 'btn primary', type: 'submit' }, t('Save'))),
   );
+  return form;
 }

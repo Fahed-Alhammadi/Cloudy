@@ -4,13 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 
-type Case = { peer: string; xff?: string; ip: string; https: boolean; origin: string };
+type Case = { peer: string; xff?: string; proto?: string; ip: string; https: boolean; origin: string };
 
 function run(trustProxy: string | undefined, cases: Case[]) {
   const script = `
     const { clientIp, isHttps, publicOrigin } = await import(${JSON.stringify(new URL('../src/http.ts', import.meta.url).href)});
     const out = JSON.parse(process.env.CASES).map((c) => {
-      const req = { socket: { remoteAddress: c.peer }, headers: { 'x-forwarded-for': c.xff, 'x-forwarded-proto': 'https', 'x-forwarded-host': 'cloud.example.com', host: 'internal:8080' } };
+      const req = { socket: { remoteAddress: c.peer }, headers: { 'x-forwarded-for': c.xff, 'x-forwarded-proto': c.proto ?? 'https', 'x-forwarded-host': 'cloud.example.com', host: 'internal:8080' } };
       return { ip: clientIp(req), https: isHttps(req), origin: publicOrigin(req) };
     });
     console.log(JSON.stringify(out));`;
@@ -57,6 +57,16 @@ test('true: the pre-1.17 behaviour (any peer, local addresses are proxies)', () 
     { peer: '172.18.0.1', xff: '203.0.113.7', ip: '203.0.113.7', https: true, origin: viaProxy },
     { peer: '192.168.1.50', xff: '10.0.0.9', ip: '10.0.0.9', https: true, origin: viaProxy },
     { peer: '198.51.100.1', xff: '203.0.113.7', ip: '198.51.100.1', https: true, origin: viaProxy },
+  ]);
+});
+
+test('several proxies in a row: the first X-Forwarded-Proto is the visitor\'s', () => {
+  const via = { peer: '172.18.0.1', xff: '203.0.113.7', ip: '203.0.113.7' };
+  check('172.16.0.0/12', [
+    { ...via, proto: 'https, https', https: true, origin: viaProxy },
+    { ...via, proto: 'https,http', https: true, origin: viaProxy },
+    { ...via, proto: 'http, https', https: false, origin: 'http://cloud.example.com' },
+    { ...via, proto: 'http', https: false, origin: 'http://cloud.example.com' },
   ]);
 });
 

@@ -138,8 +138,11 @@ function coseToSpki(key: Map<unknown, unknown>): { alg: number; spki: Buffer } {
   else if (alg === -8 && kty === 1 && key.get(-1) === 6) jwk = { kty: 'OKP', crv: 'Ed25519', x: bytes(-2) };
   else if (alg === -257 && kty === 3) jwk = { kty: 'RSA', n: bytes(-1), e: bytes(-2) };
   else throw new HttpError(400, 'Unsupported passkey algorithm');
-  const spki = createPublicKey({ key: jwk, format: 'jwk' }).export({ format: 'der', type: 'spki' });
-  return { alg, spki };
+  try {
+    return { alg, spki: createPublicKey({ key: jwk, format: 'jwk' }).export({ format: 'der', type: 'spki' }) };
+  } catch { // numbers that are no key (a point that is not on the curve…)
+    throw new HttpError(400, 'Invalid credential public key');
+  }
 }
 
 const fromB64url = (v: unknown, what: string): Buffer => {

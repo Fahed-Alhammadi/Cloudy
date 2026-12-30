@@ -9,8 +9,9 @@ import type { Router, Ctx } from '../http.ts';
 import { json, noContent, readJson, readBuffer, checkName, numId, decodePath, HttpError, watchIdle } from '../http.ts';
 import { config } from '../config.ts';
 import { q, one, tx, isBusy } from '../db.ts';
+import type { Db } from '../db.ts';
 import type { User } from '../auth.ts';
-import { newToken, sha256, bearerUser, sessionUser, getUser } from '../auth.ts';
+import { newToken, sha256, bearerUser, sessionUser, getUser, assertSignedIn } from '../auth.ts';
 import * as F from '../files.ts';
 import { readMissing, MEDIA_WHERE } from '../media.ts';
 import { canonicalTimeZone } from '../timezones.ts';
@@ -59,6 +60,12 @@ function altName(url: URL): string | undefined {
   return undefined;
 }
 
+/** Still signed in, and `check` still passes, inside the transaction that makes the change (F.Guard). */
+const still = (req: IncomingMessage, user: User, check: (db: Db) => Promise<unknown>): F.Guard => async (db) => {
+  await assertSignedIn(req, user.id, db);
+  await check(db);
+};
+
 export function registerFiles(r: Router, authed: Wrap) {
   r.get('/api/nodes/:id', authed(async ({ res, params }, user) => {
     const { node, acc } = await F.requireAccess(user.id, params.id, 'read');
@@ -72,15 +79,16 @@ export function registerFiles(r: Router, authed: Wrap) {
   }));
 
   r.post('/api/nodes/:id/folders', authed(async ({ req, res, params }, user) => {
+    const b = await readJson(req); // before the access check: a body can take its time, and the check would be old by then
     const { node } = await F.requireAccess(user.id, params.id, 'edit');
-    const dir = await F.createDir(node, checkName((await readJson(req)).name));
+    const dir = await F.createDir(node, checkName(b.name), still(req, user, (db) => F.requireAccess(user.id, node.id, 'edit', db)));
     json(res, (await F.toJson([dir], user.id))[0], 201);
   }));
 
   // New (text) file with optional initial content.
   r.post('/api/nodes/:id/files', authed(async ({ req, res, params }, user) => {
-    const { node } = await F.requireAccess(user.id, params.id, 'edit');
     const b = await readJson(req);
+    const { node } = await F.requireAccess(user.id, params.id, 'edit');
     const name = checkName(b.name);
     if (await F.childByName(node.id, name)) throw new HttpError(409, 'An item with that name already exists');
     const file = F.tmpPath(randomUUID());
@@ -88,7 +96,9 @@ export function registerFiles(r: Router, authed: Wrap) {
     if (content.length > (await F.freeSpace())) throw new HttpError(507, F.NO_SPACE);
     await fsWriteFile(file, content, { flush: true });
     const sha256 = createHash('sha256').update(content).digest('hex');
-    const { node: created } = await F.writeFile(node, name, file, content.length, { sha256 });
+    const { node: created } = await F.writeFile(node, name, file, content.length, {
+      sha256, guard: still(req, user, (db) => F.requireAccess(user.id, node.id, 'edit', db)),
+    });
     json(res, (await F.toJson([created], user.id))[0], 201);
   }));
 
@@ -136,7 +146,7 @@ export function registerFiles(r: Router, authed: Wrap) {
     const now = (await bearerUser(req)) ?? (await sessionUser(req));
     const refused = now?.id !== user.id ? new HttpError(401, 'Not logged in')
       : (await stillAllowed({ parent_id: node.id, user_id: user.id, share_id: null }, node)) ? undefined
-        : new HttpError(403, 'No longer allowed to upload here');
+        : new HttpError(403, NOT_ALLOWED);
     if (refused) {
       await rm(file, { force: true }).catch(() => {});
       throw refused;
@@ -156,36 +166,42 @@ export function registerFiles(r: Router, authed: Wrap) {
     // (the newer text used to be overwritten silently). Clients that do not send it (the apps) save as before.
     const ifMatch = req.headers['if-match'];
     if (ifMatch && ifMatch !== '*' && String(ifMatch).replace(/^W\//, '') !== `"${node.etag}"`) {
-      throw new HttpError(412, 'Someone else changed this file since you opened it');
+      throw new HttpError(412, F.CHANGED);
     }
-    const parent = await F.mustNode(node.parent_id!);
     const { file, size, sha256 } = await F.streamToTemp(req, await F.storageRoom(node.owner));
-    const expectEtag = ifMatch && ifMatch !== '*' ? node.etag : undefined;
-    // With If-Match the save is for this very file: renamed, moved or deleted meanwhile is a change too (412), not a
-    // reason to create a new file under the old name.
-    const { node: saved } = await F.writeFile(parent, node.name, file, size, { sha256, expectEtag, expectId: expectEtag ? node.id : undefined });
+    // Into this very file, by its id: renamed or moved while the text was on its way, it is still the one to change.
+    // With If-Match that is a change too (412), and so is a deletion.
+    const saved = await F.saveContent(node.id, file, size, {
+      sha256, expectEtag: ifMatch && ifMatch !== '*' ? node.etag : undefined,
+      guard: still(req, user, (db) => F.requireAccess(user.id, node.id, 'edit', db)),
+    });
     json(res, (await F.toJson([saved], user.id))[0]);
   }));
 
   // Rename and/or move.
   r.patch('/api/nodes/:id', authed(async ({ req, res, params }, user) => {
+    const b = await readJson(req);
     const { node } = await F.requireAccess(user.id, params.id, 'read');
     await F.requireParentEdit(user.id, node);
-    const b = await readJson(req);
-    const dest = b.parentId != null
-      ? (await F.requireAccess(user.id, b.parentId, 'edit')).node
-      : await F.mustNode(node.parent_id!);
-    const name = b.name != null ? checkName(b.name) : node.name;
-    const moved = await F.moveNode(node, dest, name);
+    const dest = b.parentId != null ? (await F.requireAccess(user.id, b.parentId, 'edit')).node : null;
+    const name = b.name != null ? checkName(b.name) : null;
+    const moved = await F.moveNode(node, dest, name, still(req, user, async (db) => {
+      const now = await F.requireAccess(user.id, node.id, 'read', db);
+      await F.requireParentEdit(user.id, now.node, db);
+      if (dest) await F.requireAccess(user.id, dest.id, 'edit', db);
+    }));
     json(res, (await F.toJson([moved], user.id))[0]);
   }));
 
   r.post('/api/nodes/:id/copy', authed(async ({ req, res, params }, user) => {
-    const { node } = await F.requireAccess(user.id, params.id, 'read');
     const b = await readJson(req);
+    const { node } = await F.requireAccess(user.id, params.id, 'read');
     const { node: dest } = await F.requireAccess(user.id, b.parentId, 'edit');
     const name = b.name != null ? checkName(b.name) : await F.uniqueName(dest.id, node.name, undefined, node.is_dir);
-    const copy = await F.copyNode(node, dest, name);
+    const copy = await F.copyNode(node, dest, name, still(req, user, async (db) => {
+      await F.requireAccess(user.id, node.id, 'read', db);
+      await F.requireAccess(user.id, dest.id, 'edit', db);
+    }));
     json(res, (await F.toJson([copy], user.id))[0], 201);
   }));
 
@@ -473,8 +489,11 @@ export function registerFiles(r: Router, authed: Wrap) {
   }));
 }
 
-/** Who started an upload: a signed-in user, or a public link (its share id). Checked again when the file lands. */
-export type UploadBy = { userId: string } | { shareId: number };
+/**
+ * Who started an upload: a signed-in user, or a public link (its share id, and the password hash the visitor was let in
+ * with). Checked again when the file lands.
+ */
+export type UploadBy = { userId: string } | { shareId: number; passwordHash: string | null };
 
 export async function startUpload(parent: F.Node, rawName: unknown, rawSize: unknown, by: UploadBy, keepBoth = false) {
   if (!parent.is_dir) throw new HttpError(400, 'Parent is not a folder');
@@ -497,7 +516,12 @@ export async function startUpload(parent: F.Node, rawName: unknown, rawSize: unk
         // A link has no account to hold to a limit: without one, a visitor could open sessions without end (each a
         // row and a file, each reserving its size against the owner's quota). The link's row is locked so that
         // sessions started at the same moment are counted one after the other.
-        if (!(await one(`SELECT id FROM shares WHERE id = $1 FOR UPDATE`, [by.shareId], db))) throw new HttpError(404, 'This link does not exist or has expired');
+        const link = await one<{ can_edit: boolean; password_hash: string | null }>(
+          `SELECT can_edit, password_hash FROM shares WHERE id = $1 FOR UPDATE`, [by.shareId], db);
+        if (!link) throw new HttpError(404, 'This link does not exist or has expired');
+        // Changed since the visitor was let in: the sessions open then were ended (endLinkUploads), so no new one either.
+        if (!link.can_edit) throw new HttpError(403, 'Read-only link');
+        if (link.password_hash !== by.passwordHash) throw new HttpError(401, 'Password required');
         // Only sessions still in use: abandoned ones stay for a day, and twenty of them must not close the link
         // to everyone until then.
         const open = await one<{ n: number }>(
@@ -563,8 +587,8 @@ async function ownUpload(req: IncomingMessage, u: { user_id: string | null }): P
   if (user.id !== u.user_id) throw new HttpError(404, 'Upload not found');
 }
 
-type Upload = { id: string; parent_id: number; name: string; size: number; received: number; user_id: string | null; share_id: number | null; no_overwrite: boolean };
-const UPLOAD_COLS = 'id, parent_id, name, size, received, user_id, share_id, no_overwrite';
+type Upload = { id: string; owner: string; parent_id: number; name: string; size: number; received: number; user_id: string | null; share_id: number | null; no_overwrite: boolean };
+const UPLOAD_COLS = 'id, owner, parent_id, name, size, received, user_id, share_id, no_overwrite';
 
 /** Uploads with a chunk being written or the finished file being stored: one at a time each (in memory: one process). */
 const busy = new Set<string>();
@@ -589,6 +613,58 @@ async function endWithRefusal(id: string, e: HttpError): Promise<boolean> {
      INSERT INTO upload_refusals (id, user_id, status, error) SELECT id, user_id, $2::int, $3::text FROM gone
        ON CONFLICT (id) DO NOTHING RETURNING id`, [id, e.status, e.message]);
   return !!row;
+}
+
+/** Ends the session `id` with refusal `e` and removes its bytes. Returns what its sender must hear. */
+async function endUpload(id: string, e: HttpError): Promise<HttpError> {
+  if (!(await endWithRefusal(id, e))) return goneUpload(id);
+  await rm(F.uploadPath(id), { force: true }).catch(() => {});
+  uploadHashes.delete(id);
+  return e;
+}
+
+/**
+ * The session `id` went away while a request was working on it: the refusal it was ended with (a link taken back), else
+ * 404, which after the last chunk means "stored".
+ */
+async function goneUpload(id: string): Promise<HttpError> {
+  const r = await one<{ status: number; error: string }>(`SELECT status, error FROM upload_refusals WHERE id = $1`, [id]);
+  return r ? new HttpError(r.status, r.error) : new HttpError(404, 'Upload not found');
+}
+
+const NOT_ALLOWED = 'No longer allowed to upload here';
+const MISSING = 'The uploaded data is missing on the server. Send the file again.';
+
+/**
+ * Ends every open upload of a public link, in the transaction that takes the link back or changes its password. (The
+ * rows would go with the link, and "upload not found" reads as "stored".) Returns their ids for dropUploadFiles.
+ */
+export async function endLinkUploads(shareId: number, db: Db): Promise<string[]> {
+  return (await q<{ id: string }>(
+    `WITH gone AS (DELETE FROM uploads WHERE share_id = $1 RETURNING id, user_id),
+          kept AS (INSERT INTO upload_refusals (id, user_id, status, error) SELECT id, user_id, 403, $2::text FROM gone ON CONFLICT (id) DO NOTHING)
+     SELECT id FROM gone`, [shareId, NOT_ALLOWED], db)).map((u) => u.id);
+}
+
+/** After that transaction: the bytes of the uploads it ended. */
+export async function dropUploadFiles(ids: string[]): Promise<void> {
+  for (const id of ids) {
+    uploadHashes.delete(id);
+    await rm(F.uploadPath(id), { force: true }).catch(() => {});
+  }
+}
+
+/** Takes a share back; a link's open uploads end with it. */
+export async function deleteShare(id: number): Promise<boolean> {
+  const { ended, gone } = await tx(async (db) => {
+    // The link's row first, as startUpload does: no upload can start in between.
+    if (!(await one(`SELECT id FROM shares WHERE id = $1 FOR UPDATE`, [id], db))) return { ended: [], gone: false };
+    const ended = await endLinkUploads(id, db);
+    await q(`DELETE FROM shares WHERE id = $1`, [id], db);
+    return { ended, gone: true };
+  });
+  await dropUploadFiles(ended);
+  return gone;
 }
 
 /** No session under this id: the refusal kept for it is answered as it was given (to its own sender only), else 404. */
@@ -623,7 +699,7 @@ async function finishUpload(u: Upload): Promise<F.Node> {
   try {
     const parent = await F.getNode(u.parent_id);
     if (!parent || parent.deleted_at) return await refuse(new HttpError(409, 'Target folder no longer exists'));
-    if (!(await stillAllowed(u, parent))) return await refuse(new HttpError(403, 'No longer allowed to upload here'));
+    if (!(await stillAllowed(u, parent))) return await refuse(new HttpError(403, NOT_ALLOWED));
     const done = uploadHashes.get(u.id);
     const sha256 = done?.at === u.size ? done.hash.copy().digest('hex') : undefined;
     let taken = false; // someone else finished or cancelled it first: nothing of it is ours to remove
@@ -643,9 +719,9 @@ async function finishUpload(u: Upload): Promise<F.Node> {
       await rm(file, { force: true }).catch(() => {});
       return node;
     } catch (e: any) {
-      if (taken) throw e;
+      if (taken) throw await goneUpload(u.id);
       // Its file is gone (only that: a database that cannot be reached also reports ENOENT, for its socket).
-      if (e?.code === 'ENOENT' && e.path === file) return await refuse(new HttpError(409, 'The uploaded data is missing on the server. Send the file again.'));
+      if (e?.code === 'ENOENT' && e.path === file) return await refuse(new HttpError(409, MISSING));
       if (e instanceof HttpError) return await refuse(e); // refused for good: quota, a folder of that name, folder gone…
       throw e;
     }
@@ -736,26 +812,45 @@ export function registerUploadChunks(r: Router) {
     const prev = uploadHashes.get(u.id);
     const hash = prev?.at === u.received ? prev.hash.copy() : u.received === 0 ? createHash('sha256') : null;
     try {
+      // Access taken back since the upload began ends it now, not after its last byte. (A folder in the trash is left to
+      // finishUpload: it may be restored before then.)
+      const chain = await F.ancestors(u.parent_id);
+      if (chain.length && !chain.some((n) => n.deleted_at) && !(await stillAllowed(u, chain[0]))) {
+        throw await endUpload(u.id, new HttpError(403, NOT_ALLOWED));
+      }
+      // A link's uploads reserve nothing (F.remainingQuota), so the owner's quota is asked for each chunk, and a request
+      // is one chunk at most: many visitors at once cannot store far past it. The first that no longer fits ends here, so
+      // that what it had sent makes room for the others instead of counting as used for a day.
+      if (u.share_id && (await F.remainingQuota(u.owner)) < Math.min(u.size - u.received, config.chunkSize)) {
+        throw await endUpload(u.id, new HttpError(507, F.OVER_QUOTA));
+      }
+      const space = F.spaceWatch(() => Math.min(u.size - received, config.chunkSize), async () => {
+        if (!(await one(`SELECT 1 FROM uploads WHERE id = $1`, [u.id]))) throw await goneUpload(u.id); // cancelled, or the link taken back
+      });
       const limit = new Transform({
         transform(chunk, _e, cb) {
           received += chunk.length;
           if (received > u.size) return cb(new HttpError(400, 'More data than declared'));
+          if (u.share_id && received - u.received > config.chunkSize) return cb(new HttpError(413, 'Request body too large'));
           hash?.update(chunk);
-          cb(null, chunk);
+          const asked = space(chunk.length);
+          if (asked) asked.then(() => cb(null, chunk), cb);
+          else cb(null, chunk);
         },
       });
       // Bytes past `received` (a chunk cut off by a crash or restart) go first. 'r+', not 'a': the file must already
       // exist, so a cancelled upload is not recreated holding only this chunk.
-      await truncate(file, u.received).catch((e) => {
-        throw e?.code === 'ENOENT' ? new HttpError(404, 'Upload not found') : e;
-      });
+      await truncate(file, u.received);
       await pipeline(req, limit, createWriteStream(file, { flags: 'r+', start: u.received, flush: true }));
       // Still ours? DELETE /api/uploads/:id (cancel) may have run while the chunk streamed in.
       const row = await one(`UPDATE uploads SET received = $2, updated_at = now() WHERE id = $1 RETURNING id`, [u.id, received]);
-      if (!row) throw new HttpError(404, 'Upload not found');
+      if (!row) throw await goneUpload(u.id);
       if (hash) uploadHashes.set(u.id, { at: received, hash });
       else uploadHashes.delete(u.id);
-    } catch (e) {
+    } catch (e: any) {
+      // Its file is gone: cancelled (404), the link taken back, or lost while the session is there, which must never
+      // read as "not found" (= stored).
+      if (e?.code === 'ENOENT' && e.path === file) throw await endUpload(u.id, new HttpError(409, MISSING));
       await truncate(file, u.received).catch(() => {});
       // A full disk and a busy database are said as what they are (507, 503: server.ts), not as "Upload interrupted",
       // which reads as the sender's connection and made a full disk impossible to find.

@@ -226,6 +226,8 @@ ALTER TABLE users DROP COLUMN IF EXISTS language;
 -- User shares point at users by name (no foreign key): ones left by accounts deleted with older versions would be inherited
 -- by a new account with the same name. deleteUser removes them now; this clears the old ones.
 DELETE FROM shares s WHERE s.type = 'user' AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.share_with);
+-- The same for groups (a share made at the moment its group was deleted).
+DELETE FROM shares s WHERE s.type = 'group' AND NOT EXISTS (SELECT 1 FROM groups g WHERE g.id = s.share_with);
 
 -- SHA-256 of each blob's content (hex), for clients that compare files by content (desktop sync). Blobs are immutable
 -- and every node/version has its own, so the hash belongs to the blob: copies get a row for their new blob, versions

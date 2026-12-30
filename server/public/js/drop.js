@@ -2,7 +2,7 @@
 // (which opens the file in the tab and leaves the app). While dragging, a strip under the top bar says where the files
 // will go: the folder on screen, or the folder under the pointer, which lights up. The strip itself is the sure target
 // for "this folder". Views that take no files (Recent…) say so and ignore the drop.
-import { h, icon, showError, topDialog } from './ui.js';
+import { h, icon, showError, topDialog, shownName } from './ui.js';
 import { filesFromDrop } from './upload.js';
 import { t } from './i18n.js';
 
@@ -53,7 +53,7 @@ function onDrag(e) {
     strip.classList.toggle('into', !!dest.row);
     strip.replaceChildren(...(dest.blocked
       ? [icon('lock'), h('span', {}, dest.blocked)]
-      : [icon(dest.row ? 'folder' : 'upload'), h('span', {}, dest.row ? t('Drop to upload into') : t('Drop to upload to'), ' ', h('strong', { dir: 'auto' }, dest.name))]));
+      : [icon(dest.row ? 'folder' : 'upload'), h('span', {}, dest.row ? t('Drop to upload into') : t('Drop to upload to'), ' ', h('strong', { dir: 'auto' }, shownName(dest.name)))]));
   }
   if (lit !== (dest.row || null)) {
     lit?.classList.remove('drop-target');

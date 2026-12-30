@@ -202,7 +202,7 @@ export function fileIcon(node) {
 // ---------------------------------------------------------------- people
 // A person's picture, else their initials on their own colour: the same colour as in the Android and iPhone apps
 // (AVATAR_COLORS[floorMod(name.hashCode(), 8)] there), so someone looks the same everywhere.
-const AVATAR_COLORS = ['#0B6BCB', '#0E9AA7', '#1F9D55', '#E8772E', '#E0457B', '#8B5CF6', '#D93A3A', '#3B66D9'];
+const AVATAR_COLORS = ['#0B6BCB', '#0A7884', '#187F44', '#B4540F', '#C93468', '#7C4DEB', '#CF2F2F', '#3B66D9']; // white initials: 4.9:1 and more
 
 /** Java's String.hashCode, so the colour matches the apps. */
 function javaHash(s) {
@@ -241,6 +241,12 @@ export function avatar(person, size = '') {
  * text was split around its "@" and dots (FSI … PDI, invisible).
  */
 export const isolate = (value) => `⁨${value}⁩`;
+
+// Characters that turn the reading direction round (U+202A to U+202E, U+2066 to U+2069) are invisible, and "photo" +
+// U+202E + "gpj.exe" reads as "photoexe.jpg": a program that looks like a picture.
+const DIRECTION_MARKS = /[\u202A-\u202E\u2066-\u2069]/g;
+/** The name of a file or folder as it is shown: such characters stand there as a visible mark. The stored name keeps them. */
+export const shownName = (name) => String(name ?? '').replace(DIRECTION_MARKS, '\uFFFD');
 
 export function formatSize(bytes) {
   if (bytes == null) return '';

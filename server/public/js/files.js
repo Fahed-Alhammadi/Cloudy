@@ -2,7 +2,7 @@
 import { get, post, patch, del, api } from './api.js';
 import {
   h, icon, fileIcon, avatar, formatSize, formatDate, fullDate, toast, showError, modal, confirmDialog,
-  promptDialog, showMenu, copyText, navigate, currentView, switchControl,
+  promptDialog, showMenu, copyText, navigate, currentView, switchControl, shownName,
 } from './ui.js';
 import { openViewer, kindOf } from './viewer.js';
 import { isOfficeFile, officePreviewUrl } from './office.js';
@@ -27,11 +27,29 @@ export function userUploadTarget(parentId, me) {
 // ---------------------------------------------------------------- generic list
 
 /** A selection bar's buttons are disabled while their requests run (one call per file, as in the apps). */
-const whileBusy = (bar, fn) => async (e) => {
+export const whileBusy = (bar, fn) => async (e) => {
   const buttons = [...bar.querySelectorAll('button')];
   buttons.forEach((b) => { b.disabled = true; });
   try { await fn(e); } finally { buttons.forEach((b) => { b.disabled = false; }); }
 };
+
+/**
+ * `fn(item)` for each item, one after the other; resolves with the items it worked for. What failed is said once, in one
+ * message (deleting 50 files of a folder that is gone used to show 50 of them).
+ */
+export async function forEachItem(items, fn) {
+  const done = [];
+  const reasons = new Set();
+  for (const it of items) {
+    try { await fn(it); done.push(it); } catch (e) { reasons.add(t(e?.message || String(e))); }
+  }
+  const failed = items.length - done.length;
+  if (failed) {
+    const why = [...reasons].slice(0, 3).join(' · ');
+    toast(items.length === 1 ? why : t('{n} of {all} items failed: {error}', { n: failed, all: items.length, error: why }), 'error');
+  }
+  return done;
+}
 
 /** A thumbnail address for signed-in users; the version in it changes with the file, so browsers keep it for good. */
 const thumbUrl = (item) => `/api/nodes/${item.id}/thumb?v=${encodeURIComponent(item.etag || item.mtime)}`;
@@ -39,6 +57,12 @@ const thumbUrl = (item) => `/api/nodes/${item.id}/thumb?v=${encodeURIComponent(i
 // Rows are made in batches: a folder of 5,000 files used to build all 110,000 elements at once, and again on every
 // live update. The first batch is drawn at once, the rest as the list scrolls towards it.
 const FIRST_BATCH = 200;
+
+// A heading between rows is as wide as the columns that are shown. On phones that is two, on small tablets three (the
+// widths in app.css): one that spans more makes room for columns nobody sees, and the names shrank to nothing.
+const [phone, tablet] = ['(max-width: 760px)', '(max-width: 900px)'].map((q) => window.matchMedia(q));
+const headingSpan = () => (phone.matches ? 2 : tablet.matches ? 3 : 6);
+for (const q of [phone, tablet]) q.addEventListener?.('change', () => document.querySelectorAll('.group-row th').forEach((th) => { th.colSpan = headingSpan(); }));
 
 // Ctrl/⌘+F: the browser's find looks through the rows on the page, so a big folder draws the rest of its rows first.
 let findAll = null;
@@ -65,7 +89,8 @@ export function placeOf(host) {
 export function restorePlace(host, { y, key, index }) {
   host.querySelector('.file-list')?.renderUntil?.(y + window.innerHeight);
   window.scrollTo(0, y);
-  if (!key) return;
+  // (Not away from the filter box, which got its focus back already: see typedFilter.)
+  if (!key || (host !== document.activeElement && host.contains(document.activeElement))) return;
   const rows = () => [...host.querySelectorAll('.file-row')];
   const el = host.querySelector(`[data-key="${CSS.escape(key)}"]`) ?? (index >= 0 ? rows().at(Math.min(index, rows().length - 1)) : null);
   el?.focus({ preventScroll: true });
@@ -80,8 +105,24 @@ async function keepPlace(host, draw) {
 }
 const NEXT_BATCH = 400;
 
+/**
+ * What is in the filter box of the page on screen, read just before that page is drawn again (`refresh`: a live update or
+ * an own action). Every change in the folder used to empty the box while someone was typing in it.
+ */
+function typedFilter(refresh) {
+  const el = refresh ? document.querySelector('.files-view .filter input') : null;
+  return el && { text: el.value, from: el.selectionStart, to: el.selectionEnd, focused: document.activeElement === el };
+}
+/** The focus and the cursor back into the new filter box, once it is on the page. */
+function refocusFilter(input, was) {
+  if (!was?.focused || !input?.isConnected) return;
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(was.from, was.to);
+}
+
 /** A name with the part that matched a search marked (the first match only). */
-function markName(name, query) {
+function markName(stored, query) {
+  const name = shownName(stored);
   const at = query ? name.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1;
   if (at < 0) return name;
   return [name.slice(0, at), h('mark', {}, name.slice(at, at + query.length)), name.slice(at + query.length)];
@@ -149,12 +190,9 @@ function fileTable(opts) {
     if (!list.length || deleting) return;
     // Items in someone else's folder go to the owner's trash: the person deleting them never sees them again.
     const others = list.some((i) => i.owner !== opts.me.id);
-    let failed = 0;
+    let done = 0;
     deleting = true;
-    try {
-      for (const it of list) await del(`/api/nodes/${it.id}`).catch((e) => { failed++; showError(e); });
-    } finally { deleting = false; }
-    const done = list.length - failed;
+    try { done = (await forEachItem(list, (it) => del(`/api/nodes/${it.id}`))).length; } finally { deleting = false; }
     if (done && others) toast(t("{n} item(s) moved to the owner's trash", { n: done }));
     else if (done) toast(t('{n} item(s) moved to trash', { n: done }), 'info', { label: t('Show'), onclick: () => navigate('/trash') });
     opts.reload();
@@ -165,11 +203,11 @@ function fileTable(opts) {
   const allBtn = h('button', { class: 'btn ghost', onclick: () => { for (const it of opts.items) setSelected(it, true); updateBar(); } }, icon('check'), t('Select all'));
   const downloadBtn = h('button', { class: 'btn ghost', onclick: busy(() => downloadItems(chosen(), opts)) }, icon('download'), t('Download'));
   const favoriteBtn = h('button', { class: 'btn ghost', onclick: busy(async () => {
-    for (const it of chosen().filter((i) => !i.favorite)) await post(`/api/nodes/${it.id}/favorite`).catch(showError);
+    await forEachItem(chosen().filter((i) => !i.favorite), (it) => post(`/api/nodes/${it.id}/favorite`));
     opts.reload();
   }) }, icon('star'), t('Add to favorites'));
   const unfavoriteBtn = h('button', { class: 'btn ghost', onclick: busy(async () => {
-    for (const it of chosen().filter((i) => i.favorite)) await del(`/api/nodes/${it.id}/favorite`).catch(showError);
+    await forEachItem(chosen().filter((i) => i.favorite), (it) => del(`/api/nodes/${it.id}/favorite`));
     opts.reload();
   }) }, icon('starOff'), t('Remove from favorites'));
   const moveBtn = h('button', { class: 'btn ghost', onclick: busy(() => moveCopy(chosen().filter((i) => opts.canModify(i)), opts)) }, icon('move'), t('Move or copy'));
@@ -207,7 +245,7 @@ function fileTable(opts) {
     // the range is ticked in "change", which comes after it: cancelling the click (as this did) made the browser put
     // this box back to unticked, while its row was selected and counted.
     let ranged = false;
-    const box = h('input', { type: 'checkbox', tabindex: -1, 'aria-label': t('Select {name}', { name: item.name }), onclick: (e) => {
+    const box = h('input', { type: 'checkbox', tabindex: -1, 'aria-label': t('Select {name}', { name: shownName(item.name) }), onclick: (e) => {
       e.stopPropagation();
       ranged = e.shiftKey && !!anchor;
     }, onchange: (e) => {
@@ -218,7 +256,7 @@ function fileTable(opts) {
       }
       updateBar();
     } });
-    const more = h('button', { class: 'icon-btn', tabindex: -1, 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: item.name }), onclick: (e) => {
+    const more = h('button', { class: 'icon-btn', tabindex: -1, 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: shownName(item.name) }), onclick: (e) => {
       e.stopPropagation();
       showMenu(e.currentTarget, menuFor(item));
     } }, icon('more'));
@@ -313,17 +351,17 @@ function fileTable(opts) {
     };
     const badges = [item.favorite && icon('star', 'badge fav'), item.shared && icon('share', 'badge')];
     const el = grid && item.isDir
-      ? h('div', attrs, fileIcon(item), h('span', { class: 'tile-name', title: item.name, dir: 'auto' }, markName(item.name, opts.mark)), badges,
+      ? h('div', attrs, fileIcon(item), h('span', { class: 'tile-name', title: shownName(item.name), dir: 'auto' }, markName(item.name, opts.mark)), badges,
           h('div', { class: 'tile-pick' }, box), h('div', { class: 'tile-more' }, more))
       : grid
       ? h('div', attrs, tileArt(item, opts.thumbUrl ?? (opts.me?.thumbnails ? thumbUrl : null)),
-          h('div', { class: 'tile-name', title: item.name, dir: 'auto' }, markName(item.name, opts.mark)),
+          h('div', { class: 'tile-name', title: shownName(item.name), dir: 'auto' }, markName(item.name, opts.mark)),
           h('div', { class: 'tile-meta' }, h('span', {}, formatSize(item.size)), h('span', { title: fullDate(item.mtime) }, formatDate(item.mtime)), badges),
           h('div', { class: 'tile-pick' }, box), h('div', { class: 'tile-more' }, more))
       : h('tr', attrs,
           h('td', { class: 'col-check' }, box),
           h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(item),
-            h('div', { class: 'name-lines' }, h('span', { class: 'name', title: item.name, dir: 'auto' }, markName(item.name, opts.mark)),
+            h('div', { class: 'name-lines' }, h('span', { class: 'name', title: shownName(item.name), dir: 'auto' }, markName(item.name, opts.mark)),
               // Phones hide the Size, Modified (and Location / Shared by) columns: the same facts go under the name there.
               h('span', { class: 'row-meta', dir: 'auto' }, [opts.extraColumn && (opts.extraColumn.text?.(item) ?? opts.extraColumn.render(item).textContent), formatDate(item.mtime), formatSize(item.size)].filter(Boolean).join(' · '))),
             badges)),
@@ -400,7 +438,7 @@ function fileTable(opts) {
       const group = !grid && opts.groupOf ? opts.groupOf(item) : null;
       if (group && group !== lastGroup) {
         lastGroup = group;
-        tbody.append(h('tr', { class: 'group-row' }, h('th', { colspan: 6, scope: 'colgroup' }, group)));
+        tbody.append(h('tr', { class: 'group-row' }, h('th', { colspan: headingSpan(), scope: 'colgroup' }, group)));
       }
       if (!grid) tbody.append(el);
       else (item.isDir ? dirs : docs).append(el);
@@ -444,20 +482,13 @@ function fileTable(opts) {
 async function moveByDrop(data, dest, opts) {
   // Drag data can come from another page dropped onto ours: only plain numeric ids (what our rows set) go into API paths.
   const ids = Array.isArray(data) ? data.filter((id) => Number.isSafeInteger(id) && id > 0) : [];
-  const moved = [];
-  for (const id of ids) {
-    if (id === dest.id) continue;
-    const item = opts.items?.find((i) => i.id === id);
-    try {
-      await patch(`/api/nodes/${id}`, { parentId: dest.id });
-      moved.push({ id, from: item?.parentId ?? opts.folder?.id });
-    } catch (e) { showError(e); }
-  }
+  const moved = (await forEachItem(ids.filter((id) => id !== dest.id), (id) => patch(`/api/nodes/${id}`, { parentId: dest.id })))
+    .map((id) => ({ id, from: opts.items?.find((i) => i.id === id)?.parentId ?? opts.folder?.id }));
   if (!moved.length) return;
-  toast(t('Moved {n} item(s) to {folder}', { n: moved.length, folder: dest.name || t('My files') }), 'info', moved.every((m) => m.from) ? {
+  toast(t('Moved {n} item(s) to {folder}', { n: moved.length, folder: shownName(dest.name) || t('My files') }), 'info', moved.every((m) => m.from) ? {
     label: t('Undo'),
     onclick: async () => {
-      for (const m of moved) await patch(`/api/nodes/${m.id}`, { parentId: m.from }).catch(showError);
+      await forEachItem(moved, (m) => patch(`/api/nodes/${m.id}`, { parentId: m.from }));
       opts.reload();
     },
   } : undefined);
@@ -491,10 +522,8 @@ export async function downloadItems(items, opts) {
  * them to the trash). A file comes back to Recent when it is opened, added or changed again.
  */
 async function removeFromRecent(items, opts) {
-  let failed = 0;
-  for (const it of items) await del(`/api/recent/${it.id}`).catch((e) => { failed++; showError(e); });
-  const done = items.length - failed;
-  if (done === 1 && items.length === 1) toast(t('"{name}" removed from Recent. The file is still in its folder.', { name: items[0].name }));
+  const done = (await forEachItem(items, (it) => del(`/api/recent/${it.id}`))).length;
+  if (done === 1 && items.length === 1) toast(t('"{name}" removed from Recent. The file is still in its folder.', { name: shownName(items[0].name) }));
   else if (done) toast(t('{n} files removed from Recent. They are still in their folders.', { n: done }));
   opts.reload();
 }
@@ -535,7 +564,7 @@ function nodeActions(item, opts) {
     } },
     opts.recent && { label: t('Remove from Recent'), icon: 'x', onclick: () => removeFromRecent([item], opts) },
     item.shareId && item.shareType === 'user' && { label: t('Leave share'), icon: 'logout', danger: true, onclick: async () => {
-      if (!(await confirmDialog(t('Leave share'), t('Remove "{name}" from your shared items?', { name: item.name }), t('Leave'), true))) return;
+      if (!(await confirmDialog(t('Leave share'), t('Remove "{name}" from your shared items?', { name: shownName(item.name) }), t('Leave'), true))) return;
       await del(`/api/shares/${item.shareId}`).catch(showError);
       opts.reload();
     } },
@@ -544,8 +573,8 @@ function nodeActions(item, opts) {
     opts.canModify(item) && { label: t('Delete'), icon: 'trash', danger: true, onclick: async () => {
       try {
         await del(`/api/nodes/${item.id}`);
-        if (isOwner) toast(t('"{name}" moved to trash', { name: item.name }), 'info', { label: t('Show'), onclick: () => navigate('/trash') });
-        else toast(t('"{name}" moved to the owner\'s trash', { name: item.name }));
+        if (isOwner) toast(t('"{name}" moved to trash', { name: shownName(item.name) }), 'info', { label: t('Show'), onclick: () => navigate('/trash') });
+        else toast(t('"{name}" moved to the owner\'s trash', { name: shownName(item.name) }));
         opts.reload();
       } catch (e) { showError(e); }
     } },
@@ -590,7 +619,7 @@ async function moveCopy(items, opts) {
     current = id;
     const path = data.breadcrumb;
     const crumb = (c, i) => h('button', { type: 'button', class: 'crumb', dir: 'auto', 'aria-current': i === path.length - 1 ? 'location' : null, onclick: () => go(c.id) },
-      c.id === opts.me.rootId ? t('My files') : c.name);
+      c.id === opts.me.rootId ? t('My files') : shownName(c.name));
     crumbs.replaceChildren(...[
       // Inside a folder shared with you the path starts there: your own files stay one click away.
       path[0]?.id !== opts.me.rootId && h('button', { type: 'button', class: 'crumb', onclick: () => go(opts.me.rootId) }, t('My files')),
@@ -599,30 +628,25 @@ async function moveCopy(items, opts) {
     ].filter(Boolean));
     const dirs = data.children.filter((c) => c.isDir && !items.some((i) => i.id === c.id));
     list.replaceChildren(...(dirs.length ? dirs.map((d) => h('li', {},
-      h('button', { type: 'button', onclick: () => go(d.id) }, icon('folder', 'ic-folder'), h('span', { class: 'grow' }, d.name), icon('right', 'muted')))) : [h('li', { class: 'muted' }, t('No subfolders'))]));
+      h('button', { type: 'button', onclick: () => go(d.id) }, icon('folder', 'ic-folder'), h('span', { class: 'grow' }, shownName(d.name)), icon('right', 'muted')))) : [h('li', { class: 'muted' }, t('No subfolders'))]));
   };
   // Start in the folder the items are in (falls back to your files when that folder is not visible to you).
   const startAt = items.every((i) => i.parentId === items[0].parentId) ? items[0].parentId : null;
   await (startAt ? load(startAt).catch(() => load(current)) : load(current));
   const buttons = [{ label: t('Cancel'), value: null }, { label: t('Copy here'), value: 'copy', primary: !!opts.copyOnly }];
   if (!opts.copyOnly) buttons.push({ label: t('Move here'), value: 'move', primary: true });
-  const what = items.length === 1 ? `"${items[0].name}"` : t('{n} items', { n: items.length });
+  const what = items.length === 1 ? `"${shownName(items[0].name)}"` : t('{n} items', { n: items.length });
   const title = opts.copyOnly ? t('Copy {what}', { what }) : t('Move or copy {what}', { what });
   const choice = await modal({ title, body: h('div', {}, crumbs, list), buttons });
   if (!choice) return;
-  let done = 0;
   // Moving an item to the folder it is already in does nothing (it used to say "Moved").
   const todo = choice === 'move' ? items.filter((it) => it.parentId !== current) : items;
   if (!todo.length) return void toast(t('Already in this folder'));
-  for (const it of todo) {
-    try {
-      if (choice === 'move') await patch(`/api/nodes/${it.id}`, { parentId: current });
-      else await post(`/api/nodes/${it.id}/copy`, { parentId: current });
-      done++;
-    } catch (e) { showError(e); }
-  }
-  // Only claim success for what worked (each failure has its own error message).
-  if (done) toast(choice === 'move' ? t('Moved') : t('Copied'), 'info', { label: t('Show'), onclick: () => navigate(`/files/${current}`) });
+  const done = await forEachItem(todo, (it) => (choice === 'move'
+    ? patch(`/api/nodes/${it.id}`, { parentId: current })
+    : post(`/api/nodes/${it.id}/copy`, { parentId: current })));
+  // Only claim success for what worked (what failed has its own message).
+  if (done.length) toast(choice === 'move' ? t('Moved') : t('Copied'), 'info', { label: t('Show'), onclick: () => navigate(`/files/${current}`) });
   opts.reload();
 }
 
@@ -648,7 +672,7 @@ async function versionsDialog(item, opts) {
     );
   };
   await load();
-  await modal({ title: t('Versions of "{name}"', { name: item.name }), body, wide: true });
+  await modal({ title: t('Versions of "{name}"', { name: shownName(item.name) }), body, wide: true });
 }
 
 /** The person a share is with, by name; with the user name too when they differ (two people can share a name). */
@@ -699,12 +723,14 @@ export async function shareDialog(item, reload, { tab = 'people' } = {}) {
   const newPerm = h('select', { 'aria-label': t('Permission for people you add') }, h('option', { value: 'view' }, t('Can view')), h('option', { value: 'edit' }, t('Can edit')));
   const notify = h('input', { type: 'checkbox', checked: true });
   let timer;
+  let asked = 0; // answers to what was typed before are dropped (a slow one used to replace the newer list)
   let suggestions = { users: [], groups: [] };
   input.addEventListener('input', () => {
     clearTimeout(timer);
+    const mine = ++asked;
     timer = setTimeout(async () => {
       const found = await get(`/api/sharees?q=${encodeURIComponent(input.value.replace(/^group:/, ''))}`).catch(() => null);
-      if (!found) return;
+      if (!found || mine !== asked) return;
       suggestions = found;
       datalist.replaceChildren(
         ...found.users.map((u) => h('option', { value: u.id }, u.displayName)),
@@ -779,7 +805,7 @@ export async function shareDialog(item, reload, { tab = 'people' } = {}) {
   const removeLinks = async (list) => {
     const many = list.length > 1;
     if (!(await confirmDialog(many ? t('Turn the links off?') : t('Delete link'), many ? t('People who have these links can no longer open them.') : t('People who have this link can no longer open it.'), many ? t('Turn off') : t('Delete'), true))) return false;
-    for (const s of list) await del(`/api/shares/${s.id}`).catch(showError);
+    await forEachItem(list, (s) => del(`/api/shares/${s.id}`));
     await refresh();
     return true;
   };
@@ -815,7 +841,7 @@ export async function shareDialog(item, reload, { tab = 'people' } = {}) {
       const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 4, placeholder: t('At least 4 characters'), 'aria-label': t('Link password') });
       const save = h('button', { type: 'button', class: 'link-btn', disabled: true, onclick: async () => {
         save.disabled = true;
-        try { await patch(`/api/shares/${s.id}`, { password: pw.value }); s.hasPassword = true; toast(t('Password set')); drawPassword(false); drawFoot(); }
+        try { await patch(`/api/shares/${s.id}`, { password: pw.value }); s.hasPassword = true; markPassword(); toast(t('Password set')); drawPassword(false); drawFoot(); }
         catch (err) { showError(err); save.disabled = false; }
       } }, t('Save'));
       pw.addEventListener('input', () => { save.disabled = pw.value.length < 4; });
@@ -824,7 +850,7 @@ export async function shareDialog(item, reload, { tab = 'people' } = {}) {
       if (editing) pw.focus();
     };
     let pwOn = s.hasPassword;
-    const pwSwitch = switchControl(s.hasPassword || !!rules.requirePassword, t('Password'), async (on) => {
+    const pwSwitch = switchControl(s.hasPassword, t('Password'), async (on) => {
       if (on) { pwOn = true; pwBox.hidden = false; drawPassword(true); return; }
       if (s.hasPassword) {
         await patch(`/api/shares/${s.id}`, { password: null });
@@ -835,7 +861,10 @@ export async function shareDialog(item, reload, { tab = 'people' } = {}) {
       pwOn = false;
       pwBox.hidden = true;
     });
-    if (rules.requirePassword) pwSwitch.querySelector('input').disabled = true;
+    // The switch says whether the link has a password. Where one is required it cannot be used: a link from before that
+    // rule shows as off, with the field to set one under it (it used to show as on without having any).
+    const markPassword = () => { if (rules.requirePassword) Object.assign(pwSwitch.querySelector('input'), { checked: s.hasPassword, disabled: true }); };
+    markPassword();
     drawPassword(false);
     pwBox.hidden = !pwOn && !rules.requirePassword;
 
@@ -928,7 +957,7 @@ export async function shareDialog(item, reload, { tab = 'people' } = {}) {
   }
   await refresh();
   show(tab);
-  const title = h('span', { class: 'share-title' }, fileIcon(item), h('span', {}, t('Share "{name}"', { name: item.name })));
+  const title = h('span', { class: 'share-title' }, fileIcon(item), h('span', {}, t('Share "{name}"', { name: shownName(item.name) })));
   await modal({ title, body: h('div', { class: 'share-dialog' }, tabs, panels.people, panels.link, foot), buttons: [] });
   reload?.();
 }
@@ -980,7 +1009,7 @@ function openItem(item, siblings, opts) {
   });
 }
 
-export async function renderFolder(main, id, ctx) {
+export async function renderFolder(main, id, ctx, { refresh = false } = {}) {
   // Whether the address is (still) folder `folderId`'s. This function finishes late when the server is slow, and its
   // reload runs after uploads and other actions: by then the user may be somewhere else.
   const isOpen = (folderId) => {
@@ -999,7 +1028,7 @@ export async function renderFolder(main, id, ctx) {
   const reload = () => {
     if (!isOpen(id)) return;
     // Own actions (favorite, rename, delete, sort, Undo…) keep the scroll position and the focus, as live updates do.
-    if (main.isConnected) return keepPlace(main, () => renderFolder(main, id, ctx)).catch(showError);
+    if (main.isConnected) return keepPlace(main, () => renderFolder(main, id, ctx, { refresh: true })).catch(showError);
     ctx.rerender();
   };
   const look = viewPrefs();
@@ -1038,7 +1067,7 @@ export async function renderFolder(main, id, ctx) {
     sharedPath && [h('a', { class: 'crumb', href: '/shared-in' }, t('Shared with you')), h('span', { class: 'sep' }, icon('right'))],
     path.map((c, i) => {
       const name = c.id === ctx.me.rootId ? t('My files') : c.name;
-      const a = h('a', { class: 'crumb', href: `/files/${c.id}`, dir: 'auto', 'aria-current': i === last ? 'page' : null }, name);
+      const a = h('a', { class: 'crumb', href: `/files/${c.id}`, dir: 'auto', 'aria-current': i === last ? 'page' : null }, shownName(name));
       // Rows dragged onto a parent folder in the path move there (the only way "up" without the dialog).
       if (canEdit && i !== last) {
         a.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('application/x-cloudy')) { e.preventDefault(); a.classList.add('drop-target'); } });
@@ -1083,15 +1112,16 @@ export async function renderFolder(main, id, ctx) {
   );
 
   // Details panel (remembered per browser): the item in focus, else this folder.
-  const above = path.length > 1 ? (path[last - 1].id === ctx.me.rootId ? t('My files') : path[last - 1].name) : (sharedPath ? t('Shared with you') : '—');
+  const above = path.length > 1 ? (path[last - 1].id === ctx.me.rootId ? t('My files') : shownName(path[last - 1].name)) : (sharedPath ? t('Shared with you') : '—');
   const panel = detailsPanel(ctx, opts, data.node, here, above, reload);
   opts.detailsOpen = () => panelShown;
   opts.onCurrent = (item, menu) => { if (panelShown) panel.show(item, menu); };
-  let panelShown = localStorage.getItem('cloudy-details') === '1';
+  let panelShown = false;
+  try { panelShown = localStorage.getItem('cloudy-details') === '1'; } catch { /* storage unavailable */ }
   const panelBtn = h('button', { class: 'icon-btn details-btn', type: 'button', 'aria-pressed': String(panelShown), 'aria-label': t('Details'), title: t('Details'),
     onclick: () => {
       panelShown = !panelShown;
-      localStorage.setItem('cloudy-details', panelShown ? '1' : '0');
+      try { localStorage.setItem('cloudy-details', panelShown ? '1' : '0'); } catch { /* storage unavailable */ }
       panelBtn.setAttribute('aria-pressed', String(panelShown));
       body.classList.toggle('with-details', panelShown);
       if (panelShown) panel.show(null);
@@ -1099,26 +1129,32 @@ export async function renderFolder(main, id, ctx) {
   toolbar.append(panelBtn);
 
   // "Filter this folder": narrows the list by name as you type (only in this folder; Search looks everywhere).
-  let list = fileTable(opts);
-  const filter = items.length > 8 && h('label', { class: 'filter' }, icon('search'),
-    h('input', { type: 'search', placeholder: t('Filter this folder'), 'aria-label': t('Filter this folder'), oninput: (e) => {
-      const text = e.target.value.trim().toLocaleLowerCase();
-      const shown = text ? items.filter((i) => i.name.toLocaleLowerCase().includes(text)) : items;
-      // A narrowed list is not the whole folder: "all shown selected" must not download the folder's ZIP.
-      const next = fileTable({ ...opts, items: shown, folder: text ? null : opts.folder, emptyText: t('Nothing here matches "{text}"', { text: e.target.value.trim() }), emptyAction: null });
-      list.replaceWith(next);
-      list = next;
-    } }));
+  const was = typedFilter(refresh);
+  const listFor = (typed) => {
+    const text = typed.trim().toLocaleLowerCase();
+    if (!text) return fileTable(opts);
+    // A narrowed list is not the whole folder: "all shown selected" must not download the folder's ZIP.
+    return fileTable({ ...opts, items: items.filter((i) => i.name.toLocaleLowerCase().includes(text)), folder: null, emptyText: t('Nothing here matches "{text}"', { text: typed.trim() }), emptyAction: null });
+  };
+  let list = listFor(was?.text ?? '');
+  // (A folder that got small meanwhile keeps the box while something is typed in it.)
+  const filterInput = (items.length > 8 || !!was?.text) && h('input', { type: 'search', placeholder: t('Filter this folder'), 'aria-label': t('Filter this folder'), value: was?.text ?? '', oninput: (e) => {
+    const next = listFor(e.target.value);
+    list.replaceWith(next);
+    list = next;
+  } });
+  const filter = filterInput && h('label', { class: 'filter' }, icon('search'), filterInput);
   if (filter) toolbar.insertBefore(filter, sortBtn || viewSwitch || toolbar.querySelector('.new-btn'));
   const body = h('div', { class: `files-body${panelShown ? ' with-details' : ''}` }, h('div', { class: 'files-main' }, list), panel.el);
   if (panelShown) panel.show(null);
   // The path shows the folder's name as the page title; screen readers get it as the page's heading too.
-  const view = h('section', { class: 'files-view' }, h('h1', { class: 'sr-only', dir: 'auto' }, here.name), toolbar,
+  const view = h('section', { class: 'files-view' }, h('h1', { class: 'sr-only', dir: 'auto' }, shownName(here.name)), toolbar,
     !canEdit && h('p', { class: 'notice' }, icon('lock'), t('Shared with you as read-only')), body);
   // Files dragged in from the computer (drop.js): this folder, or the folder under the pointer.
   main.replaceChildren(view);
   // Only the folder that is on screen takes the drops (a late redraw of the folder before must not take them over).
   if (view.isConnected) {
+    refocusFilter(filterInput, was);
     addTarget = canEdit ? { view, menu: () => [...uploadMenu(), '-', ...newMenu()] } : null;
     setDropTarget({ root: view, here, readOnly: !canEdit, upload: uploadTo });
     watchToolbar(toolbar);
@@ -1142,7 +1178,8 @@ function detailsPanel(ctx, opts, folder, here, above, reload) {
     const n = ++seq;
     const picture = !it.isDir && /^image\//.test(it.mime || '') && it.size > 0 && (ctx.me.thumbnails || it.size <= 20 * 1024 * 1024);
     const preview = h('div', { class: 'details-preview' }, picture
-      ? h('img', { src: ctx.me.thumbnails ? thumbUrl(it) : nodeUrl(it, true), alt: '' })
+      // No thumbnail (an SVG, a broken picture): the file's icon.
+      ? h('img', { src: ctx.me.thumbnails ? thumbUrl(it) : nodeUrl(it, true), alt: '', onerror: (e) => e.currentTarget.replaceWith(fileIcon(it)) })
       : fileIcon(it));
     const favBtn = h('button', { class: 'details-action', type: 'button', 'aria-pressed': String(!!it.favorite), onclick: async () => {
       try {
@@ -1159,7 +1196,7 @@ function detailsPanel(ctx, opts, folder, here, above, reload) {
       menu && h('button', { class: 'details-action', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => showMenu(e.currentTarget, menu()) }, icon('more'), h('span', {}, t('More'))));
     const sharing = h('span', { class: 'muted' }, mine ? '…' : t('Shared with you'));
     const facts = h('dl', { class: 'details-facts' },
-      row(t('Location'), isFolderItself ? above : here.name),
+      row(t('Location'), isFolderItself ? above : shownName(here.name)),
       row(t('Owner'), mine ? t('You') : (it.ownerName || it.owner)),
       row(t('Modified'), longDate(it.mtime)),
       row(t('Size'), it.isDir && isFolderItself ? `${formatSize(it.size)} · ${opts.items.length === 1 ? t('1 item') : t('{n} items', { n: opts.items.length })}` : formatSize(it.size)),
@@ -1169,7 +1206,7 @@ function detailsPanel(ctx, opts, folder, here, above, reload) {
       h('div', { class: 'details-head' }, h('h2', {}, t('Details')),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('Close details'), onclick: () => document.querySelector('.details-btn')?.click() }, icon('x'))),
       preview,
-      h('h3', { class: 'details-name', dir: 'auto' }, isFolderItself && it.id === ctx.me.rootId ? t('My files') : it.name),
+      h('h3', { class: 'details-name', dir: 'auto' }, isFolderItself && it.id === ctx.me.rootId ? t('My files') : shownName(it.name)),
       h('p', { class: 'details-type muted' }, it.isDir ? t('Folder') : `${typeName(it)} · ${formatSize(it.size)}`),
       actions, facts, versions);
     if (mine && !(isFolderItself && it.id === ctx.me.rootId)) {
@@ -1323,7 +1360,7 @@ function dayGroup(value) {
 const itemsText = (n) => (n === 1 ? t('1 item') : t('{n} items', { n: n.toLocaleString(locale()) }));
 /** Where an item is, as the user sees it: their own top folder is "My files". */
 // Whose it is comes from the owner: `shared` means "has shares" (the share badge), which /api/home used to overwrite.
-const placeText = (item, me) => (item.location ? item.location.split('/').slice(-2).join(' / ')
+const placeText = (item, me) => (item.location ? shownName(item.location.split('/').slice(-2).join(' / '))
   : (item.fromOthers ?? item.owner !== me.id) ? t('Shared with you') : t('My files'));
 /** Home's Location cell: a link to the item's folder, plain text for someone else's item shared on its own (its folder is not open to you). */
 const placeCell = (item, me) => (item.parentVisible === false || (item.owner !== me.id && !item.location)
@@ -1341,7 +1378,7 @@ export async function renderHome(main, ctx) {
   const quick = data.folders.length > 0 && h('section', { class: 'home-block', 'aria-labelledby': 'home-quick' },
     h('div', { class: 'home-head' }, h('h2', { id: 'home-quick' }, t('Quick access')), h('a', { href: '/files' }, t('My files'))),
     h('div', { class: 'quick' }, data.folders.map((f) => h('a', { class: 'quick-card', href: `/files/${f.id}` },
-      fileIcon(f), h('span', { class: 'quick-text' }, h('strong', { dir: 'auto' }, f.name), h('small', {}, itemsText(f.items)))))));
+      fileIcon(f), h('span', { class: 'quick-text' }, h('strong', { dir: 'auto' }, shownName(f.name)), h('small', {}, itemsText(f.items)))))));
 
   const items = data.recent;
   const opts = {
@@ -1352,7 +1389,7 @@ export async function renderHome(main, ctx) {
     groupOf: (i) => dayGroup(i.recentAt ?? i.mtime),
     extraColumn: { title: t('Location'), text: (i) => placeText(i, ctx.me), render: (i) => placeCell(i, ctx.me) },
   };
-  const recent = h('section', { class: 'home-block', 'aria-labelledby': 'home-recent' },
+  const recent = h('section', { class: 'home-block home-recent', 'aria-labelledby': 'home-recent' },
     h('div', { class: 'home-head' }, h('h2', { id: 'home-recent' }, t('Recent files')), items.length > 0 && h('a', { href: '/recent' }, t('See all'))),
     fileTable(opts));
 
@@ -1379,7 +1416,7 @@ export async function renderHome(main, ctx) {
     data.favorites.length
       ? h('ul', { class: 'home-list' }, data.favorites.map((f) => h('li', {},
         h('a', { href: f.isDir ? `/files/${f.id}` : `/files/${f.parentId}`, onclick: (e) => { if (!f.isDir) { e.preventDefault(); openItem(f, data.favorites, opts); } } },
-          fileIcon(f), h('span', { class: 'quick-text' }, h('strong', { dir: 'auto' }, f.name),
+          fileIcon(f), h('span', { class: 'quick-text' }, h('strong', { dir: 'auto' }, shownName(f.name)),
             h('small', { dir: 'auto' }, f.isDir ? `${placeText(f, ctx.me)} · ${itemsText(f.items)}` : `${placeText(f, ctx.me)} · ${formatSize(f.size)}`))))))
       : h('p', { class: 'muted small' }, t('Mark files with the star to find them here')));
 
@@ -1444,13 +1481,14 @@ export async function renderSharedOut(main, ctx) {
  * Shared › Links: every public link, what anyone with it can do, whether it has a password and when it ends. An
  * expired link stops working but stays listed, so it can get a new date or be deleted.
  */
-export async function renderSharedLinks(main, ctx) {
+export async function renderSharedLinks(main, ctx, { refresh = false } = {}) {
   const links = (await get('/api/shares/outgoing')).filter((s) => s.type === 'link');
   const now = Date.now();
   const day = (v) => new Date(v).toLocaleDateString(locale(), { month: 'short', day: 'numeric', year: 'numeric' });
   const shortDay = (v) => new Date(v).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
   const reload = () => ctx.rerender();
-  const open = (n) => (n.isDir ? navigate(`/files/${n.id}`) : openViewer([n], 0, { url: nodeUrl, opened: noteOpened, canEdit: false, onSaved: reload }));
+  // Opens like everywhere else: Office documents as a preview, text files to edit (links are to the user's own files).
+  const open = (n) => openItem(n, [n], { me: ctx.me, canModify: (i) => i.owner === ctx.me.id, reload, showInFolder: true });
   const rowOf = (s) => {
     const n = s.node;
     const expired = s.expiresAt && new Date(s.expiresAt).getTime() <= now;
@@ -1460,14 +1498,14 @@ export async function renderSharedLinks(main, ctx) {
       { label: n.isDir ? t('Open') : t('View'), icon: n.isDir ? 'folder' : 'eye', onclick: () => open(n) },
       '-',
       { label: t('Delete link'), icon: 'trash', danger: true, onclick: async () => {
-        if (!(await confirmDialog(t('Delete link'), t('People who have this link can no longer open "{name}".', { name: n.name }), t('Delete link'), true))) return;
+        if (!(await confirmDialog(t('Delete link'), t('People who have this link can no longer open "{name}".', { name: shownName(n.name) }), t('Delete link'), true))) return;
         try { await del(`/api/shares/${s.id}`); toast(t('Link deleted')); reload(); } catch (e) { showError(e); }
       } },
     ];
     return h('tr', { class: `plink-row${expired ? ' expired' : ''}`, 'data-name': n.name.toLocaleLowerCase() },
       h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(n),
-        h('div', { class: 'name-lines' }, h('button', { class: 'name link-name', type: 'button', dir: 'auto', onclick: () => open(n) }, n.name),
-          h('span', { class: 'row-meta-sub', dir: 'auto' }, [n.location || t('My files'), s.label].filter(Boolean).join(' · ')),
+        h('div', { class: 'name-lines' }, h('button', { class: 'name link-name', type: 'button', dir: 'auto', onclick: () => open(n) }, shownName(n.name)),
+          h('span', { class: 'row-meta-sub', dir: 'auto' }, [shownName(n.location) || t('My files'), s.label].filter(Boolean).join(' · ')),
           // Phones have no room for the columns: the same facts on one line.
           h('span', { class: 'row-meta-sub phone-only' }, [n.isDir && s.canEdit ? t('View and upload') : t('View'), s.hasPassword && t('Password'),
             !s.expiresAt ? '' : expired ? t('Expired {date}', { date: shortDay(s.expiresAt) }) : t('Until {date}', { date: shortDay(s.expiresAt) })].filter(Boolean).join(' · '))))),
@@ -1476,18 +1514,21 @@ export async function renderSharedLinks(main, ctx) {
       h('td', { class: 'col-exp' }, !s.expiresAt ? h('span', { class: 'muted' }, t('Never'))
         : expired ? h('span', { class: 'chip danger' }, icon('clock'), t('Expired {date}', { date: shortDay(s.expiresAt) })) : day(s.expiresAt)),
       h('td', { class: 'col-copy' }, h('button', { class: 'btn small-btn', type: 'button', onclick: () => copyText(location.origin + s.url) }, icon('copy'), t('Copy link'))),
-      h('td', { class: 'col-actions' }, h('button', { class: 'icon-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: n.name }),
+      h('td', { class: 'col-actions' }, h('button', { class: 'icon-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: shownName(n.name) }),
         onclick: (e) => showMenu(e.currentTarget, menu()) }, icon('more'))));
   };
   const tbody = h('tbody', {}, links.map(rowOf));
   const none = h('p', { class: 'muted small', hidden: true }, t('No link matches that name.'));
-  const filter = links.length > 0 && h('label', { class: 'filter' }, icon('search'), h('input', { type: 'search', placeholder: t('Filter by name'), 'aria-label': t('Filter by name'),
-    oninput: (e) => {
-      const text = e.target.value.trim().toLocaleLowerCase();
-      let shown = 0;
-      for (const tr of tbody.children) { tr.hidden = !!text && !tr.dataset.name.includes(text); if (!tr.hidden) shown++; }
-      none.hidden = shown > 0;
-    } }));
+  const narrow = (typed) => {
+    const text = typed.trim().toLocaleLowerCase();
+    let shown = 0;
+    for (const tr of tbody.children) { tr.hidden = !!text && !tr.dataset.name.includes(text); if (!tr.hidden) shown++; }
+    none.hidden = shown > 0;
+  };
+  const was = typedFilter(refresh);
+  const filterInput = links.length > 0 && h('input', { type: 'search', placeholder: t('Filter by name'), 'aria-label': t('Filter by name'), value: was?.text ?? '', oninput: (e) => narrow(e.target.value) });
+  if (was?.text && filterInput) narrow(was.text);
+  const filter = filterInput && h('label', { class: 'filter' }, icon('search'), filterInput);
   const body = links.length
     ? [h('div', { class: 'toolbar sub' }, filter),
       h('table', { class: 'file-table links-table' },
@@ -1500,6 +1541,7 @@ export async function renderSharedLinks(main, ctx) {
     : h('div', { class: 'empty' }, icon('link'), h('p', {}, t('No links yet')), h('p', { class: 'muted' }, t('Create a link from a file\'s Share menu to let anyone with it open the file.')));
   const toolbar = h('div', { class: 'toolbar' }, h('h1', { class: 'view-title' }, h('span', { class: 'title-text' }, t('Shared'))));
   main.replaceChildren(h('section', { class: 'files-view links-view' }, toolbar, sharedTabs('shared-links'), body));
+  refocusFilter(filterInput, was);
 }
 
 /** What kind of file an item is, for the Search page's type filter. */
@@ -1540,7 +1582,7 @@ export async function renderSearch(main, ctx, query) {
 
   // "My files / Work" for one's own; "Shared by Priya / Plans" for others'.
   const placeOf = (i) => {
-    const path = (i.path || '/').split('/').filter(Boolean);
+    const path = shownName(i.path || '/').split('/').filter(Boolean);
     if (i.owner === ctx.me.id) return [t('My files'), ...path].slice(-3).join(' / ');
     return [t('Shared by {name}', { name: i.ownerName || i.owner }), ...path.slice(-2)].join(' / ');
   };
@@ -1632,15 +1674,14 @@ export async function renderTrash(main, ctx) {
     } }, icon('x')),
     count,
     h('button', { class: 'btn ghost', onclick: whileBusy(bar, async () => {
-      let restored = 0;
-      for (const it of chosen()) await post(`/api/trash/${it.id}/restore`).then(() => { restored++; }, showError);
+      const restored = (await forEachItem(chosen(), (it) => post(`/api/trash/${it.id}/restore`))).length;
       if (restored) toast(t('{n} item(s) restored', { n: restored }));
       reload();
     }) }, icon('restore'), t('Restore')),
     h('button', { class: 'btn ghost danger', onclick: whileBusy(bar, async () => {
       const list = chosen();
       if (!(await confirmDialog(t('Delete permanently'), t('{n} item(s) will be deleted forever.', { n: list.length }), t('Delete'), true))) return;
-      for (const it of list) await del(`/api/trash/${it.id}`).catch(showError);
+      await forEachItem(list, (it) => del(`/api/trash/${it.id}`));
       reload();
     }) }, icon('trash'), t('Delete permanently')));
   const updateBar = () => {
@@ -1659,18 +1700,18 @@ export async function renderTrash(main, ctx) {
   const keepDays = ctx.me?.trashDays ?? 30;
   const daysLeft = (it) => Math.max(0, Math.ceil((new Date(it.deletedAt).getTime() + keepDays * 86400000 - Date.now()) / 86400000));
   // originalPath is the item's own path ("/Invoices/Invoice 8.pdf"): its folder is everything before the name.
-  const fromText = (it) => t('From {place}', { place: [t('My files'), ...String(it.originalPath || '').split('/').filter(Boolean).slice(0, -1)].slice(-3).join(' / ') });
+  const fromText = (it) => t('From {place}', { place: [t('My files'), ...shownName(it.originalPath).split('/').filter(Boolean).slice(0, -1)].slice(-3).join(' / ') });
   const restoreOne = async (it) => {
-    await post(`/api/trash/${it.id}/restore`).then((r) => toast(r.name !== it.name ? t('Restored as "{name}"', { name: r.name }) : t('"{name}" restored', { name: it.name }),
+    await post(`/api/trash/${it.id}/restore`).then((r) => toast(r.name !== it.name ? t('Restored as "{name}"', { name: shownName(r.name) }) : t('"{name}" restored', { name: shownName(it.name) }),
       'info', { label: t('Show'), onclick: () => navigate(`/files/${r.parentId}`) }), showError);
     reload();
   };
   const deleteOne = async (it) => {
-    if (await confirmDialog(t('Delete permanently'), t('"{name}" will be deleted forever.', { name: it.name }), t('Delete'), true)) { await del(`/api/trash/${it.id}`).catch(showError); reload(); }
+    if (await confirmDialog(t('Delete permanently'), t('"{name}" will be deleted forever.', { name: shownName(it.name) }), t('Delete'), true)) { await del(`/api/trash/${it.id}`).catch(showError); reload(); }
   };
 
   const rows = items.map((it) => {
-    const box = h('input', { type: 'checkbox', 'aria-label': t('Select {name}', { name: it.name }), onclick: (e) => e.stopPropagation(), onchange: (e) => {
+    const box = h('input', { type: 'checkbox', 'aria-label': t('Select {name}', { name: shownName(it.name) }), onclick: (e) => e.stopPropagation(), onchange: (e) => {
       setSelected(it, e.target.checked);
       updateBar();
     } });
@@ -1683,7 +1724,7 @@ export async function renderTrash(main, ctx) {
     } },
       h('td', { class: 'col-check' }, box),
       h('td', { class: 'col-name' }, h('div', { class: 'name-cell' }, fileIcon(it),
-        h('div', { class: 'name-lines' }, h('span', { class: 'name', dir: 'auto' }, it.name),
+        h('div', { class: 'name-lines' }, h('span', { class: 'name', dir: 'auto' }, shownName(it.name)),
           h('span', { class: 'row-meta-sub', dir: 'auto' }, fromText(it)),
           // Phones have no Deleted / days-left columns: the days left go under the name there.
           h('span', { class: `row-meta-sub phone-only${left <= 7 ? ' soon' : ''}` }, t('Deleted for good in {left}', { left: leftText }))))),
@@ -1692,7 +1733,7 @@ export async function renderTrash(main, ctx) {
       h('td', { class: 'col-size' }, it.isDir ? '' : formatSize(it.size)),
       h('td', { class: 'col-actions nowrap' },
         h('button', { class: 'btn ghost', onclick: (e) => { e.currentTarget.disabled = true; restoreOne(it); } }, icon('restore'), h('span', { class: 'btn-label' }, t('Restore'))),
-        h('button', { class: 'icon-btn', 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: it.name }), onclick: (e) => showMenu(e.currentTarget, [
+        h('button', { class: 'icon-btn', 'aria-haspopup': 'menu', 'aria-label': t('Actions for {name}', { name: shownName(it.name) }), onclick: (e) => showMenu(e.currentTarget, [
           { label: t('Restore'), icon: 'restore', onclick: () => restoreOne(it) },
           '-',
           { label: t('Delete permanently'), icon: 'trash', danger: true, onclick: () => deleteOne(it) },

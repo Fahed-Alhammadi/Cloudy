@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { config } from './config.ts';
 import { limits } from './limits.ts';
 import { q, one } from './db.ts';
+import type { Db } from './db.ts';
 import { HttpError, parseCookies, setCookie, clientNet } from './http.ts';
 import { verifyTotp, normalizeRecoveryCode } from './totp.ts';
 import { assertionCredentialId, verifyAssertion } from './webauthn.ts';
@@ -193,6 +194,15 @@ async function deviceValue(account: string): Promise<string> {
   return `${Buffer.from(id).toString('base64url')}.${await sign(`device:${id}`)}`;
 }
 
+/**
+ * The account a typed name means, out of those with that name in any case. Names are unique whatever their case, so
+ * "Sarah" is "sarah" (phone keyboards capitalise the first letter). Accounts made before that rule may differ only in
+ * case: then the exact spelling is needed.
+ */
+export function namedAccount<T extends { id: string }>(rows: T[], id: string): T | undefined {
+  return rows.find((r) => r.id === id) ?? (rows.length === 1 ? rows[0] : undefined);
+}
+
 async function knownDevice(req: IncomingMessage, account: string): Promise<boolean> {
   const got = Buffer.from(parseCookies(req)[DEVICE_COOKIE] ?? '');
   if (!got.length) return false;
@@ -211,13 +221,11 @@ export async function login(req: IncomingMessage, id: string, password: string, 
   const known = ACCOUNT_RE.test(id);
   const keys = known && (await knownDevice(req, id)) ? [`known:${id.toLowerCase()}`] : keysFor(req, known ? id : undefined);
   const guess = attemptKeys(keys); // 429 while paused (the pause was recorded as an event when it began)
-  // Names are unique whatever their case, so "Sarah" signs in as "sarah" (phone keyboards capitalise the first letter).
-  // Accounts made before that rule may differ only in case: then the exact spelling is needed.
   const rows = known ? await q<User & { password_hash: string; totp_secret: string | null; totp_last_step: number }>(
     `SELECT ${userCols()}, password_hash, totp_secret, totp_last_step FROM users WHERE lower(id) = lower($1)`,
     [id],
   ) : [];
-  const row = rows.find((r) => r.id === id) ?? (rows.length === 1 ? rows[0] : undefined);
+  const row = namedAccount(rows, id);
   const ok = row && !row.disabled ? await verifyPassword(password, row.password_hash) : await burnPasswordCheck(password);
   if (!row || !ok) {
     // An unknown name is not kept: people sometimes type their password into the username field.
@@ -391,6 +399,23 @@ export async function bearerUser(req: IncomingMessage): Promise<User | null> {
     await q(`UPDATE app_passwords SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - ${LAST_USED_STEP})`, [token_id]);
   }
   return user;
+}
+
+/**
+ * Whether the request's sign-in (device token or browser session) still stands for this user, asked inside a
+ * transaction (`db`): signed out or disabled since the request began is a 401.
+ */
+export async function assertSignedIn(req: IncomingMessage, userId: string, db: Db): Promise<void> {
+  const bearer = bearerToken(req);
+  const cookie = parseCookies(req)[SESSION_COOKIE];
+  const ok = await one(
+    `SELECT 1 FROM users u WHERE u.id = $1 AND NOT u.disabled
+        AND (EXISTS (SELECT 1 FROM app_passwords a WHERE a.user_id = u.id AND a.token_hash = $2)
+          OR EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.token_hash = $3 AND s.expires_at > now()))`,
+    [userId, bearer ? sha256(bearer) : '', cookie ? sha256(cookie) : ''],
+    db,
+  );
+  if (!ok) throw new HttpError(401, 'Not logged in');
 }
 
 /**

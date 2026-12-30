@@ -2,9 +2,9 @@
 // from the file; else the file's date), 200 at a time as the page scrolls. All / Photos / Videos, a month rail to jump
 // through the timeline, a checkbox per day and per tile, and the viewer with arrows between them.
 import { get, del } from './api.js';
-import { h, icon, toast, showError, navigate, currentView } from './ui.js';
+import { h, icon, toast, showError, navigate, currentView, shownName } from './ui.js';
 import { openViewer } from './viewer.js';
-import { downloadItems, userUploadTarget, watchToolbar, shareDialog, noteOpened } from './files.js';
+import { downloadItems, userUploadTarget, watchToolbar, shareDialog, noteOpened, whileBusy, forEachItem } from './files.js';
 import { uploadAll, filesFromInput } from './upload.js';
 import { t, locale } from './i18n.js';
 
@@ -54,8 +54,8 @@ export async function renderPhotos(main, ctx) {
   const count = h('span', {});
   const bar = h('div', { class: 'selection-bar', hidden: true, role: 'region', 'aria-label': t('Selection') },
     count,
-    h('button', { class: 'btn ghost', type: 'button', onclick: () => downloadItems(chosen(), { items }) }, icon('download'), t('Download')),
-    h('button', { class: 'btn ghost danger', type: 'button', onclick: () => trash() }, icon('trash'), t('Delete')),
+    h('button', { class: 'btn ghost', type: 'button', onclick: (e) => whileBusy(bar, () => downloadItems(chosen(), { items }))(e) }, icon('download'), t('Download')),
+    h('button', { class: 'btn ghost danger', type: 'button', onclick: (e) => whileBusy(bar, trash)(e) }, icon('trash'), t('Delete')),
     h('div', { class: 'grow' }),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('Clear selection'), onclick: () => clear() }, icon('x')));
   const chosen = () => items.filter((i) => selected.has(i.id));
@@ -79,13 +79,7 @@ export async function renderPhotos(main, ctx) {
   const trash = async () => {
     const list = chosen();
     if (!list.length) return;
-    const buttons = [...bar.querySelectorAll('button')];
-    buttons.forEach((b) => { b.disabled = true; });
-    let failed = 0;
-    try {
-      for (const it of list) await del(`/api/nodes/${it.id}`).catch((e) => { failed++; showError(e); });
-    } finally { buttons.forEach((b) => { b.disabled = false; }); }
-    const done = list.length - failed;
+    const done = (await forEachItem(list, (it) => del(`/api/nodes/${it.id}`))).length;
     if (done) toast(t('{n} item(s) moved to trash', { n: done }), 'info', { label: t('Show'), onclick: () => navigate('/trash') });
     ctx.rerender();
   };
@@ -106,10 +100,10 @@ export async function renderPhotos(main, ctx) {
     } else if (video) {
       art = h('video', { src: `${nodeUrl(item, true)}#t=0.5`, preload: 'metadata', muted: true, playsinline: true, tabindex: -1, 'aria-hidden': 'true' });
     } else art = h('span', { class: 'photo-none' }, icon('image'));
-    const box = h('input', { type: 'checkbox', class: 'photo-check', 'aria-label': t('Select {name}', { name: item.name }),
+    const box = h('input', { type: 'checkbox', class: 'photo-check', 'aria-label': t('Select {name}', { name: shownName(item.name) }),
       onclick: (e) => { e.stopPropagation(); setOne(item.id, box.checked); paint(); } });
     const el = h('div', { class: 'photo', role: 'listitem' },
-      h('button', { class: 'photo-open', type: 'button', title: item.name, 'aria-label': item.name,
+      h('button', { class: 'photo-open', type: 'button', title: shownName(item.name), 'aria-label': shownName(item.name),
         onclick: () => { if (selected.size) { setOne(item.id, !selected.has(item.id)); paint(); } else open(item); } },
         art,
         video && h('span', { class: 'photo-video' }, icon('play'), h('span', {}, duration(item.duration)))),
@@ -149,13 +143,16 @@ export async function renderPhotos(main, ctx) {
   // ---- more as the page scrolls
   let loading = null;
   const sentinel = h('div', { class: 'more-rows', 'aria-hidden': 'true' });
+  /** The next page; resolves to false when it could not be loaded. */
   const loadMore = () => {
-    if (!next) return Promise.resolve();
+    if (!next) return Promise.resolve(true);
     loading ??= get(`/api/photos?kind=${kind}&after=${encodeURIComponent(next)}`).then((page) => {
       next = page.next;
       add(page.items);
+      if (selected.size) paint(); // a day that was ticked as a whole may have got more pictures
       if (!next) { observer?.disconnect(); sentinel.remove(); }
-    }).catch(showError).finally(() => { loading = null; });
+      return true;
+    }).catch((e) => { showError(e); return false; }).finally(() => { loading = null; });
     return loading;
   };
   const observer = 'IntersectionObserver' in window ? new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) loadMore(); }, { rootMargin: '1500px 0px' }) : null;
@@ -163,9 +160,11 @@ export async function renderPhotos(main, ctx) {
   // ---- the month rail: this year's months, then earlier years
   const year = new Date().getFullYear();
   const jump = async (month) => {
-    for (let guard = 0; guard < 100 && !groups.querySelector(`[data-month="${month}"]`) && next; guard++) await loadMore();
-    // A year: its newest month that has items.
-    const target = groups.querySelector(`[data-month="${month}"]`) || groups.querySelector(`[data-month^="${month}"]`);
+    // `month` is "2024-05", or a year: then its newest month that has items. (The year was looked for as a whole month,
+    // never found, and every page there is was loaded.)
+    const find = () => groups.querySelector(`[data-month^="${month}"]`);
+    for (let guard = 0; guard < 100 && !find() && next && view.isConnected; guard++) if (!(await loadMore())) break;
+    const target = find();
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     // Near the end the page can't bring it to the top: the rail keeps what was chosen until the user scrolls.
     pinned = target?.dataset.month ?? null;
@@ -173,7 +172,6 @@ export async function renderPhotos(main, ctx) {
   };
   let pinned = null;
   const unpin = () => { pinned = null; };
-  for (const ev of ['wheel', 'touchmove', 'keydown']) window.addEventListener(ev, unpin, { passive: true });
   const seenYears = new Set();
   const rail = h('nav', { class: 'photo-rail', 'aria-label': t('Timeline') }, first.months.map((m) => {
     const [y, mo] = m.month.split('-').map(Number);
@@ -233,6 +231,7 @@ export async function renderPhotos(main, ctx) {
   if (view.isConnected) {
     watchToolbar(toolbar);
     markRail();
+    for (const ev of ['wheel', 'touchmove', 'keydown']) window.addEventListener(ev, unpin, { passive: true });
     const onScroll = () => {
       if (view.isConnected) return markRail();
       window.removeEventListener('scroll', onScroll);

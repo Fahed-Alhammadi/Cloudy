@@ -1,6 +1,6 @@
 // Full-screen HTML5 viewer: images, video, audio, PDF and an editable text view.
 import { api } from './api.js';
-import { h, icon, fileIcon, formatSize, toast, toastRegion, showError, confirmDialog, modal, showMenu } from './ui.js';
+import { h, icon, fileIcon, formatSize, toast, toastRegion, showError, confirmDialog, modal, showMenu, shownName } from './ui.js';
 import { t } from './i18n.js';
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
@@ -72,6 +72,10 @@ export function openViewer(files, start, src) {
     dlg.dataset.dirty = String(on); // app.js: a session that ends now asks to sign in again instead of closing this
   };
 
+  // Counts what was shown: an answer that comes after the user went on (also when they came back to the same file) is
+  // dropped. Going A, B, A quickly used to put two editors for A on the page, and only one of them was saved.
+  let shows = 0;
+
   // A file that can't be loaded says so in the viewer, with the download as a way out.
   function failed(e) {
     showError(e);
@@ -82,15 +86,16 @@ export function openViewer(files, start, src) {
   const gone = () => {
     const node = files[index];
     stage.replaceChildren(h('div', { class: 'no-preview' }, icon('file'), h('p', {}, t('This file is no longer available. It may have been moved, deleted or unshared.'))));
-    title.replaceChildren(h('strong', { dir: 'auto' }, node.name));
+    title.replaceChildren(h('strong', { dir: 'auto' }, shownName(node.name)));
     actions.replaceChildren();
   };
   // A picture, video or sound that does not show: gone (404), or a format or a damage this browser cannot handle
   // (AVI, MKV, HEVC video…). Only the first is "no longer available"; the second offers the download.
-  const mediaFailed = async () => {
+  const mediaFailed = async (seq) => {
+    if (seq !== shows) return;
     const node = files[index];
     const status = await fetch(src.url(node, false), { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.status, () => 0);
-    if (files[index] !== node || !dlg.open) return; // moved on meanwhile
+    if (seq !== shows || !dlg.open) return; // moved on meanwhile
     if (status === 404) return gone();
     stage.replaceChildren(h('div', { class: 'no-preview' }, icon('file'), h('p', {}, t('This file cannot be shown in the browser.')),
       h('a', { class: 'btn primary', href: src.url(node, false), download: node.name }, icon('download'), t('Download'))));
@@ -139,17 +144,23 @@ export function openViewer(files, start, src) {
     if (dirty && !(await confirmDiscard())) return;
     const n = files.length;
     index = (index + delta + n) % n;
-    show().catch(failed);
+    show();
   }
 
-  async function show() {
+  /** Shows the file at `index`. A failure of a file the user has left already must not replace the one on screen. */
+  function show() {
+    const seq = ++shows;
+    return draw(seq).catch((e) => { if (seq === shows) failed(e); });
+  }
+
+  async function draw(seq) {
     setDirty(false);
     const node = files[index];
     src.opened?.(node); // signed-in pages only: puts the file at the top of Recent
     const kind = kindOf(node);
     // Name, and under it the size and where it is in the folder ("2.4 MB · 3 of 12").
     const size = h('span', {}, formatSize(node.size));
-    title.replaceChildren(h('strong', { dir: 'auto', title: node.name }, node.name),
+    title.replaceChildren(h('strong', { dir: 'auto', title: shownName(node.name) }, shownName(node.name)),
       h('small', {}, size, files.length > 1 ? ` · ${t('{n} of {total}', { n: index + 1, total: files.length })}` : ''));
     badge.replaceChildren(fileIcon(node));
     const share = src.share?.(node);
@@ -157,7 +168,7 @@ export function openViewer(files, start, src) {
     actions.replaceChildren(...[
       share && h('button', { type: 'button', class: 'btn ghost', onclick: share }, icon('share'), h('span', { class: 'btn-label' }, t('Share'))),
       h('a', { class: 'btn ghost', href: src.url(node, false), download: node.name }, icon('download'), h('span', { class: 'btn-label' }, t('Download'))),
-      menu?.length && h('button', { type: 'button', class: 'icon-btn', 'aria-haspopup': 'menu', 'aria-label': t('More actions'), title: t('More actions'),
+      menu?.length > 0 && h('button', { type: 'button', class: 'icon-btn', 'aria-haspopup': 'menu', 'aria-label': t('More actions'), title: t('More actions'),
         onclick: (e) => showMenu(e.currentTarget, menu.map((m) => (m === '-' || !m.leaves ? m
           : { ...m, onclick: async () => { if (dirty && !(await confirmDiscard())) return; setDirty(false); await close(); m.onclick(); } }))) }, icon('more')),
     ].filter(Boolean));
@@ -165,44 +176,45 @@ export function openViewer(files, start, src) {
     stage.replaceChildren();
     const inline = src.url(node, true);
     // Video and audio wait for Play (they used to start, with sound, as soon as they were opened).
-    if (kind === 'image') stage.append(h('img', { src: inline, alt: node.name, onerror: mediaFailed }));
-    else if (kind === 'video') stage.append(h('video', { src: inline, controls: true, playsinline: true, preload: 'metadata', onerror: mediaFailed }));
-    else if (kind === 'audio') stage.append(h('div', { class: 'audio-card' }, icon('audio'), h('div', { dir: 'auto' }, node.name), h('audio', { src: inline, controls: true, preload: 'metadata', onerror: mediaFailed })));
-    else if (kind === 'pdf') stage.append(h('iframe', { src: inline, title: node.name }));
-    else if (src.preview?.(node)) await showPreview(node, src.preview(node));
-    else if (kind === 'text' && node.size <= TEXT_LIMIT) await showText(node, inline, size);
+    if (kind === 'image') stage.append(h('img', { src: inline, alt: shownName(node.name), onerror: () => mediaFailed(seq) }));
+    else if (kind === 'video') stage.append(h('video', { src: inline, controls: true, playsinline: true, preload: 'metadata', onerror: () => mediaFailed(seq) }));
+    else if (kind === 'audio') stage.append(h('div', { class: 'audio-card' }, icon('audio'), h('div', { dir: 'auto' }, shownName(node.name)), h('audio', { src: inline, controls: true, preload: 'metadata', onerror: () => mediaFailed(seq) })));
+    else if (kind === 'pdf') stage.append(h('iframe', { src: inline, title: shownName(node.name) }));
+    else if (src.preview?.(node)) await showPreview(seq, node, src.preview(node));
+    else if (kind === 'text' && node.size <= TEXT_LIMIT) await showText(seq, node, inline, size);
     else stage.append(h('div', { class: 'no-preview' }, icon('file'),
       h('p', {}, kind === 'text' ? t('This text file is too large to show here (over 2 MB). Download it to open it.') : t('No preview available for this file type.')),
       h('a', { class: 'btn primary', href: src.url(node, false), download: node.name }, icon('download'), t('Download'))));
   }
 
   /** Office document: the server converts it to PDF (can take a few seconds the first time). */
-  async function showPreview(node, url) {
-    const shown = node;
+  async function showPreview(seq, node, url) {
     const note = h('div', { class: 'no-preview' }, icon('file'), h('p', {}, t('Preparing preview…')));
     stage.append(note);
     // Wait for the conversion, then let the iframe load the (now cached) PDF; the body isn't read here.
     const ctl = new AbortController();
     const res = await fetch(url, { credentials: 'same-origin', signal: ctl.signal });
     if (res.ok) ctl.abort();
-    if (files[index] !== shown) return;
+    if (seq !== shows) return;
     if (!res.ok) {
       const msg = await res.json().then((j) => j.error, () => null);
+      if (seq !== shows) return;
       note.replaceChildren(icon('file'), h('p', {}, msg ? t(msg) : t('No preview available for this file.')),
         h('a', { class: 'btn primary', href: src.url(node, false), download: node.name }, icon('download'), t('Download')));
       return;
     }
-    stage.replaceChildren(h('iframe', { src: url, title: node.name }));
+    stage.replaceChildren(h('iframe', { src: url, title: shownName(node.name) }));
   }
 
-  async function showText(node, inline, sizeLabel) {
+  async function showText(seq, node, inline, sizeLabel) {
     const res = await fetch(inline, { credentials: 'same-origin' });
+    if (seq !== shows) return;
     if (res.status === 404) return gone();
     // An error page must never land in the editor (saving it would overwrite the file).
     if (!res.ok) throw new Error(await res.json().then((j) => j.error, () => res.statusText));
     const { text, bom, crlf, utf8 } = await readText(res);
     // The user may have gone on to another file while this one loaded.
-    if (files[index] !== node) return;
+    if (seq !== shows) return;
     // Asked per file: next/previous in Recent or Search goes through files of other owners (one read-only share among
     // them got an editable box whose Save then failed, and the other way round).
     const canEdit = typeof src.canEdit === 'function' ? !!src.canEdit(node) : !!src.canEdit;
@@ -211,8 +223,10 @@ export function openViewer(files, start, src) {
       stage.append(h('pre', { class: 'text-view', dir: 'auto' }, text));
       return;
     }
-    let version = node.etag;
-    const area = h('textarea', { class: 'text-editor', spellcheck: 'false', dir: 'auto', 'aria-label': node.name, value: text });
+    // The version of the text that is on screen, from its own answer: the list may be older (or newer) than the text. A
+    // proxy that compresses may mark it as weak (W/) or add the compression to it ("…-gzip").
+    let version = res.headers.get('etag')?.replace(/^W\//, '').replace(/^"|"$/g, '').replace(/-(gzip|br|zstd|deflate)$/, '') || node.etag;
+    const area = h('textarea', { class: 'text-editor', spellcheck: 'false', dir: 'auto', 'aria-label': shownName(node.name), value: text });
     const encode = (value) => (bom ? '﻿' : '') + (crlf ? value.replace(/\n/g, '\r\n') : value);
     const saveAs = async (body, overwrite) => {
       const headers = { 'X-Cloudy-Request': '1', 'Content-Type': 'application/octet-stream' };
@@ -238,7 +252,7 @@ export function openViewer(files, start, src) {
           // Someone else saved a newer version since this one was opened.
           const choice = await modal({
             title: t('This file was changed'),
-            body: h('p', {}, t('Someone else saved "{name}" after you opened it. Overwriting replaces their changes (their version stays under Versions).', { name: node.name })),
+            body: h('p', {}, t('Someone else saved "{name}" after you opened it. Overwriting replaces their changes (their version stays under Versions).', { name: shownName(node.name) })),
             buttons: [{ label: t('Cancel'), value: null }, { label: t('Overwrite'), value: 'overwrite', danger: true, primary: true }],
           });
           if (choice !== 'overwrite') { save.disabled = false; return; }
@@ -265,6 +279,7 @@ export function openViewer(files, start, src) {
     });
     actions.prepend(save);
     stage.append(area);
+    area.setSelectionRange(0, 0); // the start: with the cursor at the end the text opened scrolled down
     area.focus();
   }
 
@@ -287,6 +302,7 @@ export function openViewer(files, start, src) {
     if (e.key === 'ArrowRight') go(rtl ? -1 : 1);
   });
   dlg.addEventListener('close', () => {
+    shows++; // answers still on their way are for nobody
     window.removeEventListener('popstate', onPop);
     window.removeEventListener('beforeunload', beforeUnload);
     dlg.remove();
@@ -294,5 +310,5 @@ export function openViewer(files, start, src) {
   toastRegion(dlg); // "Saved" and failed saves are read out from the first one on (see toastRegion)
   document.body.append(dlg);
   dlg.showModal();
-  show().catch(failed);
+  show();
 }

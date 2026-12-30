@@ -15,6 +15,7 @@ import { logEvent, logLines, logCounts } from './activity.ts';
 import { sharingPolicy, securityPolicy, updatePolicy, savePolicy } from './policy.ts';
 import { jobList, runJob, failedJobs } from './jobs.ts';
 import { metrics } from './metrics.ts';
+import { deleteShare } from './api/files.ts';
 import { updateState, checkForUpdate, compareVersions, CHANGELOG_URL } from './updates.ts';
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
@@ -202,9 +203,9 @@ export function registerAdmin(r: Router, admin: Wrap) {
   }));
 
   r.delete('/api/admin/links/:id', admin(async ({ req, res, params }, me) => {
-    const gone = await one<{ owner: string; name: string }>(
-      `DELETE FROM shares s USING nodes n WHERE s.id = $1 AND s.type = 'link' AND n.id = s.node_id RETURNING s.owner, n.name`, [numId(params.id)]);
-    if (!gone) throw new HttpError(404, 'Link not found');
+    const gone = await one<{ id: number; owner: string; name: string }>(
+      `SELECT s.id, s.owner, n.name FROM shares s JOIN nodes n ON n.id = s.node_id WHERE s.id = $1 AND s.type = 'link'`, [numId(params.id)]);
+    if (!gone || !(await deleteShare(gone.id))) throw new HttpError(404, 'Link not found');
     logEvent({ kind: 'admin.link.removed', actor: me.id, subject: gone.owner, detail: gone.name, req });
     noContent(res);
   }));

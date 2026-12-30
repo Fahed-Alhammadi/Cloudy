@@ -12,14 +12,18 @@ export interface ChangeEvent { folders: number[]; shares: boolean }
 const clients = new Map<string, Set<ServerResponse>>();
 const MAX_STREAMS_PER_USER = 20;
 const BATCH_MS = 250;
+/** Bytes waiting for a client that no longer reads its stream; past that it is cut off (it reconnects and reloads). */
+const MAX_WAITING = 1024 * 1024;
 
 /**
  * A write after `end()` is an 'error' event on the response, and nobody listens for it: an uncaught exception that
  * takes the whole server down. An ended stream stays in `clients` until its 'close' event, so a ping or a change in
  * between (an evicted 21st stream, shutdown) must not write to it.
  */
-function write(res: ServerResponse, data: string): void {
-  if (!res.writableEnded && !res.destroyed) res.write(data);
+export function write(res: ServerResponse, data: string): void {
+  if (res.writableEnded || res.destroyed) return;
+  if (res.writableLength > MAX_WAITING) return void res.destroy();
+  res.write(data);
 }
 
 /**

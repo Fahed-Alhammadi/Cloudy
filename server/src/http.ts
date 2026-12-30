@@ -173,9 +173,14 @@ export function parseCookies(req: IncomingMessage): Record<string, string> {
   return out;
 }
 
+/** X-Forwarded-Proto says https. Several proxies in a row each add theirs ("https, http"): the first is the visitor's. */
+function forwardedHttps(req: IncomingMessage): boolean {
+  return String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase() === 'https';
+}
+
 export function isHttps(req: IncomingMessage): boolean {
   if (config.publicUrl.startsWith('https://')) return true; // the address users open: cookies must be Secure
-  if (viaProxy(req)) return req.headers['x-forwarded-proto'] === 'https';
+  if (viaProxy(req)) return forwardedHttps(req);
   return 'encrypted' in req.socket && !!req.socket.encrypted;
 }
 
@@ -195,7 +200,7 @@ export function setCookie(
   ];
   // Also when an untrusted hop says https (a proxy without TRUST_PROXY): a client that claims it falsely only locks
   // itself out of its own cookie.
-  if (isHttps(req) || req.headers['x-forwarded-proto'] === 'https') parts.push('Secure');
+  if (isHttps(req) || forwardedHttps(req)) parts.push('Secure');
   const prev = res.getHeader('Set-Cookie');
   const list = Array.isArray(prev) ? prev : prev ? [String(prev)] : [];
   res.setHeader('Set-Cookie', [...list, parts.join('; ')]);

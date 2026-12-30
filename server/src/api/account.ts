@@ -3,12 +3,13 @@ import { config } from '../config.ts';
 import { limits } from '../limits.ts';
 import { json, noContent, readJson, numId, HttpError } from '../http.ts';
 import { q, one, tx } from '../db.ts';
+import type { Db } from '../db.ts';
 import {
   login, createSession, destroySession, hashPassword, checkPasswordStrength,
   newToken, sha256, createAppToken, bearerToken, requirePassword, dropOtherSessions, attemptTotpSetup,
 } from '../auth.ts';
 import type { User } from '../auth.ts';
-import { createUser, deleteUser, setGroups, userJson, quotaValue, USER_ID_RE } from '../users.ts';
+import { createUser, deleteUser, setGroups, checkGroups, keepAnAdmin, userJson, quotaValue, USER_ID_RE } from '../users.ts';
 import { rootOf } from '../files.ts';
 import { newSecret, otpauthUri, verifyTotp, newRecoveryCodes, normalizeRecoveryCode } from '../totp.ts';
 import QRCode from 'qrcode';
@@ -20,16 +21,18 @@ import { removeAvatar } from './avatars.ts';
 import { logEvent } from '../activity.ts';
 import { needsTwoStep, sharingPolicy } from '../policy.ts';
 
-async function replaceRecoveryCodes(userId: string): Promise<string[]> {
+/** Inside the caller's transaction, so there is never an account with only some of its codes, or with two sets. */
+async function replaceRecoveryCodes(userId: string, db: Db): Promise<string[]> {
   const codes = newRecoveryCodes();
-  await q(`DELETE FROM recovery_codes WHERE user_id = $1`, [userId]);
-  for (const c of codes) await q(`INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1, $2)`, [userId, sha256(normalizeRecoveryCode(c))]);
+  await q(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [userId], db); // two requests at once: one after the other
+  await q(`DELETE FROM recovery_codes WHERE user_id = $1`, [userId], db);
+  for (const c of codes) await q(`INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1, $2)`, [userId, sha256(normalizeRecoveryCode(c))], db);
   return codes;
 }
 
-async function resetTwoFactor(userId: string): Promise<void> {
-  await q(`UPDATE users SET totp_enabled = false, totp_secret = NULL, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0 WHERE id = $1`, [userId]);
-  await q(`DELETE FROM recovery_codes WHERE user_id = $1`, [userId]);
+async function resetTwoFactor(userId: string, db: Db): Promise<void> {
+  await q(`UPDATE users SET totp_enabled = false, totp_secret = NULL, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0 WHERE id = $1`, [userId], db);
+  await q(`DELETE FROM recovery_codes WHERE user_id = $1`, [userId], db);
 }
 
 type Authed = (ctx: Ctx, user: User) => Promise<void>;
@@ -161,23 +164,26 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     if (step === null) throw new HttpError(400, 'That code is not valid — check the time on your phone and try again'); // stays counted
     guess.succeeded();
     // "AND totp_pending = …": the secret this code was checked against, not one a second setup put there meanwhile.
-    const done = await one(
-      `UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_enabled = true, totp_last_step = $2
-        WHERE id = $1 AND totp_pending = $3 RETURNING id`, [user.id, step, row.totp_pending]);
-    if (!done) throw new HttpError(400, 'Start the setup first');
+    const recoveryCodes = await tx(async (db) => {
+      const done = await one(
+        `UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_enabled = true, totp_last_step = $2
+          WHERE id = $1 AND totp_pending = $3 RETURNING id`, [user.id, step, row.totp_pending], db);
+      if (!done) throw new HttpError(400, 'Start the setup first');
+      return replaceRecoveryCodes(user.id, db);
+    });
     logEvent({ kind: '2fa.on', actor: user.id, req });
-    json(res, { recoveryCodes: await replaceRecoveryCodes(user.id) });
+    json(res, { recoveryCodes });
   }));
 
   r.post('/api/me/2fa/recovery-codes', authed(async ({ req, res }, user) => {
     await requirePassword(req, user.id, (await readJson(req)).password);
     if (!user.totp_enabled) throw new HttpError(400, 'Two-factor authentication is off');
-    json(res, { recoveryCodes: await replaceRecoveryCodes(user.id) });
+    json(res, { recoveryCodes: await tx((db) => replaceRecoveryCodes(user.id, db)) });
   }));
 
   r.post('/api/me/2fa/disable', authed(async ({ req, res }, user) => {
     await requirePassword(req, user.id, (await readJson(req)).password);
-    await resetTwoFactor(user.id);
+    await tx((db) => resetTwoFactor(user.id, db));
     logEvent({ kind: '2fa.off', level: 'warning', actor: user.id, req });
     noContent(res);
   }));
@@ -252,6 +258,10 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     }
     if (typeof b.displayName === 'string' && b.displayName.trim().length > 100) throw new HttpError(400, 'Display name is too long (max 100)');
     if (typeof b.email === 'string' && !mayUseEmail(b.email.trim(), target.email)) throw new HttpError(400, 'Invalid email address');
+    const password = typeof b.password === 'string' && b.password ? checkPasswordStrength(b.password) : null;
+    const quota = 'quotaBytes' in b ? quotaValue(b.quotaBytes) : null;
+    const groups: string[] | null = Array.isArray(b.groups) ? b.groups.map(String) : null;
+    if (groups) await checkGroups(groups);
     // Before the first change below: a request refused for its password changes nothing.
     // Only for what actually changes: a page opened before this rule sends `isAdmin` and `email` with every save, and
     // saving an administrator's display name must not be refused for that.
@@ -260,23 +270,31 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
     if ((typeof b.password === 'string' && b.password) || b.resetTwoFactor === true || b.removePasskeys === true || promotes || newEmail) {
       await requirePassword(req, me.id, b.adminPassword);
     }
-    if (typeof b.displayName === 'string') await q(`UPDATE users SET display_name = $2 WHERE id = $1`, [params.id, b.displayName.trim() || params.id]);
-    if (typeof b.email === 'string') await q(`UPDATE users SET email = $2 WHERE id = $1`, [params.id, b.email.trim()]);
-    if (typeof b.isAdmin === 'boolean') await q(`UPDATE users SET is_admin = $2 WHERE id = $1`, [params.id, b.isAdmin]);
-    if (typeof b.disabled === 'boolean') {
-      await q(`UPDATE users SET disabled = $2 WHERE id = $1`, [params.id, b.disabled]);
-      if (b.disabled) await q(`DELETE FROM sessions WHERE user_id = $1`, [params.id]);
-    }
-    if ('quotaBytes' in b) await q(`UPDATE users SET quota_bytes = $2 WHERE id = $1`, [params.id, quotaValue(b.quotaBytes)]);
-    if (typeof b.password === 'string' && b.password) {
-      await q(`UPDATE users SET password_hash = $2 WHERE id = $1`, [params.id, await hashPassword(checkPasswordStrength(b.password))]);
-      await q(`DELETE FROM sessions WHERE user_id = $1`, [params.id]);
-      await q(`DELETE FROM app_passwords WHERE user_id = $1`, [params.id]); // device tokens too: a reset signs out everywhere
-    }
-    if (Array.isArray(b.groups)) await setGroups(params.id, b.groups);
-    // Lost phone: an administrator can turn two-factor off so the user can sign in and set it up again.
-    if (b.resetTwoFactor === true) await resetTwoFactor(params.id);
-    if (b.removePasskeys === true) await q(`DELETE FROM passkeys WHERE user_id = $1`, [params.id]);
+    const passwordHash = password ? await hashPassword(password) : null;
+    // All of it or nothing: a change that failed halfway used to leave the first half.
+    await tx(async (db) => {
+      if (b.isAdmin === false || b.disabled === true) await keepAnAdmin(db, params.id);
+      if (typeof b.displayName === 'string') await q(`UPDATE users SET display_name = $2 WHERE id = $1`, [params.id, b.displayName.trim() || params.id], db);
+      if (typeof b.email === 'string') await q(`UPDATE users SET email = $2 WHERE id = $1`, [params.id, b.email.trim()], db);
+      if (typeof b.isAdmin === 'boolean') await q(`UPDATE users SET is_admin = $2 WHERE id = $1`, [params.id, b.isAdmin], db);
+      if (typeof b.disabled === 'boolean') {
+        await q(`UPDATE users SET disabled = $2 WHERE id = $1`, [params.id, b.disabled], db);
+        if (b.disabled) {
+          await q(`DELETE FROM sessions WHERE user_id = $1`, [params.id], db);
+          await q(`DELETE FROM password_resets WHERE user_id = $1`, [params.id], db); // a reset link sent before
+        }
+      }
+      if ('quotaBytes' in b) await q(`UPDATE users SET quota_bytes = $2 WHERE id = $1`, [params.id, quota], db);
+      if (passwordHash) {
+        await q(`UPDATE users SET password_hash = $2 WHERE id = $1`, [params.id, passwordHash], db);
+        await q(`DELETE FROM sessions WHERE user_id = $1`, [params.id], db);
+        await q(`DELETE FROM app_passwords WHERE user_id = $1`, [params.id], db); // device tokens too: a reset signs out everywhere
+      }
+      if (groups) await setGroups(params.id, groups, db);
+      // Lost phone: an administrator can turn two-factor off so the user can sign in and set it up again.
+      if (b.resetTwoFactor === true) await resetTwoFactor(params.id, db);
+      if (b.removePasskeys === true) await q(`DELETE FROM passkeys WHERE user_id = $1`, [params.id], db);
+    });
     // Moderation: a profile picture that should not be shown to everyone.
     if (b.removeAvatar === true) await removeAvatar(params.id);
     const what = [
@@ -341,8 +359,10 @@ export function registerAccount(r: Router, authed: (h: Authed) => (ctx: Ctx) => 
   }));
 
   r.delete('/api/admin/groups/:id', admin(async ({ res, params }) => {
-    await q(`DELETE FROM shares WHERE type = 'group' AND share_with = $1`, [params.id]);
-    await q(`DELETE FROM groups WHERE id = $1`, [params.id]);
+    await tx(async (db) => {
+      await q(`DELETE FROM groups WHERE id = $1`, [params.id], db);
+      await q(`DELETE FROM shares WHERE type = 'group' AND share_with = $1`, [params.id], db);
+    });
     noContent(res);
   }));
 }

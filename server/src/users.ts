@@ -81,21 +81,53 @@ export async function createUser(u: NewUser): Promise<void> {
   checkNewUser(u);
   if (u.groups?.length) await checkGroups(u.groups);
   const passwordHash = await hashPassword(u.password);
-  await tx((db) => insertUser(db, { ...u, passwordHash }));
-  if (u.groups) await setGroups(u.id, u.groups);
-}
-
-export async function setGroups(userId: string, groups: string[]): Promise<void> {
   await tx(async (db) => {
-    await q(`DELETE FROM group_members WHERE user_id = $1`, [userId], db);
-    for (const g of groups) {
-      await q(`INSERT INTO group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [g, userId], db)
-        .catch(() => { throw new HttpError(400, `Unknown group: ${g}`); });
-    }
+    await insertUser(db, { ...u, passwordHash });
+    if (u.groups) await setGroups(u.id, u.groups, db);
   });
 }
 
+/** Inside the caller's transaction. */
+export async function setGroups(userId: string, groups: string[], db: pg.PoolClient): Promise<void> {
+  await q(`DELETE FROM group_members WHERE user_id = $1`, [userId], db);
+  for (const g of groups) {
+    await q(`INSERT INTO group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [g, userId], db)
+      .catch(() => { throw new HttpError(400, `Unknown group: ${g}`); });
+  }
+}
+
+/** Advisory lock for "one administrator less" (one key; insertUser's lock has two). */
+const ADMIN_LOCK = 72_417;
+
+/**
+ * Before account `id` stops being an administrator (rights taken away, disabled, deleted), in the transaction that does
+ * it: 409 when no other one would be left. One at a time: two administrators removing each other at the same moment both
+ * found the other still there, and the server was left without any.
+ */
+export async function keepAnAdmin(db: pg.PoolClient, id: string): Promise<void> {
+  await q(`SELECT pg_advisory_xact_lock(${ADMIN_LOCK})`, [], db);
+  const counts = await one(`SELECT 1 FROM users WHERE id = $1 AND is_admin AND NOT disabled`, [id], db);
+  if (counts && !(await one(`SELECT 1 FROM users WHERE is_admin AND NOT disabled AND id <> $1 LIMIT 1`, [id], db))) {
+    throw new HttpError(409, 'This is the only administrator. Make another user an administrator first.');
+  }
+}
+
 export async function deleteUser(id: string): Promise<void> {
+  // The rights go first, on their own: deleting many files takes long, and another administrator must not count on this
+  // one meanwhile. They come back when the deletion fails.
+  const wasAdmin = await tx(async (db) => {
+    await keepAnAdmin(db, id);
+    return !!(await one(`UPDATE users SET is_admin = false WHERE id = $1 AND is_admin RETURNING id`, [id], db));
+  });
+  try {
+    await deleteAccount(id);
+  } catch (e) {
+    if (wasAdmin) await q(`UPDATE users SET is_admin = true WHERE id = $1`, [id]);
+    throw e;
+  }
+}
+
+async function deleteAccount(id: string): Promise<void> {
   const root = await one<{ id: number }>(`SELECT id FROM nodes WHERE owner = $1 AND parent_id IS NULL`, [id]);
   if (root) await purgeNode(root.id);
   // Also the uploads this user started into other people's shared folders (the row goes with the user).

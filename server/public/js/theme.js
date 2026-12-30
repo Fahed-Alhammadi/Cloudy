@@ -12,7 +12,7 @@
     var dark = choice === 'dark' || (choice === 'system' && media && media.matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#0B1120' : '#F8FAFC');
+    if (meta) meta.setAttribute('content', dark ? '#090E1C' : '#E8F0FC');
   }
   if (media) {
     if (media.addEventListener) media.addEventListener('change', apply); else if (media.addListener) media.addListener(apply);

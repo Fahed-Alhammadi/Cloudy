@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import type { Router, Ctx } from '../http.ts';
 import { json, noContent, readJson, checkName, parseCookies, setCookie, numId, HttpError } from '../http.ts';
-import { q, one } from '../db.ts';
+import { q, one, tx, pool } from '../db.ts';
+import type { Db } from '../db.ts';
 import type { User } from '../auth.ts';
 import { newToken, hashPassword, verifyPassword, sign, checkRate, attempt } from '../auth.ts';
 import * as F from '../files.ts';
@@ -9,7 +10,7 @@ import { sendNodeFile, sendZip } from '../download.ts';
 import { sendThumbnail, thumbnailsAvailable } from '../thumbs.ts';
 import { validTimeZone, zonedToUtc } from '../timezones.ts';
 import { notifyShare } from '../mail.ts';
-import { startUpload } from './files.ts';
+import { startUpload, endLinkUploads, dropUploadFiles, deleteShare } from './files.ts';
 import { checkLinkRules, sharingPolicy } from '../policy.ts';
 import { logEvent } from '../activity.ts';
 
@@ -155,29 +156,40 @@ export function registerShares(r: Router, authed: Wrap) {
   }));
 
   r.patch('/api/shares/:id', authed(async ({ req, res, params }, user) => {
-    const s = await ownShare(user, params.id);
     const b = await readJson(req);
-    if (s.type === 'link') {
+    const s = await ownShare(user, params.id);
+    const link = s.type === 'link';
+    const p = sharingPolicy();
+    const setsExpiry = link && 'expiresAt' in b;
+    const expires = setsExpiry ? parseExpiry(b.expiresAt, user.timezone) : null;
+    const setsPassword = link && 'password' in b;
+    if (link) {
       // The sharing rules apply to what this change sets (a label can still be changed on a link made before a rule).
-      const p = sharingPolicy();
       if (!p.publicLinks) throw new HttpError(403, 'Public links are turned off on this server');
       if (b.canEdit === true && !p.uploadLinks) throw new HttpError(403, 'Links that take uploads are turned off on this server');
-      if ('password' in b && !b.password && p.requirePassword) throw new HttpError(400, 'Links on this server need a password');
-      if ('expiresAt' in b) {
-        const expires = parseExpiry(b.expiresAt, user.timezone);
-        checkLinkRules({ hasPassword: true, expiresAt: expires, canEdit: false, isNew: false });
+      if (setsPassword && !b.password && p.requirePassword) throw new HttpError(400, 'Links on this server need a password');
+      if (setsExpiry) checkLinkRules({ hasPassword: true, expiresAt: expires, canEdit: false, isNew: false });
+    }
+    // Everything is checked, and the slow hash made, before the first change: a refused request changes nothing.
+    const hash = setsPassword && b.password ? await hashPassword(linkPassword(b.password)) : null;
+    // Same rule as when the share is created: a link to a single file is always read-only (nothing to upload into).
+    const canEdit = typeof b.canEdit === 'boolean' ? b.canEdit && (!link || !!(await F.getNode(s.node_id))?.is_dir) : null;
+    const ended = await tx(async (db) => {
+      const now = await one<Share>(`SELECT * FROM shares WHERE id = $1 FOR UPDATE`, [s.id], db);
+      if (!now) throw new HttpError(404, 'Share not found');
+      // Turning on uploads for a link made before the rule: it needs its password first (or in the same change).
+      if (link && canEdit && !now.can_edit && p.requirePassword && !(setsPassword ? hash : now.password_hash)) {
+        throw new HttpError(400, 'Links on this server need a password');
       }
-    }
-    if (typeof b.canEdit === 'boolean') {
-      // Same rule as when the share is created: a link to a single file is always read-only (nothing to upload into).
-      const allowed = s.type !== 'link' || !!(await F.getNode(s.node_id))?.is_dir;
-      await q(`UPDATE shares SET can_edit = $2 WHERE id = $1`, [s.id, b.canEdit && allowed]);
-    }
-    if ('expiresAt' in b && s.type === 'link') await q(`UPDATE shares SET expires_at = $2 WHERE id = $1`, [s.id, parseExpiry(b.expiresAt, user.timezone)]);
-    if (typeof b.label === 'string') await q(`UPDATE shares SET label = $2 WHERE id = $1`, [s.id, b.label.trim().slice(0, 100)]);
-    if ('password' in b && s.type === 'link') {
-      await q(`UPDATE shares SET password_hash = $2 WHERE id = $1`, [s.id, b.password ? await hashPassword(linkPassword(b.password)) : null]);
-    }
+      await q(
+        `UPDATE shares SET can_edit = COALESCE($2::boolean, can_edit), label = COALESCE($3::text, label),
+                           expires_at = CASE WHEN $4::boolean THEN $5::timestamptz ELSE expires_at END,
+                           password_hash = CASE WHEN $6::boolean THEN $7::text ELSE password_hash END WHERE id = $1`,
+        [s.id, canEdit, typeof b.label === 'string' ? b.label.trim().slice(0, 100) : null, setsExpiry, expires, setsPassword, hash], db);
+      // A new password: whoever only knew the old one is out, with the uploads they have open.
+      return hash ? endLinkUploads(s.id, db) : [];
+    });
+    await dropUploadFiles(ended);
     json(res, shareJson((await one<Share>(`${SHARE_ROW} WHERE s.id = $1`, [s.id]))!));
   }));
 
@@ -185,7 +197,7 @@ export function registerShares(r: Router, authed: Wrap) {
   r.delete('/api/shares/:id', authed(async ({ res, params }, user) => {
     const s = await one<Share>(`SELECT * FROM shares WHERE id = $1`, [numId(params.id)]);
     if (!s || (s.owner !== user.id && !(s.type === 'user' && s.share_with === user.id))) throw new HttpError(404, 'Share not found');
-    await q(`DELETE FROM shares WHERE id = $1`, [s.id]);
+    await deleteShare(s.id);
     noContent(res);
   }));
 
@@ -236,21 +248,22 @@ export function registerShares(r: Router, authed: Wrap) {
   const cookieName = (s: Share) => `cloudy_link_${s.id}`;
   const cookieValue = (s: Share) => sign(`${s.id}:${s.password_hash}`);
 
-  async function loadLink(token: string): Promise<Share> {
+  async function loadLink(token: string, db: Db = pool): Promise<Share> {
     // Administration → Sharing → Public links off: every link stops working until they are on again.
     if (!sharingPolicy().publicLinks) throw new HttpError(404, 'Links are turned off on this server');
     const s = await one<Share>(
       `SELECT * FROM shares WHERE token = $1 AND type = 'link' AND (expires_at IS NULL OR expires_at > now())
           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = shares.owner AND u.disabled)`,
       [token],
+      db,
     );
-    const node = s && (await F.getNode(s.node_id));
-    if (!s || !node || (await F.ancestors(node.id)).some((n) => n.deleted_at)) {
+    const node = s && (await F.getNode(s.node_id, db));
+    if (!s || !node || (await F.ancestors(node.id, db)).some((n) => n.deleted_at)) {
       // A link that only ran out says so, with the day (the visitor has its address, so this tells them nothing new);
       // anything else (deleted, wrong address, owner disabled) stays the same answer for all.
       const old = !s ? await one<{ expires_at: Date }>(
         `SELECT expires_at FROM shares WHERE token = $1 AND type = 'link' AND expires_at <= now()
-            AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = shares.owner AND u.disabled)`, [token]) : null;
+            AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = shares.owner AND u.disabled)`, [token], db) : null;
       throw new HttpError(404, 'This link does not exist or has expired', old ? { expired: true, expiredAt: old.expires_at } : undefined);
     }
     // Upload links off: the link still shows its files, it only takes nothing.
@@ -263,11 +276,11 @@ export function registerShares(r: Router, authed: Wrap) {
   }
 
   /** Loads the link, enforces its password, and scopes `nodeId` to the shared subtree. */
-  async function linkNode(req: IncomingMessage, token: string, nodeId: string) {
-    const s = await loadLink(token);
+  async function linkNode(req: IncomingMessage, token: string, nodeId: string, db: Db = pool) {
+    const s = await loadLink(token, db);
     if (!(await authorized(req, s))) throw new HttpError(401, 'Password required');
-    const node = await F.getNode(nodeId);
-    const chain = node ? await F.ancestors(node.id) : [];
+    const node = await F.getNode(nodeId, db);
+    const chain = node ? await F.ancestors(node.id, db) : [];
     const idx = chain.findIndex((n) => n.id === s.node_id);
     if (!node || idx < 0 || chain.some((n) => n.deleted_at)) throw new HttpError(404, 'Not found');
     return { s, node, crumbs: chain.slice(0, idx + 1).reverse().map((n) => ({ id: n.id, name: n.name })) };
@@ -319,16 +332,19 @@ export function registerShares(r: Router, authed: Wrap) {
   });
 
   r.post('/api/public/:token/nodes/:id/folders', async ({ req, res, params }) => {
+    const b = await readJson(req);
     const { s, node } = await linkNode(req, params.token, params.id);
     if (!s.can_edit) throw new HttpError(403, 'Read-only link');
-    const name = checkName((await readJson(req)).name);
+    const name = checkName(b.name);
     linkFolderBurst(s.id);
     // Taken before the folder is made (so parallel requests cannot all pass), given back if it is not made.
     if (!(await one(`UPDATE shares SET folders_made = folders_made + 1 WHERE id = $1 AND folders_made < $2 RETURNING id`, [s.id, LINK_FOLDERS]))) {
       throw new HttpError(429, 'This link cannot make more folders. Ask its owner for a new link.');
     }
     try {
-      const dir = await F.createDir(node, name);
+      const dir = await F.createDir(node, name, async (db) => {
+        if (!(await linkNode(req, params.token, params.id, db)).s.can_edit) throw new HttpError(403, 'Read-only link');
+      });
       json(res, publicNode(dir), 201);
     } catch (e) {
       await q(`UPDATE shares SET folders_made = folders_made - 1 WHERE id = $1 AND folders_made > 0`, [s.id]).catch(() => {});
@@ -340,6 +356,6 @@ export function registerShares(r: Router, authed: Wrap) {
     const b = await readJson(req);
     const { s, node } = await linkNode(req, params.token, String(b.parentId));
     if (!s.can_edit) throw new HttpError(403, 'Read-only link');
-    json(res, await startUpload(node, b.name, b.size, { shareId: s.id }), 201);
+    json(res, await startUpload(node, b.name, b.size, { shareId: s.id, passwordHash: s.password_hash }), 201);
   });
 }
