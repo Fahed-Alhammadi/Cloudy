@@ -1,0 +1,42 @@
+# One status for main to ask for: "CI passed" on the last commit of a pull request (scripts/ci-passed.sh). Every product
+# has its own workflow, which starts only when its files change, so none of them can be asked for by name.
+#   - when a pull request opens or gets a commit: a first answer. A change of only texts or the website is done here.
+#   - each time a product's workflow starts or ends for a pull request: the answer again.
+# Both events run this file and the script from main, never the pull request's own version, so a change cannot let itself in.
+name: CI passed
+
+on:
+  pull_request_target: # needed to write a status also for a fork; nothing of the pull request is checked out or run
+    branches: [main]
+  workflow_run:
+    workflows: [Server, Desktop, Android, iOS]
+    types: [requested, completed]
+
+permissions:
+  contents: read
+
+# One at a time for a commit; of several that wait only the newest is kept, and it sees everything before it.
+concurrency:
+  group: ci-passed-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+
+jobs:
+  status:
+    if: github.event_name == 'pull_request_target' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # which runs passed
+      statuses: write # the answer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      # GitHub starts the products' workflows at the same moment as this one: they must be there to be seen.
+      - if: github.event_name == 'pull_request_target'
+        run: sleep 30
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+        run: scripts/ci-passed.sh "$COMMIT"

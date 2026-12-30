@@ -8,6 +8,9 @@
 #       - a pull request run of WORKFLOW passed with exactly these files, or
 #       - this commit has a release tag like TAGS ("desktop-[0-9]*"): the run of the tag tests it.
 #       Always false for a tag, a pull request and a run by hand: a release tests everything itself.
+#   scripts/ci-proof.sh on-main
+#       Fails for a tag on a commit that main does not have: a release holds only what was merged. An older commit of
+#       main is fine. Asks nothing on a branch.
 # Tested by scripts/ci-proof-test.sh.
 set -euo pipefail
 
@@ -34,7 +37,15 @@ same_files() { # WORKFLOW TAGS
   esac
 }
 
+on_main() {
+  [ "$GITHUB_REF_TYPE" = tag ] || return 0
+  if git merge-base --is-ancestor HEAD refs/remotes/origin/main; then return 0; fi
+  echo "::error::main does not have this commit. Merge it first, then run this again: the tag stays where it is."
+  return 1
+}
+
 case "${1:-}" in
+  on-main) on_main ;;
   same-files)
     if same_files "$2" "$3"; then tested=true; else tested=false; fi
     echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"

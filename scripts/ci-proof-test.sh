@@ -83,5 +83,22 @@ GITHUB_EVENT_NAME=push
 commit server/a.ts >/dev/null
 same "nor for a commit after it" false
 
+# A release tag must stand on a commit that main has.
+on_main() { # NAME WANT
+  local got=yes
+  bash "$PROOF" on-main >"$WORK/log" 2>&1 || got=no
+  expect "$1" "$2" "$got"
+}
+GITHUB_REF_TYPE=tag
+on_main "not when main is not there to look at" no
+g update-ref refs/remotes/origin/main HEAD
+on_main "the newest commit of main" yes
+commit server/b.ts >/dev/null
+on_main "a commit main does not have" no
+g checkout -q HEAD~2
+on_main "an older commit of main" yes
+g checkout -q main
+GITHUB_REF_TYPE=branch on_main "a branch is not asked" yes
+
 [ "$failed" = 0 ] || { echo "ci-proof test failed" >&2; exit 1; }
 echo "ci-proof test passed"

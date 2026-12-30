@@ -29,6 +29,7 @@ on:
       - 'scripts/published.mjs'
       - '.github/workflows/server.yml'
       - 'scripts/ci-proof*.sh'
+      - 'scripts/ci-passed*.sh'
   pull_request:
     branches: [main]
     paths: *paths
@@ -59,8 +60,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh scripts/ci-passed.sh scripts/ci-passed-test.sh
       - run: scripts/ci-proof-test.sh
+      - run: scripts/ci-passed-test.sh
+      - name: A release holds only what is on main
+        run: scripts/ci-proof.sh on-main
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,14 +118,17 @@ jobs:
       - name: Passkey tests
         run: node tests/passkeys.mjs http://localhost:8080 admin ci-admin-password
       - name: End-to-end tests
+        if: github.ref_type != 'tag' # there job check does it with the image that is published
         run: |
           # The email tests run a fake SMTP server on this machine; the container reaches it via its network gateway.
           CLOUDY_TEST_SMTP_HOST=$(docker inspect cloudy -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
           export CLOUDY_TEST_SMTP_HOST
           python3 tests/e2e.py http://localhost:8080 admin ci-admin-password
       - name: Container smoke test (PUID, capabilities, restart, stop, old .env files)
+        if: github.ref_type != 'tag' # there job check does it with the image that is published
         run: tests/docker_smoke.sh cloudy:local
       - name: Update from the published version (the data survives)
+        if: github.ref_type != 'tag' # there job check does it with the image that is published
         run: tests/upgrade.sh ghcr.io/fahed-alhammadi/cloudy:latest cloudy:local
       - name: Logs on failure
         if: failure()

@@ -21,10 +21,10 @@
 #     the public version before, with its sign-in, folder and settings. On every change, not only for a release.
 #   - draft, publish, discard (tags only, scripts/github-release.sh): the GitHub release titled vX.Y.Z with every package,
 #     the updater signatures and latest.json. First as a draft, which installed apps do not see; public and Latest only
-#     when every check passed on exactly the files in the draft (SHA-256), and then looked at as users get it. Any
+#     when the audit and every check passed, these on exactly the files in the draft (SHA-256), and then looked at as users get it. Any
 #     failure deletes the draft. Installed apps on every system update from releases/latest/download/latest.json
 #     (tauri-plugin-updater), never through the GitHub API.
-# Release = push the tag desktop-X.Y.Z on a commit whose files have that version (scripts/version.py check); how it goes
+# Release = push the tag desktop-X.Y.Z on a commit of main (checked in job plan) whose files have that version (scripts/version.py check); how it goes
 # step by step: desktop/app/README.md.
 # Release secrets live in the `desktop-release` environment (only desktop-* tags may use it; no approval step, owner
 # decision 2026-11-20): UPDATE_SIGNING_KEY (Ed25519, PEM), and for the Mac job MACOS_CERTIFICATE_P12 (Developer ID
@@ -88,6 +88,8 @@ jobs:
           fetch-depth: 0 # the history and the tags
       - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
       - run: scripts/ci-proof-test.sh
+      - name: A release holds only what is on main
+        run: scripts/ci-proof.sh on-main
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1009,7 +1011,7 @@ jobs:
   # The same draft, made public only now, when its files are the checked ones; then a look at what users get.
   publish:
     name: Publish the checked files
-    needs: [draft, check-windows, check-linux, check-mac]
+    needs: [audit, draft, check-windows, check-linux, check-mac]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 20 # a stuck step ends here instead of holding a runner for six hours
@@ -1055,7 +1057,7 @@ jobs:
   # Something failed or was cancelled: no draft stays behind. A public release is never touched.
   discard:
     name: Delete the draft after a failure
-    needs: [core, windows, linux, mac, sign, check-windows, check-linux, check-mac, draft, publish]
+    needs: [audit, core, windows, linux, mac, sign, check-windows, check-linux, check-mac, draft, publish]
     if: always() && github.ref_type == 'tag' && needs.publish.result != 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours

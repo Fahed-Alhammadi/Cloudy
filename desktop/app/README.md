@@ -109,7 +109,7 @@ the rest, and nothing is public before its exact files were installed and opened
    the same with the public version before, installs the new one over it, and looks that the sign-in, the folder, the settings
    and the files are still there. On the Mac also the signature, notarization and stapling. What passed is written down
    with its SHA-256.
-4. **Publish.** When the files in the draft are exactly the checked ones, that draft becomes public and Latest. Nothing is
+4. **Publish.** When the dependency audit passed and the files in the draft are exactly the checked ones, that draft becomes public and Latest. Nothing is
    built or uploaded again.
 5. **Look.** `check-feed.mjs --public` reads `latest.json` where installed apps read it, downloads every file and checks it
    against the checked files and the public key in `tauri.conf.json`.
