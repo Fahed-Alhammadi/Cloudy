@@ -84,7 +84,8 @@ g init -q -b main .
 mkdir desktop
 change() { echo "$1" >"$2"; g add -A; g commit -qm "$1"; }
 change "first" desktop/a; g tag desktop-1.9.0
-change "a server thing" b; change "a desktop thing" desktop/a; g tag desktop-1.10.0
+change "a server thing" b; change "one that stayed a tag" desktop/a; g tag desktop-1.9.5 # its release failed: never public
+change "a desktop thing" desktop/a; g tag desktop-1.10.0
 
 packages=(Cloudy_1.10.0_x64-setup.exe Cloudy_1.10.0_amd64.deb Cloudy_1.10.0_arm64.deb Cloudy_1.10.0_amd64.AppImage
   Cloudy_1.10.0_aarch64.AppImage Cloudy-1.10.0-mac.dmg Cloudy-1.10.0-mac.app.tar.gz)
@@ -112,7 +113,7 @@ fresh
 expect "draft" ok "$(go draft)"
 expect "a draft is not public" "$DRAFT" "$(now)"
 expect "title" v1.10.0 "$(cat "$GH/2/title")"
-expect "notes: desktop commits since the tag before" "## What's changed|- a desktop thing ($(git log -1 --format=%h))||Since v1.9.0.|" "$(tr '\n' '|' <"$GH/2/notes")"
+expect "notes: desktop commits since the last public version" "## What's changed|- a desktop thing ($(git log -1 --format=%h))|- one that stayed a tag ($(git log -1 --format=%h desktop-1.9.5))||Since v1.9.0.|" "$(tr '\n' '|' <"$GH/2/notes")"
 expect "publish" ok "$(go publish)"
 expect "public and Latest" "$PUBLIC" "$(now)"
 expect "says it was now" published=now "$(cat "$GITHUB_OUTPUT")"

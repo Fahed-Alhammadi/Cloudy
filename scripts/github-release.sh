@@ -5,8 +5,8 @@
 #   ASSETS=DIR scripts/github-release.sh draft desktop-X.Y.Z
 #       Makes the draft vX.Y.Z on that tag with every file in ASSETS: the packages, their updater signatures and
 #       latest.json, which installed apps on every system read from releases/latest/download/. They do not see a draft.
-#       The notes list the commits that touched desktop/ since the previous desktop tag. A draft that is already there
-#       (an earlier try) is deleted and made again.
+#       The notes list the commits that touched desktop/ since the last public version (a tag whose
+#       release failed does not count). A draft that is already there (an earlier try) is deleted and made again.
 #   ASSETS=DIR CHECKED=DIR scripts/github-release.sh publish desktop-X.Y.Z
 #       Makes that same draft public and Latest, when its files are exactly those in ASSETS (SHA-256) and every package
 #       stands in the *.sha256 lists in CHECKED (written by desktop/app/scripts/check-package.mjs). Makes the draft
@@ -50,10 +50,12 @@ have_assets() { if [ -z "${ASSETS:-}" ] || [ -z "$(ls -A "$ASSETS" 2>/dev/null)"
 # "SHA-256  name" of every file in ASSETS.
 sums() { (cd "$ASSETS" && for f in *; do printf '%s  %s\n' "$(sha256sum <"$f" | cut -d' ' -f1)" "$f"; done) | LC_ALL=C sort -k2; }
 
-# "- text (commit)" of every commit that touched desktop/ since the highest desktop-X.Y.Z tag below this one.
+# "- text (commit)" of every commit that touched desktop/ since the highest public version below this one.
 notes() {
-  local prev
-  prev=$({ git tag -l 'desktop-*' | sed 's/^desktop-//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; echo "$version"; } |
+  local all prev
+  all=$(gh api --paginate "$api?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name') ||
+    fail "GitHub did not say which releases are public"
+  prev=$({ sed -n 's/^desktop-//p' <<<"$all" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; echo "$version"; } |
     sort -uV | grep -B1 -x -F "$version" | head -1)
   [ "$prev" != "$version" ] || prev=
   echo "## What's changed"
