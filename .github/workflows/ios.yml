@@ -97,7 +97,7 @@ jobs:
           ios/build.sh
       - name: Unit tests
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in l if d["name"].startswith("iPhone")))')
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in l if d["name"].startswith("iPhone") and "Duo" not in d["name"]))')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           SIMULATOR="id=$UDID" ios/build.sh test
       # The optimised build without the test steps is what users get; the tests above run the Debug build.
