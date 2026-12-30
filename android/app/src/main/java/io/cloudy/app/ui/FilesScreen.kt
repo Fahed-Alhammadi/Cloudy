@@ -25,15 +25,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,6 +48,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -68,8 +65,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CheckBox
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
@@ -87,7 +82,6 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -100,23 +94,19 @@ import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -135,6 +125,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -148,6 +140,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -169,6 +162,8 @@ import io.cloudy.app.data.NodeListing
 import io.cloudy.app.data.SafeName
 import io.cloudy.app.data.Transfer
 import io.cloudy.app.data.Transfers
+import io.cloudy.app.data.shownName
+import io.cloudy.app.ui.theme.CloudyTokens as T
 import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
@@ -256,7 +251,7 @@ class UploadItem(
 /** An [UploadItem] with its name and size looked up ([size] -1: unknown). */
 private class Prepared(val item: UploadItem, val name: String, val size: Long) {
     fun open(context: Context): java.io.InputStream = item.copy?.inputStream()
-        ?: context.contentResolver.openInputStream(item.uri) ?: throw IOException(context.getString(R.string.cannot_read, name))
+        ?: context.contentResolver.openInputStream(item.uri) ?: throw IOException(context.getString(R.string.cannot_read, shownName(name)))
 }
 
 private suspend fun prepare(context: Context, item: UploadItem): Prepared {
@@ -369,22 +364,25 @@ private suspend fun uploadOne(context: Context, parentId: Long, p: Prepared, sta
             if (Uploads.storedAlready(t, settle = true)) {
                 val cancelled = t.status == Transfer.Status.CANCELLED
                 t.done()
-                if (cancelled) toast(context, context.getString(R.string.already_uploaded, name))
+                if (cancelled) toast(context, context.getString(R.string.already_uploaded, shownName(name)))
                 return true
             }
-            if (t.status == Transfer.Status.PAUSED) {
+            if (t.left) keepCopy = true
+            else if (t.status == Transfer.Status.PAUSED) {
                 keepCopy = true
                 Uploads.paused(context, parentId, p.item, name)
             } else Uploads.discard(t)
             return false
         }
         // For want of a connection, or while the server still holds a piece sent before the app ended: what is there stays,
-        // and the next try goes on from it.
-        val again = Services.api.passes(e)
-        if (!again) Uploads.discard(t)
+        // and the next try goes on from it. The same when the server has just ended the sign-in.
         keepCopy = true
+        if (t.left) return false
+        val ended = Uploads.signInEnded(e)
+        val again = ended || Services.api.passes(e)
+        if (!again) Uploads.discard(t)
         Uploads.failed(context, parentId, p.item, name, e.message, again)
-        toast(context, "$name: ${e.message}")
+        if (!ended) toast(context, "${shownName(name)}: ${e.message}")
         return false
     } finally {
         job.complete()
@@ -437,7 +435,7 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
             if (r.node != null) { ok++; t.done() } else {
                 val why = r.error ?: "HTTP ${r.status}"
                 Uploads.failed(context, parentId, p.item, p.name, why)
-                toast(context, "${p.name}: $why")
+                toast(context, "${shownName(p.name)}: $why")
             }
             counted++
             state.remaining--
@@ -458,8 +456,8 @@ private suspend fun uploadBatch(context: Context, parentId: Long, files: List<Pr
 }
 
 /** Forgets what the screens kept of the account that signs out (Session.onSignOut, on the main thread). */
-fun forgetAccount() {
-    Uploads.signedOut()
+fun forgetAccount(byServer: Boolean) {
+    Uploads.signedOut(byServer)
     SharingWork.signedOut()
     forgetPhotos()
 }
@@ -470,13 +468,16 @@ fun forgetAccount() {
  * Transfers screen each file.
  */
 object Uploads {
-    val state = UploadState()
+    var state by mutableStateOf(UploadState())
+        private set
     /** Folder ids whose upload batch finished (their screens reload, also without live updates). */
     val finished = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 8)
     private val queue = kotlinx.coroutines.sync.Mutex()
     /** The notes on disk are written one after the other. */
     private val disk = Dispatchers.IO.limitedParallelism(1)
-    /** What an earlier run of the app left was taken up. */
+    /** Folders being listed and made now, by their notes. */
+    private val walking = HashSet<String>()
+    /** What an earlier run of the app or an ended sign-in left was taken up. */
     private var resumed = false
     private val resuming = kotlinx.coroutines.sync.Mutex()
     /** Uploads being prepared (their entries wait already). */
@@ -494,21 +495,30 @@ object Uploads {
 
     fun ticket(t: Transfer) = tickets[t.id] ?: 0
 
+    /** The server's own "not signed in": the upload is not at fault and goes on after the next sign-in. */
+    internal fun signInEnded(e: Exception) = e is ApiException && e.status == 401 && e.said
+
     /**
      * Signed out: every running, waiting and paused transfer stops, and the list starts empty for the next account.
      * Nothing is asked of the server any more (the token is gone); it drops unfinished uploads a day later.
+     * [byServer]: the user did not ask for it, so the notes and copies stay, and [resume] goes on with them once the
+     * same account is signed in again.
      */
-    fun signedOut() {
-        sessions.clear(); lastSent.clear(); tickets.clear(); unsure.clear()
+    fun signedOut(byServer: Boolean) {
+        if (byServer) for (t in Transfers.all) if (t.upload && t.status != Transfer.Status.DONE && t.status != Transfer.Status.CANCELLED) {
+            t.left = true; t.kept = null; t.onOver = null; t.onForget = null
+        }
+        sessions.clear(); lastSent.clear(); tickets.clear(); unsure.clear(); walking.clear()
+        resumed = false
         for (t in Transfers.all.toList()) {
             if (!t.ended) { t.end(Transfer.Status.CANCELLED); t.job?.cancel() }
             Transfers.forget(t)
         }
         Transfers.all.clear()
-        state.name = null
+        state = UploadState() // what still winds down counts on its own
         val app = Services.app
         io.cloudy.app.work.Jobs.stopUploads(app)
-        Services.appScope.launch(disk) { Services.kept.clear().forEach { release(app, it) } }
+        if (!byServer) Services.appScope.launch(disk) { Services.kept.clear().forEach { release(app, it) } }
     }
 
     // ---- kept on disk, so that an upload survives the end of the app
@@ -527,6 +537,7 @@ object Uploads {
     }
 
     private fun attach(t: Transfer, id: String) {
+        if (t.left) return // its note stays, this run of it is over
         t.kept = id
         t.onOver = { over(t) }
     }
@@ -540,18 +551,22 @@ object Uploads {
         app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }.isSuccess
 
-    private fun newNote(parentId: Long, t: Transfer, uri: Uri, name: String?) = Services.session.user.value?.let {
-        KeptUpload(server = Services.session.server, user = it.id, parentId = parentId, folder = t.folder, uri = uri.toString(), name = name)
+    /** Whose uploads: taken when they are started, the sign-in may end while they are prepared. */
+    private class Account(val server: String, val user: String)
+    private fun account() = Services.session.user.value?.let { Account(Services.session.server, it.id) }
+
+    private fun newNote(account: Account?, parentId: Long, t: Transfer, uri: Uri, name: String?) = account?.let {
+        KeptUpload(server = it.server, user = it.user, parentId = parentId, folder = t.folder, uri = uri.toString(), name = name)
     }
 
     /**
      * Notes a picked file before anything is sent. The picker's own permission to read it ends with the app: a lasting one
      * is asked for, and where there is none (a scan, too many files) the content is copied.
      */
-    private fun keep(app: Context, parentId: Long, uri: Uri, name: String?, t: Transfer, lasting: Boolean): UploadItem {
+    private fun keep(app: Context, account: Account?, parentId: Long, uri: Uri, name: String?, t: Transfer, lasting: Boolean): UploadItem {
         val plain = UploadItem(uri, name, transfer = t)
-        val note = newNote(parentId, t, uri, name) ?: return plain
-        if (t.status == Transfer.Status.CANCELLED) return plain
+        val note = newNote(account, parentId, t, uri, name) ?: return plain
+        if (stopped(t)) return plain
         return runCatching {
             if (lasting && mayReadLater(app, uri)) {
                 attach(t, Services.kept.save(note.copy(grant = uri.toString())).id)
@@ -568,6 +583,9 @@ object Uploads {
         }.getOrDefault(plain)
     }
 
+    /** Cancelled, or gone with the account that signed out; not one that only waits for the next sign-in. */
+    private fun stopped(t: Transfer) = t.status == Transfer.Status.CANCELLED && !t.left
+
     /** These go together in one request: its answer can get lost with the app. */
     internal suspend fun batched(files: List<Pair<Transfer, Long>>) = withContext(disk) {
         val now = System.currentTimeMillis()
@@ -575,8 +593,9 @@ object Uploads {
     }
 
     /**
-     * Goes on with the uploads that were not through when the app ended: paused ones stay paused, those that failed for a
-     * reason of their own are listed with it. Runs once, before any new upload is noted. Main thread.
+     * Goes on with the uploads that were not through when the app or the sign-in ended: paused ones stay paused, those
+     * that failed for a reason of their own are listed with it. What another account left goes. Runs once per sign-in,
+     * before any new upload is noted. Main thread.
      */
     suspend fun resume(context: Context) = resuming.withLock {
         if (resumed) return@withLock
@@ -585,15 +604,16 @@ object Uploads {
         val server = Services.session.server
         val generation = Services.session.generation
         resumed = true
-        val found = withContext(disk) {
-            val all = Services.kept.load()
-            val trees = all.filter { it.tree }.mapNotNull { it.grant }.toSet()
-            // Another account's. And files of a folder that was still being listed: its listing starts again.
-            val (mine, gone) = all.partition { it.server == server && it.user == user && (it.tree || it.grant == null || it.grant !in trees) }
+        val notes = withContext(disk) {
+            val (mine, gone) = Services.kept.of(server, user)
             gone.forEach { e -> Services.kept.drop(e.id)?.let { release(app, it) } }
             mine
         }
-        if (found.isEmpty() || generation != Services.session.generation) return@withLock
+        if (generation != Services.session.generation) return@withLock
+        // Asked again (see [leftOver]): not those already under way.
+        val live = Transfers.all.mapNotNullTo(HashSet()) { it.kept } + walking
+        val found = notes.filter { it.id !in live }
+        if (found.isEmpty()) return@withLock
         found.filter { it.tree }.forEach { folder(app, it.parentId, Uri.parse(it.uri), it, later = true) }
         val files = found.filter { !it.tree }
         val transfers = Transfers.addAll(files.map { Transfer(upload = true, it.name ?: it.shown ?: Uri.parse(it.uri).lastPathSegment?.substringAfterLast('/') ?: "file", null, it.folder) })
@@ -603,7 +623,8 @@ object Uploads {
             t.size = e.size
             e.session?.let { sessions[t.id] = it }
             if (e.batch > 0) unsure[t.id] = e.batch
-            if (e.last) lastSent += t.id
+            // So long ago that the server may have dropped it unstored: the folder tells.
+            if (e.last) e.unsureSince(System.currentTimeMillis())?.let { unsure[t.id] = it } ?: run { lastSent += t.id }
             val item = UploadItem(Uri.parse(e.uri), e.name, e.copy?.let { File(it) }, t, 0, e.session)
             when {
                 e.paused -> { t.status = Transfer.Status.PAUSED; paused(app, e.parentId, item, t.name); null }
@@ -619,7 +640,14 @@ object Uploads {
         }
     }
 
-    /** Sent in one request with others when the app ended, and when: their answer never came. */
+    /** Files whose notes were only written after the sign-in had ended: if somebody is signed in again, they go on now. */
+    private suspend fun leftOver(app: Context, transfers: List<Transfer>) {
+        if (transfers.none { it.left }) return
+        resumed = false
+        resume(app)
+    }
+
+    /** Sent when the app or the sign-in ended (together with others, or long ago), and when: their answer never came. */
     private val unsure = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     /** The folder tells which of the [unsure] ones arrived. Without a connection they wait: sent again they would be there twice. */
@@ -634,8 +662,8 @@ object Uploads {
                 Services.api.landed(files, started)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                val again = Services.api.passes(e)
-                group.forEach { failed(app, parentId, it, it.transfer.name, e.message, again) }
+                val again = signInEnded(e) || Services.api.passes(e)
+                group.forEach { if (!it.transfer.left) failed(app, parentId, it, it.transfer.name, e.message, again) }
                 continue
             }
             group.forEachIndexed { i, item ->
@@ -656,7 +684,7 @@ object Uploads {
     /** Called on a background thread: written down before the chunk goes, or a resumed upload would be stored twice. */
     internal fun lastChunk(t: Transfer) {
         lastSent += t.id
-        t.kept?.let { id -> runCatching { Services.kept.update(id) { it.copy(session = sessions[t.id], last = true, batch = 0) } } }
+        t.kept?.let { id -> runCatching { Services.kept.update(id) { it.copy(session = sessions[t.id], last = true, lastAt = System.currentTimeMillis(), batch = 0) } } }
     }
 
     /**
@@ -716,7 +744,7 @@ object Uploads {
             forgetCopy(item)
             Services.appScope.launch {
                 // Paused just as its last chunk arrived: it is on the server already, and stays there.
-                if (storedAlready(t)) { t.done(); toast(app, app.getString(R.string.already_uploaded, name)) } else discard(t)
+                if (storedAlready(t)) { t.done(); toast(app, app.getString(R.string.already_uploaded, shownName(name))) } else discard(t)
             }
         }
         t.onForget = { forgetCopy(item) }
@@ -760,14 +788,16 @@ object Uploads {
         transfers.forEach { t -> t.cancel = { t.end(Transfer.Status.CANCELLED) } } // until they are noted
         state.remaining += uris.size
         preparing++
+        val account = account()
         Services.appScope.launch {
             val items = try {
                 resume(app)
                 withContext(Dispatchers.IO) {
                     val free = 480 - app.contentResolver.persistedUriPermissions.size
-                    uris.mapIndexed { i, uri -> keep(app, parentId, uri, names[i], transfers[i], lasting = i < free) }
+                    uris.mapIndexed { i, uri -> keep(app, account, parentId, uri, names[i], transfers[i], lasting = i < free) }
                 }
             } finally { preparing-- }
+            if (transfers.any { it.left }) return@launch leftOver(app, transfers)
             for (item in items) if (item.transfer.status == Transfer.Status.CANCELLED) forgetCopy(item) else waiting(app, parentId, item)
             io.cloudy.app.work.Jobs.uploads(app)
             // Their real names and sizes for the Transfers screen at once (the upload looks them up again when it gets to them).
@@ -791,11 +821,13 @@ object Uploads {
         transfers.forEach { t -> t.cancel = { t.end(Transfer.Status.CANCELLED) } } // until the copies are made
         state.remaining += uris.size
         preparing++
+        val account = account()
         Services.appScope.launch {
             val items = try {
                 resume(app)
-                withContext(Dispatchers.IO) { copyShared(app, parentId, uris, transfers) }
+                withContext(Dispatchers.IO) { copyShared(app, account, parentId, uris, transfers) }
             } finally { preparing-- }
+            if (transfers.any { it.left }) return@launch leftOver(app, transfers)
             for (item in items) {
                 if (item.transfer.status == Transfer.Status.CANCELLED) forgetCopy(item) else waiting(app, parentId, item)
             }
@@ -832,12 +864,14 @@ object Uploads {
      */
     private fun folder(app: Context, parentId: Long, tree: Uri, note: KeptUpload?, later: Boolean = false) {
         preparing++
+        val account = account()
+        note?.let { walking += it.id }
         io.cloudy.app.work.Jobs.uploads(app)
         // Kept until its files have notes of their own; not after a failure the user is told about.
         suspend fun noted() { if (note != null) withContext(disk) { Services.kept.drop(note.id)?.let { release(app, it) } } }
         var ready = false
+        val generation = Services.session.generation
         Services.appScope.launch {
-            val generation = Services.session.generation
             val walked = try {
                 withContext(Dispatchers.IO) { walkTree(app, tree) }
             } catch (e: Exception) {
@@ -845,7 +879,7 @@ object Uploads {
                 noted()
                 toast(app, app.getString(R.string.cannot_read, e.message ?: "")); return@launch
             }
-            toast(app, app.getString(R.string.upload_folder_started, walked.folders.first().name))
+            toast(app, app.getString(R.string.upload_folder_started, shownName(walked.folders.first().name)))
             // Folder on this phone (document id) → folder on the server.
             val made = HashMap<String, FileNode>()
             try {
@@ -859,14 +893,14 @@ object Uploads {
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                if (later && Services.api.passes(e)) return@launch
+                if (signInEnded(e) || (later && Services.api.passes(e))) return@launch // the note stays
                 noted()
                 if (made.isNotEmpty()) finished.tryEmit(parentId)
                 toast(app, e.message ?: app.getString(R.string.failed)); return@launch
             }
             val top = made.getValue(walked.folders.first().docId)
             finished.tryEmit(parentId)
-            if (walked.files.isEmpty()) { noted(); toast(app, app.getString(R.string.upload_folder_done, top.name)); return@launch }
+            if (walked.files.isEmpty()) { noted(); toast(app, app.getString(R.string.upload_folder_done, shownName(top.name))); return@launch }
             val groups = walked.files.groupBy { it.folder }.map { (folder, files) ->
                 val node = made.getValue(folder)
                 val transfers = Transfers.addAll(files.map { Transfer(upload = true, it.name, null, node.name) })
@@ -878,11 +912,13 @@ object Uploads {
             withContext(disk) {
                 if (note != null) for ((folderId, items) in groups) for (item in items) runCatching {
                     val t = item.transfer
-                    if (t.status != Transfer.Status.CANCELLED) newNote(folderId, t, item.uri, item.name)
+                    if (!stopped(t)) newNote(account, folderId, t, item.uri, item.name)
                         ?.let { attach(t, Services.kept.save(it.copy(size = t.size, grant = note.grant)).id) }
                 }
             }
             noted()
+            val transfers = groups.flatMap { (_, items) -> items.map { it.transfer } }
+            if (transfers.any { it.left }) return@launch leftOver(app, transfers)
             val total = walked.files.size
             state.remaining += total
             ready = true
@@ -897,7 +933,7 @@ object Uploads {
             }
             if (generation != Services.session.generation) return@launch
             toast(app, app.getString(R.string.uploaded_n_of_m, n, total))
-        }.invokeOnCompletion { Services.appScope.launch { if (!ready) preparing-- } }
+        }.invokeOnCompletion { Services.appScope.launch { if (!ready) preparing--; if (generation == Services.session.generation) note?.let { walking -= it.id } } }
     }
 
     /** The folder an earlier run of the app made for this upload; null when it was deleted since. */
@@ -956,11 +992,11 @@ object Uploads {
         return f.takeIf { it.canonicalPath.startsWith(incoming) && it.isFile }
     }
 
-    private fun copyShared(app: Context, parentId: Long, uris: List<Uri>, transfers: List<Transfer>): List<UploadItem> {
+    private fun copyShared(app: Context, account: Account?, parentId: Long, uris: List<Uri>, transfers: List<Transfer>): List<UploadItem> {
         val dir = Services.kept.copies.apply { mkdirs() }
         val out = ArrayList<UploadItem>()
         fun noted(uri: Uri, name: String?, copy: File, t: Transfer) {
-            val note = newNote(parentId, t, uri, name ?: t.name) ?: return
+            val note = newNote(account, parentId, t, uri, name ?: t.name) ?: return
             runCatching { attach(t, Services.kept.save(note.copy(copy = copy.path)).id) }
         }
         // A group at a time is opened first and copied after: an open file stays readable when the permission ends,
@@ -976,7 +1012,7 @@ object Uploads {
                 // Copied when it was shared (MainActivity.keepCopies): moved into this upload's folder, not copied again.
                 keptCopy(app, uri)?.let { kept ->
                     val copy = File(dir, java.util.UUID.randomUUID().toString())
-                    val ok = t.status != Transfer.Status.CANCELLED && kept.renameTo(copy)
+                    val ok = !stopped(t) && kept.renameTo(copy)
                     if (name != null) t.name = name
                     if (ok) noted(uri, name, copy, t)
                     out += UploadItem(uri, name, copy.takeIf { ok }, t)
@@ -986,7 +1022,7 @@ object Uploads {
                 // The banner already names what is being prepared, unless it is busy showing another batch.
                 if (name != null && !queue.isLocked) { state.name = name; state.progress = 0f }
                 val copy = File(dir, java.util.UUID.randomUUID().toString())
-                val ok = t.status != Transfer.Status.CANCELLED && input != null && runCatching { input.use { i -> copy.outputStream().use { i.copyTo(it) } } }.isSuccess
+                val ok = !stopped(t) && input != null && runCatching { input.use { i -> copy.outputStream().use { i.copyTo(it) } } }.isSuccess
                 if (!ok) { copy.delete(); runCatching { input?.close() } } else noted(uri, name, copy, t)
                 // No copy (unreadable, or no room for it): the upload tries the original and says what is wrong.
                 out += UploadItem(uri, name, copy.takeIf { ok }, t)
@@ -1055,7 +1091,7 @@ internal suspend fun localCopy(context: Context, listed: FileNode): Uri {
     val offline = withContext(Dispatchers.IO) { Services.offline.localFile(node) }
     val file = offline ?: File(context.cacheDir, "open/${node.id}-${SafeName.etag(node.etag)}/${SafeName.segment(node.name)}").also {
         if (!withContext(Dispatchers.IO) { it.exists() }) {
-            if (node.size > 5_000_000) toast(context, context.getString(R.string.downloading_name, node.name))
+            if (node.size > 5_000_000) toast(context, context.getString(R.string.downloading_name, shownName(node.name)))
             withContext(Dispatchers.IO) {
                 it.parentFile?.parentFile?.listFiles()?.filter { d -> d.name.startsWith("${node.id}-") }?.forEach { d -> d.deleteRecursively() }
             }
@@ -1072,7 +1108,7 @@ suspend fun sendToApp(context: Context, node: FileNode) {
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         .apply { clipData = ClipData.newRawUri(node.name, uri) } // grants read access to the chosen app
-    context.startActivity(Intent.createChooser(intent, context.getString(R.string.send_name, node.name)))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.send_name, shownName(node.name))))
 }
 
 /** Downloads (or reuses the offline copy) and opens a file in another app. */
@@ -1121,15 +1157,17 @@ fun AddButton(folderId: Long, folderName: String, nav: NavController, visible: B
     val lift by animateDpAsState(if (Snacks.host.currentSnackbarData != null) 64.dp else 0.dp, label = "fab lift")
     AnimatedVisibility(visible, Modifier.padding(bottom = lift), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
         // The brand blue with white on it, in both themes: the tonal default was a pale button in light mode.
-        FloatingActionButton(onClick = { menuOpen = true }, modifier = Modifier.sideInsets(), shape = RoundedCornerShape(16.dp),
-            containerColor = cloudy.primaryFill, contentColor = androidx.compose.ui.graphics.Color.White) {
+        val shape = RoundedCornerShape(18.dp)
+        FloatingActionButton(onClick = { menuOpen = true }, modifier = Modifier.shadow(8.dp, shape).background(PrimaryBrush, shape), shape = shape,
+            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+            containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = androidx.compose.ui.graphics.Color.White) {
             Icon(Icons.Filled.Add, stringResource(R.string.add))
         }
     }
     // What can be added here (board 08). The pickers are Android's own: neither asks for a permission.
     if (menuOpen) ModalBottomSheet(onDismissRequest = { menuOpen = false }, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Text(stringResource(R.string.add_to, folderName), Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp).semantics { heading() },
+            Text(stringResource(R.string.add_to, shownName(folderName)), Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             CreateAction(stringResource(R.string.new_folder), null, Icons.Outlined.CreateNewFolder) { menuOpen = false; newFolder = true }
             CreateAction(stringResource(R.string.upload_files), stringResource(R.string.upload_files_detail), Icons.Outlined.FileUpload) {
@@ -1190,12 +1228,11 @@ fun UploadBanner() {
         val lastName = last[0] as String
         // A new file starts its bar at zero (keyed by name) instead of sweeping back from the last one's end.
         val progress by androidx.compose.runtime.key(lastName) { animateFloatAsState(uploads.progress, label = "upload") }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)).padding(horizontal = 14.dp, vertical = 10.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).panel(radius = 18.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.UploadFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                Text(stringResource(R.string.uploading_name, lastName, last[1] as Int), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.uploading_name, shownName(lastName), last[1] as Int), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(2.dp)), drawStopIndicator = {}, gapSize = 0.dp)
             }
         }
@@ -1208,6 +1245,7 @@ fun SharedUploadRow(sharedUris: MutableState<List<Uri>>, folderId: Long) {
     val context = LocalContext.current
     if (sharedUris.value.isEmpty()) return
     ListItem(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).panel(radius = 18.dp), colors = settingsRowColors(),
         headlineContent = { Text(stringResource(R.string.upload_shared_here, sharedUris.value.size)) },
         leadingContent = { Icon(Icons.Outlined.UploadFile, null) },
         trailingContent = {
@@ -1259,11 +1297,12 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
             offlineMode = false
             noConnection = false
             error = null
-            withContext(Dispatchers.IO) { if (Services.offline.hasCachedListing(folderId)) Services.offline.cacheListing(l) }
+            withContext(Dispatchers.IO) { runCatching { Services.offline.cacheListing(l) } }
         } catch (e: ApiException) {
             // 502, 503 and 504 come from a reverse proxy while the server behind it restarts or is down: the server
             // can't be reached, the same as without a network. They used to show an error instead of the offline copy.
-            if (e.status in 502..504) unreachable(e.message)
+            // So is an answer that is not Cloudy's own (a Wi-Fi's sign-in page): it says nothing about this folder.
+            if (e.unreached) unreachable(e.message)
             else {
                 error = e.message
                 if (e.status == 404) listing = null // deleted (or unshared) meanwhile: say so instead of the old contents
@@ -1282,10 +1321,10 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
     val known = listing?.node ?: ListCache.node(folderId)
     // The Files tab keeps its title also before anything has loaded (first start without a connection).
     val isRoot = folderId == Services.session.user.value?.rootId
-    val title = known?.let { n -> if (n.parentId == null) stringResource(R.string.tab_files) else n.name } ?: if (isRoot) stringResource(R.string.tab_files) else ""
+    val title = known?.let { n -> if (n.parentId == null) stringResource(R.string.tab_files) else shownName(n.name) } ?: if (isRoot) stringResource(R.string.tab_files) else ""
     val selection = remember { SelectionHost() }
     val refresh: () -> Unit = { scope.launch { refreshing = true; load(); refreshing = false } }
-    Scaffold(
+    GlassScaffold(
         topBar = {
             Column {
                 val actions: @Composable RowScope.() -> Unit = {
@@ -1313,8 +1352,8 @@ fun FolderScreen(nav: NavController, folderId: Long, sharedUris: MutableState<Li
             // The server can't be reached: say what is shown instead (board "offline").
             if (offlineMode) OfflineBanner(stringResource(R.string.offline_banner_saved), onRetry = reload)
             else if (error != null && listing != null) OfflineBanner(stringResource(R.string.offline_banner_stale), onRetry = reload)
-            if (listing?.perm == "read") Text(stringResource(R.string.read_only_folder), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
+            if (listing?.perm == "read") Text(stringResource(R.string.read_only_folder), Modifier.padding(horizontal = 22.dp, vertical = 4.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
             UploadBanner()
             if (canEdit) SharedUploadRow(sharedUris, folderId)
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = refresh) {
@@ -1349,7 +1388,7 @@ private fun FolderMenu(onSelectAll: (() -> Unit)?, onRefresh: () -> Unit, onTran
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.folder_menu)) }
-        DropdownMenu(open, { open = false }) {
+        GlassMenu(open, { open = false }) {
             DropdownMenuItem({ Text(stringResource(R.string.select_all)) }, leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
                 enabled = onSelectAll != null, onClick = { open = false; onSelectAll?.invoke() })
             DropdownMenuItem({ Text(stringResource(R.string.refresh)) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
@@ -1473,21 +1512,19 @@ fun NodeList(
     }
 
     @Composable
-    fun LazyItemScope.FileRow(node: FileNode) {
+    fun LazyItemScope.FileRow(node: FileNode, first: Boolean, last: Boolean) {
         val isSelected = node.id in selectedSet
-        val rowColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background, label = "row")
-        ListItem(
-            modifier = Modifier.animateItem().combinedClickable(onClick = { open(node) }, onLongClick = { longPress(node) }),
-            colors = ListItemDefaults.colors(containerColor = rowColor),
-            leadingContent = { FileLead(node) },
+        val rowColor by animateColorAsState(if (isSelected) glass.selected else glass.selected.copy(alpha = 0f), label = "row")
+        PanelRow(
+            modifier = Modifier.animateItem().panel(first, last).drawBehind { if (rowColor.alpha > 0f) drawRect(rowColor) }.combinedClickable(onClick = { open(node) }, onLongClick = { longPress(node) }),
+            leading = { FileLead(node) },
             // Everything in "Shared with you" is shared: no mark there (the owner says it). A ticked row's name is blue.
-            headlineContent = { NameWithBadges(node, sharedMark = subtitlePerson == null, color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Unspecified) },
-            supportingContent = {
+            title = { NameWithBadges(node, sharedMark = subtitlePerson == null, color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Unspecified) },
+            detail = {
                 val text = subtitle(node) ?: rowDetails(context, node)
                 val person = subtitlePerson?.invoke(node)
                 if (person == null) Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // One Text with the picture inside it: ListItem counts the lines of the text under the name, and a Row
-                // with the picture's own initials in it made every row three lines tall.
+                // One Text with the picture inside it, so a long name is cut like any other line.
                 else Text(buildAnnotatedString { appendInlineContent("person", "\u200B"); append(" "); append(text) },
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     inlineContent = mapOf("person" to InlineTextContent(Placeholder(18.sp, 18.sp, PlaceholderVerticalAlign.TextCenter)) {
@@ -1495,10 +1532,10 @@ fun NodeList(
                     }))
             },
             // While selecting, a checkbox at the end takes the place of ⋮ (the same 48 dp, so nothing shifts).
-            trailingContent = {
+            trailing = {
                 Crossfade(selecting, label = "menu or checkbox") { on ->
                     if (on) Checkbox(isSelected, onCheckedChange = { toggle(node) })
-                    else IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    else IconButton(onClick = { sheetFor = node }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, shownName(node.name)), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             },
         )
@@ -1507,12 +1544,13 @@ fun NodeList(
     Box(Modifier.fillMaxSize()) {
         if (shown.isEmpty()) empty()
         // Switching between list and grid cross-fades; rows glide to their new place when files come, go or are re-sorted.
-        else AnimatedContent(grid, transitionSpec = { (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.98f)) togetherWith fadeOut(tween(90)) },
+        else AnimatedContent(grid, transitionSpec = { (fadeIn(tween(220, delayMillis = 90)) + scaleIn(tween(220, delayMillis = 90), initialScale = 0.98f)) togetherWith fadeOut(tween(90)) },
             label = "list or grid") { asGrid ->
         if (asGrid) NodeGrid(shown, onOpen = open, onActions = { longPress(it) }, selected = if (selecting) selectedSet else null)
         // Room at the end so the last row's ⋮ is never stuck under the + button or the selection bar.
-        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-            items(shown, key = { it.id }, contentType = { "file" }) { node -> FileRow(node) }
+        // One panel made of its rows (see [panel]): it stays a lazy list, however long.
+        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp + LocalEndSpace.current)) {
+            itemsIndexed(shown, key = { _, it -> it.id }, contentType = { _, _ -> "file" }) { i, node -> FileRow(node, i == 0, i == shown.lastIndex) }
         }
         }
     }
@@ -1554,7 +1592,7 @@ fun PlayMark(modifier: Modifier = Modifier, size: Dp = 24.dp) =
 /** The name, then small marks for a favourite, a shared item and one kept offline (each spoken by TalkBack). */
 @Composable
 fun NameWithBadges(node: FileNode, sharedMark: Boolean = true, color: Color = Color.Unspecified) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Text(node.name, Modifier.weight(1f, fill = false), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+    Text(shownName(node.name), Modifier.weight(1f, fill = false), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
     val mark = Modifier.padding(start = 6.dp).size(16.dp)
     if (node.favorite) Icon(Icons.Filled.Star, stringResource(R.string.favorite), mark, tint = FavoriteColor)
     if (sharedMark && node.shared) Icon(Icons.Outlined.People, stringResource(R.string.shared), mark, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1690,7 +1728,7 @@ fun NodeActions(
 
     when (dialog) {
         "rename" -> TextPrompt(stringResource(R.string.rename), node.name, confirm = stringResource(R.string.rename), keepExtension = !node.isDir, onDismiss = onClose) { name -> act { Services.api.rename(node.id, name) } }
-        "move" -> FolderPicker(stringResource(R.string.move_copy_title, node.name), setOf(node.id), onDismiss = onClose) { dest, copy -> act { if (copy) Services.api.copy(node.id, dest) else Services.api.move(node.id, dest) } }
+        "move" -> FolderPicker(stringResource(R.string.move_copy_title, shownName(node.name)), setOf(node.id), onDismiss = onClose) { dest, copy -> act { if (copy) Services.api.copy(node.id, dest) else Services.api.move(node.id, dest) } }
         "share" -> SharingSheet(node) { act {} } // reloads: the row's "shared" mark may have changed
         "details" -> DetailsDialog(node, onClose)
         // The file's link to the clipboard: the one it has, else a new one when this server's rules allow a link
@@ -1722,13 +1760,13 @@ fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPic
         text = {
             Column {
                 val files = stringResource(R.string.tab_files)
-                Text(listing?.breadcrumb?.joinToString(" / ") { it.name.ifEmpty { files } } ?: "…", style = MaterialTheme.typography.labelLarge)
+                Text(listing?.breadcrumb?.joinToString(" / ") { shownName(it.name).ifEmpty { files } } ?: "…", style = MaterialTheme.typography.labelLarge)
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     listing?.node?.parentId?.let { parent ->
-                        item { ListItem(modifier = Modifier.clickable { current = parent }, headlineContent = { Text("..") }, leadingContent = { Icon(Icons.Outlined.Folder, null) }) }
+                        item { ListItem(modifier = Modifier.clickable { current = parent }, colors = settingsRowColors(), headlineContent = { Text("..") }, leadingContent = { Icon(Icons.Outlined.Folder, null) }) }
                     }
                     items(listing?.children.orEmpty().filter { it.isDir && it.id !in exclude }, key = { it.id }) { d ->
-                        ListItem(modifier = Modifier.clickable { current = d.id }, headlineContent = { Text(d.name) }, leadingContent = { FileIcon(d, Modifier.size(24.dp)) })
+                        ListItem(modifier = Modifier.clickable { current = d.id }, colors = settingsRowColors(), headlineContent = { Text(shownName(d.name)) }, leadingContent = { FileIcon(d, Modifier.size(24.dp)) })
                     }
                 }
             }
@@ -1749,7 +1787,7 @@ fun FolderPicker(title: String, exclude: Set<Long>, onDismiss: () -> Unit, onPic
 @Composable
 fun FavoritesScreen(nav: NavController) {
     val selection = remember { SelectionHost() }
-    Scaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.tab_favorites), nav) }) { pad ->
+    GlassScaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.tab_favorites), nav) }) { pad ->
         NodeListContent(nav, "favorites", Modifier.padding(pad), selection)
     }
 }
@@ -1762,11 +1800,11 @@ fun RecentScreen(nav: NavController) {
     val me by Services.session.user.collectAsStateWithLifecycle()
     var asking by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    Scaffold(topBar = {
+    GlassScaffold(topBar = {
         selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.recent), nav) {
             if (me?.recentRemove == true) Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
-                DropdownMenu(menu, { menu = false }) {
+                GlassMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(stringResource(R.string.clear_recent)) }, leadingIcon = { Icon(Icons.Outlined.HistoryToggleOff, null) },
                         onClick = { menu = false; asking = true })
                 }
@@ -1822,16 +1860,15 @@ fun OfflineScreen(nav: NavController) {
     val connection by Connection.state.collectAsStateWithLifecycle()
     val count by produceState<Int?>(null, OfflineNow.runs) { Services.offline.ready(); value = Services.offline.pinned.size }
     val bytes by produceState<Long?>(null, OfflineNow.runs) { value = withContext(Dispatchers.IO) { Services.offline.usedBytes() } }
-    Scaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.available_offline), nav) }) { pad ->
+    GlassScaffold(topBar = { selection.actions?.let { SelectionTopBar(it) } ?: BackTopBar(stringResource(R.string.available_offline), nav) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (connection == Connection.State.OFFLINE) OfflineBanner(stringResource(R.string.offline_banner_files))
             val n = count
             if (n != null && n > 0) {
                 val colors = MaterialTheme.colorScheme
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp)).background(colors.surfaceContainer).padding(16.dp),
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().panel().padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    ColorTile(Icons.Outlined.DownloadForOffline, Color(0xFF0D9488))
+                    ColorTile(Icons.Outlined.DownloadForOffline, T.tileOffline, 36.dp)
                     Column(Modifier.padding(start = 14.dp, end = 8.dp).weight(1f).semantics(mergeDescendants = true) { }) {
                         Text(pluralStringResource(R.plurals.offline_n_items, n, n), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.offline_summary, formatSize(bytes ?: 0)), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -1925,9 +1962,9 @@ fun NodeListContent(nav: NavController, kind: String, modifier: Modifier = Modif
             list.isEmpty() -> empty()
             else -> NodeList(list, nav, canModify = { it.owner == me?.id }, reload = { scope.launch { load() } }, scope = scope, unstarLeaves = kind == "favorites", fromRecent = kind == "recent", empty = empty, host = host, subtitle = { n ->
                 when (kind) {
-                    "shared-in" -> listOfNotNull(n.ownerName ?: n.owner, if (n.isDir) null else formatSize(n.size),
+                    "shared-in" -> listOfNotNull(shownName(n.ownerName ?: n.owner), if (n.isDir) null else formatSize(n.size),
                         context.getString(if (n.canEdit == true) R.string.can_edit else R.string.view_only)).joinToString(" · ")
-                    "shared-out" -> context.getString(R.string.with_targets, outgoing[n.id] ?: "")
+                    "shared-out" -> context.getString(R.string.with_targets, shownName(outgoing[n.id] ?: ""))
                     else -> null
                 }
             }, subtitlePerson = if (kind == "shared-in") { n -> Triple(n.ownerName ?: n.owner, n.owner, n.ownerAvatar) } else null)
@@ -1959,9 +1996,9 @@ fun SearchScreen(nav: NavController) {
         searched = query
     }
     val selection = remember { SelectionHost() }
-    Scaffold(topBar = {
+    GlassScaffold(topBar = {
         // While results are selected their bar takes the search field's place (what was typed stays).
-        selection.actions?.let { SelectionTopBar(it) } ?: TopAppBar(
+        selection.actions?.let { SelectionTopBar(it) } ?: GlassTopBar(
             title = { SearchField(q, { q = it }, stringResource(R.string.search_files), Modifier.padding(end = 12.dp).height(48.dp).focusRequester(focus)) },
             navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
         )
@@ -1976,7 +2013,7 @@ fun SearchScreen(nav: NavController) {
                 q.isNotBlank() && shown.isEmpty() -> EmptyState(Icons.Outlined.Search, stringResource(R.string.no_matches_text), title = stringResource(R.string.no_matches))
                 // Results include files shared with you: only your own can be renamed, moved or deleted (as in Favorites).
                 else -> NodeList(shown, nav, canModify = { it.owner == me?.id }, reload = { reloadKey++ }, scope = scope, host = selection,
-                    subtitle = { it.path?.trim('/')?.ifEmpty { null } ?: filesLabel })
+                    subtitle = { shownName(it.path?.trim('/')?.ifEmpty { null } ?: filesLabel) })
             }
         }
     }

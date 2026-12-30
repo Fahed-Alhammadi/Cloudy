@@ -123,6 +123,11 @@
     <string name="login_https_required">Use an https:// address. Plain http:// only works for a server on your local network.</string>
     <string name="login_button">Log in</string>
     <string name="login_forgot">Forgot password?</string>
+    <!-- After the server ended the sign-in (the device was removed, the password reset) while files were still to be sent. -->
+    <plurals name="login_uploads_wait">
+        <item quantity="one">%1$d file is waiting to upload. It goes on after you sign in.</item>
+        <item quantity="other">%1$d files are waiting to upload. They go on after you sign in.</item>
+    </plurals>
     <string name="login_token_note">Your password is exchanged for a device token. You can sign this phone out later under Account › Devices.</string>
     <string name="login_intro">Enter the address of your Cloudy server and your account.</string>
     <string name="login_server_hint">The address you open Cloudy at in a browser</string>

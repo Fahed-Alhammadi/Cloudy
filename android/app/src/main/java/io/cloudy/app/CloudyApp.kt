@@ -42,8 +42,8 @@ class CloudyApp : Application(), SingletonImageLoader.Factory {
         // A rejected token (revoked under Devices on the web, account deleted) signs out, also when only a background
         // job (photo backup, offline sync) is running; set here so it never holds on to an old activity.
         val main = android.os.Handler(mainLooper)
-        Services.session.onSignOut = { io.cloudy.app.ui.forgetAccount(); forgetCopies() }
-        Services.api.onUnauthorized = { main.post { if (Services.session.token != null) Services.session.signOut() } }
+        Services.session.onSignOut = { byServer -> io.cloudy.app.ui.forgetAccount(byServer); forgetCopies(byServer) }
+        Services.api.onUnauthorized = { main.post { if (Services.session.token != null) Services.session.signOut(byServer = true) } }
         if (Services.session.isLoggedIn) {
             Jobs.schedule(this) // runs in the background
             // Uploads that were not finished when the app ended.
@@ -56,14 +56,14 @@ class CloudyApp : Application(), SingletonImageLoader.Factory {
     /**
      * At sign-out: the pictures, previews and copies of the account's files kept in the cache go too (Coil's caches,
      * the copies handed to other apps, PDF pages, video frames), as on the iPhone. The next person signing in on this
-     * phone must not see them.
+     * phone must not see them. [byServer]: files another app shared that still wait for the user's choice stay.
      */
-    private fun forgetCopies() {
+    private fun forgetCopies(byServer: Boolean) {
         val loader = coil3.SingletonImageLoader.get(this)
         loader.memoryCache?.clear()
         Services.appScope.launch(Dispatchers.IO) {
             loader.diskCache?.clear()
-            listOf("open", "pdf", "video-frames", "drafts", "shared", MainActivity.INCOMING).forEach { java.io.File(cacheDir, it).deleteRecursively() }
+            listOfNotNull("open", "pdf", "video-frames", "drafts", "shared", MainActivity.INCOMING.takeIf { !byServer }).forEach { java.io.File(cacheDir, it).deleteRecursively() }
         }
     }
 

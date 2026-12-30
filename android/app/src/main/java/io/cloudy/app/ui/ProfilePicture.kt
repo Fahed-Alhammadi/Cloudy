@@ -103,7 +103,7 @@ private suspend fun squarePicture(context: Context, uri: Uri): ByteArray? {
 
 /** A failed save or removal as a message; 404 = a server from before profile pictures (1.20). */
 private fun pictureError(context: Context, e: Throwable): String =
-    if (e is ApiException && e.status == 404) context.getString(R.string.picture_unsupported)
+    if (e is ApiException && e.said && e.status == 404) context.getString(R.string.picture_unsupported)
     else e.message ?: context.getString(R.string.failed)
 
 /**
@@ -173,7 +173,7 @@ fun ProfilePicture(user: User?, size: androidx.compose.ui.unit.Dp = 56.dp) {
             title = { Text(stringResource(R.string.new_profile_picture)) },
             text = {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(160.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(160.dp).clip(CircleShape).background(glass.fill), contentAlignment = Alignment.Center) {
                         if (preview != null) Image(preview, stringResource(R.string.picture_preview), Modifier.size(160.dp), contentScale = ContentScale.Crop)
                         else Loading()
                     }

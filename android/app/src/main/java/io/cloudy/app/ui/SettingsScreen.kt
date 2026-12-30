@@ -1,60 +1,41 @@
 package io.cloudy.app.ui
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.Fingerprint
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.PersonRemove
-import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -69,14 +50,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import io.cloudy.app.R
 import io.cloudy.app.Services
-import io.cloudy.app.data.AppLock
+import io.cloudy.app.data.shownName
+import io.cloudy.app.ui.theme.CloudyTokens as T
 import io.cloudy.app.work.BackupSettings
 import io.cloudy.app.work.Jobs
-import java.text.DateFormat
-import java.util.Date
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Storage used and the picture come only from `/api/me`: asked again when Settings or Account opens. */
 @Composable
@@ -100,42 +78,45 @@ fun AccountScreen(nav: NavController) {
     var deleteAccount by rememberSaveable { mutableStateOf(false) }
     RefreshAccount()
 
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.account), nav) }) { pad ->
-        Column(Modifier.padding(pad).fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 24.dp)) {
+    GlassScaffold(topBar = { BackTopBar(stringResource(R.string.account), nav) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 24.dp + LocalEndSpace.current)) {
             val colors = MaterialTheme.colorScheme
             Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 ProfilePicture(u, 96.dp)
-                Text(u?.displayName?.ifBlank { null } ?: u?.id ?: "", Modifier.padding(top = 14.dp).semantics { heading() },
+                Text(shownName(u?.displayName?.ifBlank { null } ?: u?.id ?: ""), Modifier.padding(top = 14.dp).semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 u?.email?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             // The details: a label and its value per row, like Server connection.
-            Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp)).background(colors.surfaceContainer)) {
+            PanelGroup {
                 @Composable
                 fun Detail(label: Int, value: String) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp)
                     .semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(label), Modifier.weight(0.4f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     Text(value, Modifier.weight(0.6f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Detail(R.string.username, u?.id ?: "")
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                Detail(R.string.username, shownName(u?.id ?: ""))
+                HorizontalDivider()
                 Detail(R.string.server, serverName())
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                HorizontalDivider()
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) { }) {
                     Text(stringResource(R.string.storage), Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     StorageMeter(u)
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            AccountRow(Icons.Outlined.Password, TilePassword, stringResource(R.string.change_password)) { nav.navigate("password") }
-            AccountRow(Icons.Outlined.Devices, TileDevices, stringResource(R.string.devices)) { nav.navigate("devices") }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
-            AccountRow(Icons.AutoMirrored.Outlined.Logout, TileDanger, stringResource(R.string.log_out), danger = true) { confirmLogout = true }
-            AccountRow(Icons.Outlined.PersonRemove, TileDanger, stringResource(R.string.delete_account), danger = true) { deleteAccount = true }
-            Text(stringResource(R.string.delete_account_note), Modifier.padding(start = 72.dp, end = 24.dp),
+            PanelGroup {
+                AccountRow(Icons.Outlined.Password, T.tileOther, stringResource(R.string.change_password)) { nav.navigate("password") }
+                HorizontalDivider()
+                AccountRow(Icons.Outlined.Devices, T.tileOther, stringResource(R.string.devices)) { nav.navigate("devices") }
+            }
+            PanelGroup {
+                AccountRow(Icons.AutoMirrored.Outlined.Logout, T.tileDanger, stringResource(R.string.log_out), danger = true) { confirmLogout = true }
+                HorizontalDivider()
+                AccountRow(Icons.Outlined.PersonRemove, T.tileDanger, stringResource(R.string.delete_account), danger = true) { deleteAccount = true }
+            }
+            Text(stringResource(R.string.delete_account_note), Modifier.padding(horizontal = 32.dp),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
@@ -147,11 +128,6 @@ fun AccountScreen(nav: NavController) {
         Services.session.signOut()?.let { token -> Services.appScope.launch { Services.api.revoke(server, token) } }
     }
 }
-
-private val TilePassword = Color(0xFFEA580C)
-private val TileDevices = Color(0xFF4F46E5)
-/** White on it in both themes (the dark scheme's error is a light red). */
-private val TileDanger = Color(0xFFDC2626)
 
 /** An Account row like More's: a coloured tile, the title, an arrow; red for Log out and Delete account. */
 @Composable
@@ -204,7 +180,7 @@ fun DeleteAccountDialog(onDismiss: () -> Unit) {
                         toast(context, done)
                     } catch (e: Exception) {
                         // Servers before 1.12 have no self-service deletion.
-                        error = if ((e as? io.cloudy.app.data.ApiException)?.status == 404) unsupported else e.message ?: e.toString()
+                        error = if (e is io.cloudy.app.data.ApiException && e.said && e.status == 404) unsupported else e.message ?: e.toString()
                     } finally {
                         busy = false
                     }

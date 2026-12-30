@@ -26,6 +26,7 @@ import io.cloudy.app.data.ApiException
 import io.cloudy.app.data.BatchFile
 import io.cloudy.app.data.BatchPlan
 import io.cloudy.app.data.SourceException
+import io.cloudy.app.data.shownName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -183,7 +184,7 @@ class OfflineWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             Services.offline.sync()
             Result.success()
         } catch (e: io.cloudy.app.data.ApiException) {
-            if (e.status == 401) Result.success() else Result.retry() // signed out: nothing to retry
+            if (e.status == 401 && e.said) Result.success() else Result.retry() // signed out: nothing to retry
         } catch (e: java.io.IOException) {
             Result.retry()
         }
@@ -308,7 +309,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     throw java.io.IOException(ctx.getString(R.string.backup_folder_gone, settings.folder))
                 failed[item.key] = System.currentTimeMillis()
                 settings.failed = failed
-                lastProblem = "${item.name}: ${e.message ?: e.javaClass.simpleName}"
+                lastProblem = "${shownName(item.name)}: ${e.message ?: e.javaClass.simpleName}"
                 failedNow++
                 failedInARow++
             }
@@ -329,7 +330,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 try {
                     // keepBoth: a file of that name that reached the folder since the run listed it stays (this one
                     // becomes "name (2)"); the backup never replaces a file.
-                    api.upload(folder.id, name, item.size, { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read $name") },
+                    api.upload(folder.id, name, item.size, { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read ${shownName(name)}") },
                         resumeId = resume, onSession = { settings.pending = key + it }, keepOnFailure = true, keepBoth = true)
                     if (settings.pending.startsWith(key)) settings.pending = ""
                     stored(item, name)
@@ -349,7 +350,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 plan?.clear()
                 // A batch that failed as a whole (an older server, the network) is not tried again in this run.
                 val results = if (list.size == 1 || !batching || api.batchLimits() == null) List(list.size) { null } else api.uploadBatch(list.map { (item, name) ->
-                    BatchFile(folder.id, name, item.size, keepBoth = true) { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read $name") }
+                    BatchFile(folder.id, name, item.size, keepBoth = true) { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("Cannot read ${shownName(name)}") }
                 }).also { r -> if (r.all { it == null }) batching = false }
                 for ((i, entry) in list.withIndex()) {
                     val (item, name) = entry
@@ -426,7 +427,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // stopped by the system (time limit, constraints): WorkManager runs it again
         } catch (e: Exception) {
-            if (e is ApiException && e.status == 401) return Result.success() // signed out
+            if (e is ApiException && e.status == 401 && e.said) return Result.success() // signed out
             settings.lastResult = ctx.getString(R.string.backup_result_failed, e.message ?: "")
             settings.lastFailed = true
             return Result.retry()

@@ -2,6 +2,7 @@ package io.cloudy.app.ui
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
+import io.cloudy.app.data.shownName
 import kotlinx.coroutines.launch
 
 /**
@@ -61,7 +63,7 @@ object Snacks {
         val own = nodes.all { it.owner == me }
         val moved = when {
             !own -> app.resources.getQuantityString(R.plurals.n_moved_to_owners_trash, nodes.size, nodes.size)
-            nodes.size == 1 -> app.getString(R.string.name_moved_to_trash, nodes[0].name)
+            nodes.size == 1 -> app.getString(R.string.name_moved_to_trash, shownName(nodes[0].name))
             else -> app.resources.getQuantityString(R.plurals.n_moved_to_trash, nodes.size, nodes.size)
         }
         // Some could not be deleted: said in the same message, so Undo stays offered for the ones that moved.
@@ -80,16 +82,13 @@ object Snacks {
 /** A plain system toast (for messages from a sheet or dialog, which would cover a snackbar). */
 fun systemToast(context: Context, msg: String) = Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show()
 
-/** The snackbar of board 15: 8 dp corners; dark navy with a light blue action in light mode, the raised surface in dark mode. */
+/** The snackbar: solid like everything that opens over content, with a fine edge and the action in blue. */
 @Composable
 fun CloudySnackbarHost(modifier: Modifier = Modifier) {
-    val dark = isDarkTheme()
     val c = MaterialTheme.colorScheme
     SnackbarHost(Snacks.host, modifier) { data ->
-        Snackbar(data, Modifier.padding(horizontal = 4.dp), shape = RoundedCornerShape(8.dp),
-            containerColor = if (dark) c.surfaceContainerHigh else c.inverseSurface,
-            contentColor = if (dark) c.onSurface else c.inverseOnSurface,
-            actionColor = if (dark) c.primary else c.inversePrimary,
-            actionContentColor = if (dark) c.primary else c.inversePrimary)
+        val shape = RoundedCornerShape(16.dp)
+        Snackbar(data, Modifier.padding(horizontal = 4.dp).border(1.dp, glass.line, shape), shape = shape,
+            containerColor = c.surfaceContainer, contentColor = c.onSurface, actionColor = c.primary, actionContentColor = c.primary)
     }
 }

@@ -3,11 +3,10 @@ package io.cloudy.app.ui
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -34,40 +33,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Slideshow
-import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -96,6 +80,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
@@ -103,6 +88,7 @@ import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.User
+import io.cloudy.app.data.shownName
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -187,8 +173,8 @@ fun FileTile(node: FileNode, size: Dp = 40.dp) = FileIcon(node, Modifier.size(si
  * Icon tints for the few coloured marks outside the file icons (the text editor's saved dot). Hues from the tokens.
  */
 object SettingColor {
-    val Green = io.cloudy.app.ui.theme.CloudyTokens.successFillLight
-    val Orange = io.cloudy.app.ui.theme.CloudyTokens.warningFillLight
+    val Green = io.cloudy.app.ui.theme.CloudyTokens.successFill
+    val Orange = io.cloudy.app.ui.theme.CloudyTokens.warningFill
     val Indigo = androidx.compose.ui.graphics.Color(0xFF4F46E5)
 }
 
@@ -196,7 +182,8 @@ object SettingColor {
 @Composable
 fun Color.forTheme(): Color = if (isDarkTheme()) androidx.compose.ui.graphics.lerp(this, Color.White, 0.25f) else this
 
-private val AVATAR_COLORS = listOf(0xFF0B6BCB, 0xFF0E9AA7, 0xFF1F9D55, 0xFFE8772E, 0xFFE0457B, 0xFF8B5CF6, 0xFFD93A3A, 0xFF3B66D9).map { Color(it) }
+/** The same list in the web app, the desktop app and the iPhone app. White initials: 4.9:1 and more. */
+private val AVATAR_COLORS = listOf(0xFF0B6BCB, 0xFF0A7884, 0xFF187F44, 0xFFB4540F, 0xFFC93468, 0xFF7C4DEB, 0xFFCF2F2F, 0xFF3B66D9).map { Color(it) }
 
 /** A stable color per name, so a person keeps their avatar color everywhere. */
 fun avatarColor(name: String): Color = AVATAR_COLORS[Math.floorMod(name.hashCode(), AVATAR_COLORS.size)]
@@ -208,7 +195,7 @@ fun avatarColor(name: String): Color = AVATAR_COLORS[Math.floorMod(name.hashCode
  */
 @Composable
 fun Avatar(name: String, size: Dp = 40.dp, userId: String? = null, version: String? = null) {
-    val initials = name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase().ifEmpty { "?" }
+    val initials = shownName(name).split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase().ifEmpty { "?" }
     val color = avatarColor(name)
     // The circle has a fixed size, so the initials ignore the font scale (they would no longer fit), and so does their
     // line: at a large font scale the surrounding style's taller line pushed them out of the middle of a small circle.
@@ -227,7 +214,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
     val colors = MaterialTheme.colorScheme
     BasicTextField(value, onChange, singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        modifier = modifier.fillMaxWidth().height(52.dp).clip(CircleShape).background(colors.surfaceContainerHigh),
+        modifier = modifier.fillMaxWidth().height(52.dp).panel(radius = 26.dp, shadow = false),
         decorationBox = { inner ->
             Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Search, null, tint = colors.onSurfaceVariant)
@@ -300,8 +287,7 @@ fun EmptyState(icon: ImageVector, text: String, title: String? = null, onRetry: 
  */
 @Composable
 fun OfflineBanner(text: String, onRetry: (() -> Unit)? = null, action: Pair<String, () -> Unit>? = null) {
-    val box = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min = 48.dp)
+    val box = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().panel(radius = 18.dp).heightIn(min = 48.dp)
         .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }
     if (action == null) Row(box.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.CloudOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -350,38 +336,9 @@ fun Modifier.readableWidth(max: Dp = 720.dp): Modifier = wrapContentWidth(Alignm
 
 // ---------------------------------------------------------------- settings look (Settings, Account, Photo backup)
 
-/** A card of rows, like one section of Android's Settings (sections have no header labels). */
-@Composable
-fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    // [modifier] comes after the clip, so a card that is one button (the account card) ripples inside its corners.
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(MaterialTheme.colorScheme.surfaceContainerLowest).then(modifier), content = content)
-
-/** Rows inside a [SettingsGroup] show the card behind them. */
+/** Rows inside a [PanelGroup] show the panel behind them. */
 @Composable
 fun settingsRowColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
-
-/** Each entry has its own color, like Android's Settings: a pastel circle with the glyph in the deeper shade. */
-@Composable
-fun SettingsBadge(icon: ImageVector, color: Color, bg: Color? = null) {
-    val tint = if (bg != null) color else color.forTheme()
-    Box(Modifier.size(36.dp).clip(CircleShape).background(bg ?: tint.copy(alpha = if (isDarkTheme()) 0.22f else 0.14f)),
-        contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
-}
-
-/** A row that opens another screen: badge, label, an optional line under it, and the arrow. */
-@Composable
-fun SettingsEntry(label: String, icon: ImageVector, color: Color, summary: String? = null, onClick: () -> Unit) =
-    ListItem(modifier = Modifier.clickable(onClick = onClick), colors = settingsRowColors(), leadingContent = { SettingsBadge(icon, color) },
-        headlineContent = { Text(label) }, supportingContent = summary?.let { { Text(it) } },
-        trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline) })
-
-/** A row for something that can't be taken back (log out, delete account): red label on the error tones. */
-@Composable
-fun SettingsDangerEntry(label: String, icon: ImageVector, onClick: () -> Unit) =
-    ListItem(modifier = Modifier.clickable(onClick = onClick), colors = settingsRowColors(),
-        leadingContent = { SettingsBadge(icon, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.errorContainer) },
-        headlineContent = { Text(label, color = MaterialTheme.colorScheme.error) })
 
 /** Storage used, with a bar when the account has a quota (the account card in Settings, the Account page). */
 @Composable
@@ -412,36 +369,37 @@ fun ProfileButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
 
 /**
  * The header of a tab's first screen (Files, Photos, Shared, More): the title in large type and the actions on the
- * same 72 dp row, on the page colour. It insets itself for the status bar and a cutout at the side.
+ * same 64 dp row, see-through over the ground. It insets itself for the status bar and a cutout at the side.
  */
 @Composable
 fun TabHeader(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) =
     Row(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-        .height(72.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        .height(64.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         actions()
     }
 
 /** The bar of a screen opened from somewhere (64 dp): the back arrow, the title and its actions. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackTopBar(title: String, nav: NavController, actions: @Composable RowScope.() -> Unit = {}) =
-    TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    GlassTopBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
         actions = actions)
 
-/** A white symbol on a coloured rounded tile (More's rows, like the iPhone's Settings). */
+/** A white symbol on a coloured, slightly glossy tile (Home, More; the colours are the tokens' tile...). */
 @Composable
-fun ColorTile(icon: ImageVector, color: Color, size: Dp = 40.dp) =
-    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(color), contentAlignment = Alignment.Center) {
+fun ColorTile(icon: ImageVector, color: Color, size: Dp = 32.dp) =
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.32f))
+        .background(Brush.verticalGradient(0f to androidx.compose.ui.graphics.lerp(color, Color.White, 0.2f), 0.85f to color))
+        .border(1.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = 0.4f), 0.4f to Color.Transparent), RoundedCornerShape(size * 0.32f)), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(size * 0.55f))
     }
 
 /** A section title with an optional "See all" at its end (Home). */
 @Composable
 fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null) =
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 22.dp, end = 10.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold)
         if (onSeeAll != null) {
             val label = stringResource(R.string.see_all_of, title)
             TextButton(onClick = onSeeAll, modifier = Modifier.semantics { contentDescription = label }) { Text(stringResource(R.string.see_all)) }
@@ -484,7 +442,7 @@ fun TextPrompt(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { OutlinedTextField(value, { value = it }, label = { Text(label) }, singleLine = true,
-            modifier = Modifier.focusRequester(focus)) },
+            modifier = Modifier.focusRequester(focus), colors = fieldColors()) },
         confirmButton = { TextButton(enabled = value.text.isNotBlank(), onClick = { onConfirm(value.text.trim()) }) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
@@ -531,13 +489,6 @@ inline fun <reified T : Any> jsonSaver(): Saver<T?, String> = Saver(
     restore = { saveJson.decodeFromString<T>(it) },
 )
 
-/**
- * Keeps a floating button clear of a navigation bar or camera cutout at the side (landscape, 3-button navigation):
- * the app is edge-to-edge, and Scaffold only insets the FAB at the bottom.
- */
-@Composable
-fun Modifier.sideInsets(): Modifier = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-
 /** Password field with an eye button that shows or hides what was typed (login, delete account). */
 @Composable
 fun PasswordField(
@@ -559,7 +510,7 @@ fun PasswordField(
         visualTransformation = if (visible) androidx.compose.ui.text.input.VisualTransformation.None
             else androidx.compose.ui.text.input.PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false, imeAction = imeAction),
-        keyboardActions = keyboardActions,
+        keyboardActions = keyboardActions, colors = fieldColors(),
         trailingIcon = {
             // 48 dp touch target (IconButton), spoken as "Show password" / "Hide password".
             IconButton(onClick = { visible = !visible }) {

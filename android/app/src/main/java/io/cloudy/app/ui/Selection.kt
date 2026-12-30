@@ -5,9 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -19,23 +18,18 @@ import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.cloudy.app.R
 import io.cloudy.app.data.FileNode
@@ -74,6 +68,7 @@ fun SelectionTopBar(a: SelectionActions) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     androidx.compose.material3.TopAppBar(
+        windowInsets = barsAndCutout().only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         // Shrinks to fit ("123 selected" next to five buttons on a narrow phone) instead of being cut off.
         title = { Text(stringResource(R.string.n_selected, a.count), maxLines = 1, overflow = TextOverflow.Ellipsis,
             autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = MaterialTheme.typography.titleLarge.fontSize)) },
@@ -85,7 +80,7 @@ fun SelectionTopBar(a: SelectionActions) {
             a.onDelete?.let { IconButton(onClick = it) { Icon(Icons.Outlined.Delete, stringResource(R.string.delete_selected)) } }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
-                DropdownMenu(menu, { menu = false }) {
+                GlassMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(stringResource(R.string.select_all)) }, leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
                         onClick = { menu = false; a.onSelectAll() })
                     a.onUnfavorite?.let { un ->
@@ -100,7 +95,7 @@ fun SelectionTopBar(a: SelectionActions) {
             }
         },
         colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-            containerColor = colors.secondaryContainer, titleContentColor = colors.primary,
+            containerColor = colors.secondaryContainer, scrolledContainerColor = colors.secondaryContainer, titleContentColor = colors.primary,
             navigationIconContentColor = colors.primary, actionIconContentColor = colors.primary),
     )
 }

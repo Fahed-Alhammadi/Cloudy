@@ -1,6 +1,5 @@
 package io.cloudy.app.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,23 +24,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -54,7 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +66,8 @@ import io.cloudy.app.data.ApiException
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.ListCache
 import io.cloudy.app.data.Live
+import io.cloudy.app.data.shownName
+import io.cloudy.app.ui.theme.CloudyTokens as T
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -115,7 +109,7 @@ fun HomeScreen(nav: NavController) {
             error = null
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            val offline = e is java.io.IOException || (e is ApiException && e.status in 502..504)
+            val offline = e is java.io.IOException || (e is ApiException && e.unreached)
             if (recent == null) error = if (offline) context.getString(R.string.offline_section) else e.message
         }
     }
@@ -126,10 +120,10 @@ fun HomeScreen(nav: NavController) {
     LaunchedEffect(Unit) { ListCache.stars.drop(1).collectLatest { load() } }
     val reload: () -> Unit = { scope.launch { load() } }
 
-    Scaffold(topBar = { HomeSearchBar(nav) }) { pad ->
+    GlassScaffold(topBar = { HomeSearchBar(nav) }) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; load(); refreshing = false } },
             modifier = Modifier.padding(pad).fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize().readableWidth(840.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            LazyColumn(Modifier.fillMaxSize().readableWidth(840.dp), contentPadding = PaddingValues(bottom = 16.dp + LocalEndSpace.current)) {
                 // No connection: what still works, above the cards (the Server card says "Offline" too).
                 if (connection == io.cloudy.app.data.Connection.State.OFFLINE) item(key = "offline", contentType = "offline") {
                     // One tap to what still opens (it took More → Available offline), when something is kept offline.
@@ -162,16 +156,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
 ) {
     when {
         items == null && error != null -> item(key = "$prefix-error") {
-            Text(error, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(error, Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium)
         }
         items == null -> item(key = "$prefix-loading") { Box(Modifier.fillMaxWidth().height(72.dp)) }
         items.isEmpty() -> item(key = "$prefix-empty") {
-            Text(stringResource(emptyText), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            Text(stringResource(emptyText), Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
-        else -> items(items.take(HOME_ROWS), key = { "$prefix-${it.id}" }, contentType = { "file" }) { node ->
-            HomeRow(node, onOpen = { openNode(nav, node) }, onActions = { onActions(node) })
+        else -> itemsIndexed(items.take(HOME_ROWS), key = { _, it -> "$prefix-${it.id}" }, contentType = { _, _ -> "file" }) { i, node ->
+            HomeRow(node, Modifier.padding(horizontal = 16.dp).panel(top = i == 0, bottom = i == minOf(items.size, HOME_ROWS) - 1), onOpen = { openNode(nav, node) }, onActions = { onActions(node) })
         }
     }
 }
@@ -179,16 +173,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
 /** One file on Home: picture or type icon, the name with its marks, size and date (a folder: items and size), ⋮. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HomeRow(node: FileNode, onOpen: () -> Unit, onActions: () -> Unit) {
+private fun HomeRow(node: FileNode, modifier: Modifier, onOpen: () -> Unit, onActions: () -> Unit) {
     val context = LocalContext.current
-    ListItem(
-        modifier = Modifier.combinedClickable(onClick = onOpen, onLongClick = onActions),
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-        leadingContent = { Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { FileLead(node) } },
-        headlineContent = { NameWithBadges(node) },
-        supportingContent = { Text(rowDetails(context, node), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        trailingContent = {
-            IconButton(onClick = onActions) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    PanelRow(
+        modifier = modifier.combinedClickable(onClick = onOpen, onLongClick = onActions),
+        leading = { Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { FileLead(node) } },
+        title = { NameWithBadges(node) },
+        detail = { Text(rowDetails(context, node), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailing = {
+            IconButton(onClick = onActions) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, shownName(node.name)), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         },
     )
 }
@@ -204,7 +197,7 @@ private fun HomeSearchBar(nav: NavController) {
     val searchLabel = stringResource(R.string.search_in_cloudy)
     Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Row(Modifier.readableWidth(840.dp).fillMaxWidth().height(56.dp).clip(CircleShape).background(colors.surfaceContainerHigh),
+        Row(Modifier.readableWidth(808.dp).fillMaxWidth().height(56.dp).panel(radius = 28.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClickLabel = searchLabel) { nav.navigate("search") }
                 .semantics(mergeDescendants = true) {}.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -229,30 +222,23 @@ private fun StatusCards(nav: NavController) {
     // Very large text: one card per line (three side by side cut "Camera backup" to "Camer…").
     if (LocalDensity.current.fontScale >= 1.5f) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        StatusCard(Icons.Outlined.PhotoCamera, stringResource(R.string.photo_backup), backup, Modifier.fillMaxWidth(), wide = true) { nav.navigate("backup") }
-        StatusCard(Icons.Outlined.SwapVert, stringResource(R.string.transfers), transfers, Modifier.fillMaxWidth(), wide = true) { nav.navigate("transfers") }
-        StatusCard(Icons.Outlined.Dns, stringResource(R.string.server), server, Modifier.fillMaxWidth(), wide = true) { nav.navigate("server") }
+        StatusCard(Icons.Outlined.PhotoCamera, T.tileBackup, stringResource(R.string.photo_backup), backup, Modifier.fillMaxWidth(), wide = true) { nav.navigate("backup") }
+        StatusCard(Icons.Outlined.SwapVert, T.tileTransfers, stringResource(R.string.transfers), transfers, Modifier.fillMaxWidth(), wide = true) { nav.navigate("transfers") }
+        StatusCard(Icons.Outlined.Dns, T.tileServer, stringResource(R.string.server), server, Modifier.fillMaxWidth(), wide = true) { nav.navigate("server") }
     }
     else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        StatusCard(Icons.Outlined.PhotoCamera, stringResource(R.string.photo_backup), backup, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("backup") }
-        StatusCard(Icons.Outlined.SwapVert, stringResource(R.string.transfers), transfers, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("transfers") }
-        StatusCard(Icons.Outlined.Dns, stringResource(R.string.server), server, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("server") }
+        StatusCard(Icons.Outlined.PhotoCamera, T.tileBackup, stringResource(R.string.photo_backup), backup, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("backup") }
+        StatusCard(Icons.Outlined.SwapVert, T.tileTransfers, stringResource(R.string.transfers), transfers, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("transfers") }
+        StatusCard(Icons.Outlined.Dns, T.tileServer, stringResource(R.string.server), server, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("server") }
     }
 }
 
 @Composable
-private fun StatusCard(icon: ImageVector, title: String, status: StatusLine, modifier: Modifier, wide: Boolean = false, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun StatusCard(icon: ImageVector, color: Color, title: String, status: StatusLine, modifier: Modifier, wide: Boolean = false, onClick: () -> Unit) {
     // The card is one button: TalkBack reads its title and state ("Camera backup, Off").
-    Card(onClick = onClick, modifier = modifier,
-        shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, colors.outlineVariant),
-        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer)) {
-        val tile: @Composable () -> Unit = {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = colors.onSecondaryContainer, modifier = Modifier.size(22.dp))
-            }
-        }
+    Box(modifier.panel(radius = 20.dp).clickable(onClick = onClick)) {
+        val tile: @Composable () -> Unit = { ColorTile(icon, color, 36.dp) }
         val texts: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) // "Camera backup" breaks in two with larger text

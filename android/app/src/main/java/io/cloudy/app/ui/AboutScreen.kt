@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -38,15 +38,11 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -228,11 +224,11 @@ private fun SectionHeading(label: Int, inset: Boolean = true) =
 
 @Composable
 private fun Card(content: @Composable () -> Unit) =
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest)) { content() }
+    Column(Modifier.fillMaxWidth().panel()) { content() }
 
 @Composable
 private fun RowDivider() =
-    HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    HorizontalDivider()
 
 /** A row: accent symbol, title, an optional grey [detail], then ↗ when it leaves the app or › for a screen in Cloudy. */
 @Composable
@@ -243,22 +239,17 @@ private fun AboutRow(label: Int, icon: ImageVector, detail: String? = null, exte
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (external) Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
-                else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
+                if (external) Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         })
 
 /** The About pages' frame: app bar with Back, then a scrolling column at a readable, centred width. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AboutScaffold(nav: NavController, title: Int, content: @Composable () -> Unit) {
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(title)) }, navigationIcon = {
-            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-        })
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth(AboutWidth)
-            .padding(horizontal = 16.dp, vertical = 8.dp)) { content() }
+    GlassScaffold(topBar = { BackTopBar(stringResource(title), nav) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).readableWidth(AboutWidth)
+            .padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = LocalEndSpace.current)) { content() }
     }
 }
 
@@ -291,7 +282,7 @@ private fun reflow(text: String): List<String> =
 private fun LicenseText(text: String?) {
     if (text == null) return
     SelectionContainer {
-        Column {
+        Column(Modifier.fillMaxWidth().panel().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 6.dp)) {
             // The first block is the license's own title ("MIT License", "Apache License / Version 2.0 …").
             reflow(text).forEachIndexed { i, p ->
                 Text(p, Modifier.padding(bottom = 12.dp), style = if (i == 0) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
@@ -307,14 +298,14 @@ fun WhatsNewScreen(nav: NavController) {
     AboutScaffold(nav, R.string.whats_new) {
         Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), Modifier.padding(top = 8.dp, bottom = 16.dp),
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        text?.lines()?.filter { it.isNotBlank() }?.forEach { line ->
+        if (text != null) Column(Modifier.fillMaxWidth().panel().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 6.dp)) { text.lines().filter { it.isNotBlank() }.forEach { line ->
             val bullet = line.trimStart().startsWith("•")
             if (bullet) Row(Modifier.padding(bottom = 12.dp).semantics(mergeDescendants = true) {}) {
                 Text("•", Modifier.padding(end = 10.dp).clearAndSetSemantics { }, style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.primary)
                 Text(line.trimStart().removePrefix("•").trim(), style = MaterialTheme.typography.bodyLarge)
             } else Text(line.trim(), Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyLarge)
-        }
+        } }
     }
 }
 
@@ -359,7 +350,7 @@ fun ThirdPartyLicensesScreen(nav: NavController) {
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Card {
             Libraries.forEachIndexed { i, lib ->
-                if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                if (i > 0) HorizontalDivider()
                 ListItem(colors = settingsRowColors(), modifier = Modifier.semantics(mergeDescendants = true) {},
                     headlineContent = { Text(lib.name) },
                     supportingContent = { Text(stringResource(lib.license)) })

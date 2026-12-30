@@ -37,7 +37,13 @@ import java.util.concurrent.atomic.AtomicLong
  * [twoFactor] is true when the server asks for (or rejected) a two-factor code. [said]: the answer was Cloudy's own
  * JSON error (`{"error": …}`), not whatever else answered at the address (a proxy's HTML page, a captive portal).
  */
-class ApiException(val status: Int, message: String, val twoFactor: Boolean = false, val said: Boolean = false) : Exception(message)
+class ApiException(val status: Int, message: String, val twoFactor: Boolean = false, val said: Boolean = false) : Exception(message) {
+    /**
+     * The server was not reached: a reverse proxy's 502 to 504 while it is down, or something else answered at its
+     * address (a Wi-Fi's sign-in page).
+     */
+    val unreached get() = status in 502..504 || !said
+}
 
 /** The file being uploaded could not be read to its end: a problem of that file, not of the network. */
 class SourceException(message: String) : IOException(message)
@@ -67,8 +73,12 @@ class BatchPlan(private val limits: UploadBatch) {
 class Api(private val session: Session) {
     private companion object {
         const val CHUNK_FALLBACK = 8L * 1024 * 1024
+        /** The largest piece sent at once, whatever the server asks for: each is held in memory. */
+        const val CHUNK_MAX = 64L * 1024 * 1024
         /** 409s of `PUT /api/uploads/:id` that mean "check the position and go on" (server/src/api/files.ts). */
         val RETRY_409 = setOf("Offset mismatch", "Chunk already in progress")
+        /** How every JSON answer of the server begins. */
+        val JSON_START = listOf('{'.code.toByte(), '['.code.toByte())
         /** Numbers the temporary files of downloads, so no two downloads ever write into the same one. */
         val partNumber = AtomicLong()
     }
@@ -79,6 +89,9 @@ class Api(private val session: Session) {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.MINUTES)
         .writeTimeout(5, TimeUnit.MINUTES)
+        // Cloudy itself never redirects. Followed, a 307 or 308 sent the password on to whatever address it named.
+        .followRedirects(false)
+        .followSslRedirects(false)
         .addInterceptor { chain ->
             val b = chain.request().newBuilder().header("X-Cloudy-Request", "1")
             val token = session.token
@@ -108,18 +121,20 @@ class Api(private val session: Session) {
             // Cancellable (see execute): pausing an upload used to leave its chunk running until it was stored.
             try {
                 execute(client.newCall(req.build())) { res ->
-                    if (ours) { if (res.code in 502..504) Connection.failed() else Connection.answered() }
                     val bytes = res.body.bytes()
-                    val text = if (res.isSuccessful) "" else bytes.decodeToString()
-                    if (!res.isSuccessful) {
-                        // Only when the rejected token is still the current one: a late answer to a request sent before
-                        // logging out and in again must not sign the new session out.
-                        if (res.code == 401 && !path.startsWith("/api/auth/") && sentToken != null && sentToken == session.token) onUnauthorized()
-                        val body = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                        val error = body?.get("error") as? kotlinx.serialization.json.JsonPrimitive
-                        val msg = error?.takeIf { it.isString }?.content
-                        val twoFactor = body?.get("twoFactor")?.jsonPrimitive?.content == "true"
-                        throw ApiException(res.code, msg ?: "HTTP ${res.code}", twoFactor, said = msg != null)
+                    // Cloudy answers in JSON, or with nothing (204); only a file's own bytes can be anything.
+                    val strange = res.isSuccessful && res.code != 204 &&
+                        (isPage(res) || !path.contains("/download") && bytes.firstOrNull { it > ' '.code } !in JSON_START)
+                    val e = if (strange) stranger(res) else if (res.isSuccessful) null else refusal(res, bytes.decodeToString())
+                    // (A proxy that takes no request of this size says nothing about the server behind it.)
+                    if (ours && res.code != 413) { if (e?.unreached == true) Connection.failed() else Connection.answered() }
+                    if (e != null) {
+                        // Signed out only on the server's own word: a 401 from whatever else answers at this address (a
+                        // Wi-Fi's sign-in page, another device) used to sign out, and the uploads still waiting were lost.
+                        // And only when the rejected token is still the current one: a late answer to a request sent
+                        // before logging out and in again must not sign the new session out.
+                        if (e.status == 401 && e.said && !path.startsWith("/api/auth/") && sentToken != null && sentToken == session.token) onUnauthorized()
+                        throw e
                     }
                     bytes
                 }
@@ -128,6 +143,23 @@ class Api(private val session: Session) {
                 throw e
             }
         }
+
+    /** A web page that is not a file of the user's: Cloudy names the file it sends (servers before 2.0 with its own type). */
+    private fun isPage(res: Response) = res.body.contentType()?.subtype == "html" && res.header("Content-Disposition") == null
+
+    /** A success, but something else's (a Wi-Fi's sign-in page). */
+    private fun stranger(res: Response) = ApiException(res.code, "The answer did not come from a Cloudy server")
+
+    /** An answer that is not a success ([text] = its body): the server's own refusal, or something else's ([ApiException.said]). */
+    private fun refusal(res: Response, text: String): ApiException {
+        val body = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+        val error = body?.get("error") as? kotlinx.serialization.json.JsonPrimitive
+        val msg = error?.takeIf { it.isString }?.content
+        val twoFactor = body?.get("twoFactor")?.jsonPrimitive?.content == "true"
+        val elsewhere = if (res.code in 300..399) res.header("Location")?.let { res.request.url.resolve(it) } else null
+        val why = msg ?: elsewhere?.let { "This address redirects to ${it.resolve("/").toString().trimEnd('/')}. If that is your Cloudy server, sign in with that address." }
+        return ApiException(res.code, why ?: "HTTP ${res.code}", twoFactor, said = msg != null)
+    }
 
     /**
      * The server could not be reached at all: no name, no connection, no answer in time, no secure connection. A
@@ -319,6 +351,7 @@ class Api(private val session: Session) {
     suspend fun downloadUrlTo(absoluteUrl: String, dest: File, onProgress: (Long) -> Unit = {}) {
         execute(http.newCall(Request.Builder().url(absoluteUrl).build())) { res ->
             if (!res.isSuccessful) throw ApiException(res.code, "Download failed (HTTP ${res.code})")
+            if (isPage(res)) throw stranger(res)
             dest.parentFile?.mkdirs()
             // Its own temporary file: two downloads of one file (a preview closed and opened again) shared a single
             // ".part" and spoiled each other.
@@ -355,7 +388,8 @@ class Api(private val session: Session) {
         val client = http.newBuilder().readTimeout(70, TimeUnit.SECONDS).build() // server pings every 25 s
         val call = client.newCall(Request.Builder().url(url("/api/events")).header("Accept", "text/event-stream").build())
         execute(call) { res ->
-            if (!res.isSuccessful) throw ApiException(res.code, "HTTP ${res.code}")
+            if (!res.isSuccessful) throw refusal(res, res.peekBody(64 * 1024).string())
+            if (res.body.contentType()?.subtype != "event-stream") throw stranger(res)
             onOpen()
             val src = res.body.source()
             var event = ""
@@ -589,6 +623,8 @@ class Api(private val session: Session) {
         try { block() } catch (e: SourceException) { throw e } catch (e: IOException) { throw SourceException(e.message ?: "Cannot read the file").apply { initCause(e) } }
 
     private suspend fun uploadChunks(sessionId: String, chunkSize: Long, start: Long, size: Long, open: () -> InputStream, onProgress: (Long) -> Unit, onLastChunk: () -> Unit = {}): Long {
+        // The server's own answer (said), so not one that passes by itself.
+        if (chunkSize <= 0) throw ApiException(500, "The server's answer to this upload makes no sense", said = true)
         var offset = start
         return withContext(Dispatchers.IO) {
             reading(open).use { input ->
@@ -599,7 +635,7 @@ class Api(private val session: Session) {
                         if (k <= 0) { if (input.read() < 0) throw SourceException("File ended before the declared size") else skip-- } else skip -= k
                     }
                 }
-                val buf = ByteArray(chunkSize.toInt())
+                val buf = ByteArray(minOf(chunkSize, CHUNK_MAX).toInt())
                 while (true) {
                     // Never past the declared size: a file that grew since its size was taken (a photo edited in
                     // place) sent a last chunk longer than the upload, which the server refused (400).
@@ -617,10 +653,15 @@ class Api(private val session: Session) {
                     // From here the server may store the file even if this request is stopped (see Uploads.storedAlready).
                     if (offset + n >= size) onLastChunk()
                     val result = putChunk(sessionId, buf, n, offset, size)
+                    if (!result.done) {
+                        if (n == 0) throw SourceException("File ended before the declared size")
+                        // It took the piece but does not count it: sent on, the same would go out for ever, or the file
+                        // would arrive with a gap (it is read from front to back).
+                        if (result.received != offset + n) throw ApiException(500, "The server's answer to this upload makes no sense", said = true)
+                    }
                     offset = result.received
                     onProgress(offset)
                     if (result.done) return@withContext result.node?.id ?: 0L
-                    if (n == 0) throw SourceException("File ended before the declared size")
                 }
                 @Suppress("UNREACHABLE_CODE")
                 error("unreachable")

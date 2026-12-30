@@ -106,9 +106,26 @@ class Offline(context: Context, private val api: Api, private val account: () ->
     fun cachedListing(id: Long): NodeListing? =
         runCatching { json.decodeFromString<NodeListing>(File(root, "dirs/$id.json").readText()) }.getOrNull()
 
-    fun cacheListing(listing: NodeListing) {
-        File(root, "dirs").mkdirs()
-        File(root, "dirs/${listing.node.id}.json").writeText(json.encodeToString(listing))
+    /**
+     * Held while saved listings are written or removed. Not [lock]: a screen that loaded a folder would wait for every
+     * download of a running sync.
+     */
+    private val listings = Any()
+
+    /** A folder was loaded: when it is one of those kept for offline browsing, its saved listing follows. */
+    fun cacheListing(listing: NodeListing) = synchronized(listings) { if (hasCachedListing(listing.node.id)) writeListing(listing) }
+
+    /** Written next to the file and renamed: a stop in the middle of writing leaves the previous listing. */
+    private fun writeListing(listing: NodeListing) = synchronized(listings) {
+        val file = File(root, "dirs/${listing.node.id}.json")
+        file.parentFile?.mkdirs()
+        val tmp = File(root, "dirs/${listing.node.id}.json.tmp")
+        try {
+            tmp.writeText(json.encodeToString(listing))
+            if (!tmp.renameTo(file)) throw java.io.IOException("Could not save ${shownName(listing.node.name)}")
+        } finally {
+            tmp.delete() // still there only when it failed
+        }
     }
 
     suspend fun pin(node: FileNode) {
@@ -175,7 +192,7 @@ class Offline(context: Context, private val api: Api, private val account: () ->
             keep += n.id
             if (n.isDir) {
                 update { it.copy(nodes = it.nodes + (n.id to n)) }
-                cacheListing(listing)
+                writeListing(listing)
                 for (c in listing.children.orEmpty()) {
                     // Unpinned meanwhile: leave the rest of it (this run then removes nothing; the next one tidies up).
                     if (pin !in state.pinned) { complete = false; return }
@@ -185,8 +202,9 @@ class Offline(context: Context, private val api: Api, private val account: () ->
                 fetchedOne(n.name)
             }
         }
+        val pins = state.pinned
         try {
-            for (id in state.pinned) {
+            for (id in pins) {
                 if (id !in state.pinned) continue // unpinned while the ones before it were fetched
                 try {
                     visit(id, id)
@@ -203,7 +221,7 @@ class Offline(context: Context, private val api: Api, private val account: () ->
         } finally {
             save() // also when cancelled or the connection is lost
         }
-        if (complete) cleanup(keep)
+        if (complete) cleanup(keep, pins)
         fetched
     }
 
@@ -260,11 +278,11 @@ class Offline(context: Context, private val api: Api, private val account: () ->
         dir.parentFile?.mkdirs()
         if (dir.exists()) {
             old.parentFile?.mkdirs()
-            if (!dir.renameTo(old)) throw java.io.IOException("Could not save ${n.name}")
+            if (!dir.renameTo(old)) throw java.io.IOException("Could not save ${shownName(n.name)}")
         }
         if (!tmp.renameTo(dir)) {
             old.renameTo(dir) // the previous version back
-            throw java.io.IOException("Could not save ${n.name}")
+            throw java.io.IOException("Could not save ${shownName(n.name)}")
         }
         update { it.copy(etags = it.etags + (n.id to n.etag), nodes = it.nodes + (n.id to n)) }
         if (persist) save()
@@ -290,27 +308,35 @@ class Offline(context: Context, private val api: Api, private val account: () ->
         }
     }
 
-    /** Deletes content no longer reachable from a pinned item. */
-    private fun cleanup(keep: Set<Long>? = null) {
+    /**
+     * Deletes content no longer reachable from a pinned item. [keep]: what a sync of [seen] (the pins it began with)
+     * found; something pinned since was not looked at, so then nothing goes: its own sync tidies up.
+     */
+    private fun cleanup(keep: Set<Long>? = null, seen: Set<Long> = emptySet()) {
         val live = keep ?: return run {
             if (state.pinned.isEmpty()) {
                 File(root, "files").deleteRecursively()
-                File(root, "dirs").deleteRecursively()
+                synchronized(listings) { File(root, "dirs").deleteRecursively() }
                 update { if (it.pinned.isEmpty()) State() else it } // something pinned meanwhile keeps its pin
                 save()
             }
         }
+        var tidy = false
+        update {
+            tidy = seen.containsAll(it.pinned)
+            if (tidy) it.copy(etags = it.etags.filterKeys { id -> id in live }, nodes = it.nodes.filterKeys { id -> id in live }) else it
+        }
+        if (!tidy) return
         File(root, "tmp").deleteRecursively() // downloads that were interrupted
         File(root, "old").deleteRecursively()
         File(root, "files").listFiles()?.forEach { f -> if (f.name.toLongOrNull() !in live) f.deleteRecursively() }
-        File(root, "dirs").listFiles()?.forEach { f -> if (f.nameWithoutExtension.toLongOrNull() !in live) f.delete() }
-        update { it.copy(etags = it.etags.filterKeys { id -> id in live }, nodes = it.nodes.filterKeys { id -> id in live }) }
+        synchronized(listings) { File(root, "dirs").listFiles()?.forEach { f -> if (f.nameWithoutExtension.toLongOrNull() !in live) f.delete() } }
         save()
     }
 
     /** Removes every offline copy and listing (the account was deleted). */
     suspend fun clearAll() = io {
-        root.deleteRecursively()
+        synchronized(listings) { root.deleteRecursively() }
         update { State() }
     }
 

@@ -24,8 +24,8 @@ android {
         applicationId = "io.cloudy.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 63
-        versionName = "1.33.1"
+        versionCode = 64
+        versionName = "1.34.0"
     }
 
     signingConfigs {
@@ -59,6 +59,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // Unit tests run without a phone: what they touch of Android (a Context to put files in) does nothing.
+    testOptions { unitTests.isReturnDefaultValues = true }
     // English only (keeps library translations out of the APK).
     androidResources {
         localeFilters += listOf("en")
@@ -121,4 +123,5 @@ dependencies {
     implementation("androidx.browser:browser:1.10.0")
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1") // the same version as okhttp
 }

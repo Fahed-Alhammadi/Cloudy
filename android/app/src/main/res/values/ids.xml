@@ -1,0 +1,4 @@
+<resources>
+    <!-- On the window: which ground it shows now (see CloudyTheme). -->
+    <item name="ground" type="id" />
+</resources>

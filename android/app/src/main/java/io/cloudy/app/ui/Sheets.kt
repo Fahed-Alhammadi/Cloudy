@@ -32,6 +32,7 @@ import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.ListCache
+import io.cloudy.app.data.shownName
 
 // The parts of the bottom sheets (boards 08 and 09): a file's header, rows of actions, dividers between groups.
 
@@ -59,7 +60,7 @@ fun SheetFileHeader(node: FileNode) {
     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         FileLead(node, 40.dp)
         Column(Modifier.padding(start = 16.dp)) {
-            Text(node.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(shownName(node.name), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val details = listOfNotNull(kindLabel(context, node), if (node.isDir) null else formatSize(node.size), formatWhenLong(context, node.mtime).ifEmpty { null })
             Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -86,7 +87,7 @@ fun SheetAction(label: String, icon: ImageVector, danger: Boolean = false, onCli
 fun CreateAction(label: String, detail: String?, icon: ImageVector, onClick: () -> Unit) =
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(glass.selected), contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Column(Modifier.padding(start = 16.dp)) {
@@ -108,15 +109,15 @@ fun DetailsDialog(node: FileNode, onDismiss: () -> Unit) {
         R.string.details_kind to kindLabel(context, node),
         if (node.isDir && node.size <= 0) null else R.string.details_size to formatSize(node.size),
         formatDate(node.mtime).ifEmpty { null }?.let { R.string.details_modified to it },
-        location?.let { R.string.details_location to it },
-        if (node.owner.isNotEmpty() && node.owner != me?.id) R.string.details_owner to (node.ownerName ?: node.owner) else null,
+        location?.let { R.string.details_location to shownName(it) },
+        if (node.owner.isNotEmpty() && node.owner != me?.id) R.string.details_owner to shownName(node.ownerName ?: node.owner) else null,
         if (node.canEdit != null && node.owner != me?.id) R.string.details_access to context.getString(if (node.canEdit) R.string.can_edit else R.string.view_only) else null,
         if (node.shared) R.string.details_sharing to context.getString(R.string.details_shared_yes) else null,
     )
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { FileTile(node, 40.dp) },
-        title = { Text(node.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        title = { Text(shownName(node.name), maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column {
                 rows.forEach { (label, value) ->

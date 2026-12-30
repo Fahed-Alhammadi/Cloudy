@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Whether the signed-in server answers, as the app's own requests find it (Home's Server card, More → Server
  * connection). Every API call to that server reports here: any answer of the server counts as reached; no connection,
- * or a reverse proxy's 502–504 while the server behind it is down, counts as offline. Nothing is asked just for this.
+ * a reverse proxy's 502–504 while the server behind it is down, or an answer that is not Cloudy's ([ApiException.unreached])
+ * counts as offline. Nothing is asked just for this.
  */
 object Connection {
     enum class State { UNKNOWN, CONNECTED, OFFLINE }

@@ -32,13 +32,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.automirrored.outlined.ViewList
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +66,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
+import io.cloudy.app.data.shownName
 import java.text.Collator
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Circle
@@ -109,7 +107,7 @@ private val SORT_SHORT = mapOf("name" to R.string.sort_short_name, "modified" to
 @Composable
 fun SortRow(grid: Boolean, sort: String, onGrid: (Boolean) -> Unit, onSort: (String) -> Unit, onSelectAll: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clearSides().height(48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val current = stringResource(SORT_SHORT[sort] ?: R.string.sort_short_name)
         val spoken = stringResource(R.string.sort_by, current)
         Box(Modifier.weight(1f)) {
@@ -118,7 +116,7 @@ fun SortRow(grid: Boolean, sort: String, onGrid: (Boolean) -> Unit, onSort: (Str
                 Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp))
                 Text(current, Modifier.padding(start = 8.dp))
             }
-            DropdownMenu(menu, { menu = false }) {
+            GlassMenu(menu, { menu = false }) {
                 SORTS.forEach { (key, label) ->
                     DropdownMenuItem({ Text(stringResource(label)) }, leadingIcon = { RadioButton(sort == key, null) },
                         onClick = { menu = false; onSort(key) })
@@ -182,7 +180,7 @@ fun NodePicture(node: FileNode, modifier: Modifier, iconFraction: Float = 0.6f, 
     var loaded by remember(picture.model) { mutableStateOf(false) }
     Box(modifier, contentAlignment = Alignment.Center) {
         if (picture.model == null || !loaded) FileIcon(node, Modifier.fillMaxSize(iconFraction))
-        if (picture.model != null) AsyncImage(picture.model, node.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        if (picture.model != null) AsyncImage(picture.model, shownName(node.name), Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             onSuccess = { loaded = true }, onError = { picture.onError() })
     }
 }
@@ -192,7 +190,7 @@ fun NodePicture(node: FileNode, modifier: Modifier, iconFraction: Float = 0.6f, 
 fun NodeGrid(items: List<FileNode>, onOpen: (FileNode) -> Unit, onActions: (FileNode) -> Unit, selected: Set<Long>? = null) {
     // Bigger tiles on tablets (a 10-inch screen would otherwise show ten tiny columns).
     LazyVerticalGrid(GridCells.Adaptive(if (wideWindow()) 148.dp else 112.dp), Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 96.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 96.dp + LocalEndSpace.current),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(items, key = { it.id }) { node ->
             NodeTile(node, Modifier.animateItem(), onOpen = { onOpen(node) }, onActions = { onActions(node) },
@@ -210,13 +208,13 @@ private fun NodeTile(
 ) {
     val picture = rememberPicture(node)
     val tileColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, label = "tile")
-    Column(modifier.clip(RoundedCornerShape(12.dp))
+    Column(modifier.clip(RoundedCornerShape(16.dp))
         .background(tileColor)
         .combinedClickable(onClick = onOpen, onLongClick = onActions)
         // While selecting, TalkBack says whether each tile is ticked (the list rows have a checkbox for it).
         .then(if (selecting) Modifier.semantics { this.selected = isSelected } else Modifier)
         .padding(4.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(glass.panel)) {
             NodePicture(node, Modifier.fillMaxSize(), iconFraction = 0.5f, picture = picture)
             if (node.mime.startsWith("video/") && picture.model != null) PlayMark(Modifier.align(Alignment.Center), 32.dp)
             // Badges and the ⋮ button sit on small discs, so they stay readable on any photo.
@@ -236,11 +234,11 @@ private fun NodeTile(
             ) else Box(Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onActions),
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(28.dp).clip(CircleShape).background(if (picture.model != null) disc else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, shownName(node.name)), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
         }
-        Text(node.name, Modifier.fillMaxWidth().padding(top = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Text(shownName(node.name), Modifier.fillMaxWidth().padding(top = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -260,8 +258,8 @@ enum class TypeFilter(@StringRes val label: Int, val matches: (FileNode) -> Bool
 
 @Composable
 fun TypeFilterRow(selected: TypeFilter, onSelect: (TypeFilter) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TypeFilter.entries.forEach { f -> FilterChip(selected == f, { onSelect(f) }, label = { Text(stringResource(f.label)) }) }
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TypeFilter.entries.forEach { f -> GlassChip(selected == f, stringResource(f.label)) { onSelect(f) } }
     }
 }
 

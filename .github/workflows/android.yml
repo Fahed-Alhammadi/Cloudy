@@ -1,12 +1,17 @@
 # Android app (Google Play). Runs when android/ changes.
-#   - every push / pull request: unit tests and debug build
-#   - tag android-X.Y.Z (must match versionName, scripts/version.py check): signed bundle → Play production track
-#     (full rollout; Google reviews it before it goes live). No GitHub release. A versionCode already on Play is skipped.
+#   - every push / pull request: unit tests and debug build (job build); beside them the release bundle, minified as in a
+#     release but not signed (job bundle), and that bundle used on an emulator (job check, tests/android_release.py)
+#   - tag android-X.Y.Z (must match versionName, scripts/version.py check): the same three jobs, with the bundle signed with
+#     the upload key; only when all of them passed does exactly that file (its SHA-256 is compared) go to Google Play, to the
+#     production track (job publish; full rollout, Google reviews it before it goes live). No GitHub release. A
+#     versionCode already on Play is skipped.
+#     A job that failed for an outside reason: "Re-run failed jobs" (the bundle stays the same). A real fault: fix it, use
+#     the next version number.
 # Secrets: ANDROID_KEYSTORE_BASE64 (base64 of android/cloudy-release.keystore), ANDROID_KEYSTORE_PASSWORD,
 #   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, PLAY_SERVICE_ACCOUNT_JSON (Play Developer API service account key).
 # Release notes: android/whatsnew/whatsnew-en-US (one file per Play listing language; update it with each version bump).
 # Variables (optional): PLAY_TRACK (default "production"; "alpha" = closed testing, "internal" = internal testing), PLAY_RELEASE_STATUS (default "completed").
-# Without the secrets the publish job fails (the bundle, if built, is in the workflow artifacts), so the run fails.
+# Without the secrets a release fails before anything is built.
 name: Android
 
 on:
@@ -19,6 +24,8 @@ on:
       - 'scripts/published.mjs'
       - '.github/workflows/android.yml'
       - 'scripts/ci-proof*.sh'
+      - 'scripts/android-previous.sh'
+      - 'tests/android_release.py'
       # The readme and the store pictures are not in the app.
       - '!android/README.md'
       - '!android/playstore/**'
@@ -52,7 +59,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
+      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh scripts/android-previous.sh
       - run: scripts/ci-proof-test.sh
       - id: proof
         env:
@@ -82,56 +89,45 @@ jobs:
       # Keeps Gradle's plugins and libraries between runs (saved from main only, read everywhere else). Without it
       # every run fetched them again, and now and then failed with "Plugin org.jetbrains.kotlin.android was not found".
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      # The release build too (minified with R8, unsigned here): it used to be built for the first time after the
-      # release tag was pushed, so a release-only build error stopped a release instead of a pull request.
-      - name: Unit tests, debug and release APKs
+      - name: Unit tests and debug APK
         working-directory: android
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
-  publish:
-    needs: build
-    if: github.ref_type == 'tag'
+  # What goes to Google Play, built once and from nothing. In a pull request it is the same bundle without the signature, so
+  # a release-only build error (R8) stops the pull request and not the release.
+  bundle:
+    name: Release bundle
+    needs: plan
+    if: needs.plan.outputs.tested == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45 # a stuck step ends here instead of holding a runner for six hours
-    permissions:
-      contents: read
+    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    outputs:
+      version: ${{ steps.bundle.outputs.version }}
+      code: ${{ steps.bundle.outputs.code }}
+      sha256: ${{ steps.bundle.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The Play key is handed only to the two steps that talk to Google Play. It used to be in the environment of
-      # the whole job, where the Gradle build (and every plugin and library it runs) could read it. Secrets can't be
-      # tested in `if` directly, so this step only notes whether the key exists.
-      - id: v
+      - name: Release tag matches the version in the files
+        if: github.ref_type == 'tag'
+        run: python3 scripts/version.py check "$GITHUB_REF_NAME"
+      - name: The secrets a release needs are there
+        if: github.ref_type == 'tag'
         env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          HAS_PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          READY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
         run: |
-          echo "version=$(scripts/version.py get android)" >> "$GITHUB_OUTPUT"
-          echo "play=$HAS_PLAY_KEY" >> "$GITHUB_OUTPUT"
-          [ -n "$KEYSTORE" ] || { echo "::error::No signing secrets: Android $(scripts/version.py get android) can't be published."; exit 1; }
-      - name: Already published? (a re-run after a partly failed release)
-        id: done
-        if: steps.v.outputs.play == 'true'
-        env:
-          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: |
-          rc=0; node scripts/published.mjs android "$(scripts/version.py build android)" || rc=$?
-          [ $rc != 2 ] || exit 1
-          [ $rc != 0 ] || echo "skip=true" >> "$GITHUB_OUTPUT"
+          [ "$READY" = true ] || { echo "::error::No signing or Google Play secrets: $GITHUB_REF_NAME can't be published."; exit 1; }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: steps.done.outputs.skip != 'true'
         with:
           distribution: temurin
           java-version: 21
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        if: steps.done.outputs.skip != 'true'
         with:
           packages: platform-tools platforms;android-37.1 build-tools;36.0.0
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        if: steps.done.outputs.skip != 'true'
-      - name: Build signed Play bundle
-        if: steps.done.outputs.skip != 'true'
+      - name: Upload key (a release only)
+        if: github.ref_type == 'tag'
         working-directory: android
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -141,28 +137,162 @@ jobs:
         run: |
           echo "$KEYSTORE" | base64 -d > cloudy-release.keystore
           printf 'storeFile=cloudy-release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PW" "$ALIAS" "$KEY_PW" > keystore.properties
-          ./gradlew --no-daemon --no-build-cache bundleRelease # built from nothing
-          cp app/build/outputs/bundle/release/app-release.aab "Cloudy-${{ steps.v.outputs.version }}.aab"
+      - id: bundle
+        name: Build the bundle
+        run: |
+          version=$(python3 scripts/version.py get android)
+          (cd android && ./gradlew --no-daemon --no-build-cache bundleRelease)
+          rm -f android/cloudy-release.keystore android/keystore.properties
+          mkdir play
+          cp android/app/build/outputs/bundle/release/app-release.aab "play/Cloudy-$version.aab"
+          cp android/app/build/outputs/mapping/release/mapping.txt play/
+          signed=$(jarsigner -verify "play/Cloudy-$version.aab" | grep -c '^jar verified' || true)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$signed" != 1 ]; then echo "::error::The bundle is not signed"; exit 1; fi
+          sum=$(sha256sum "play/Cloudy-$version.aab" | cut -d' ' -f1)
+          { echo "version=$version"; echo "code=$(python3 scripts/version.py build android)"; echo "sha256=$sum"; } | tee -a "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: play-bundle
+          path: play
+          overwrite: true # "Re-run all jobs" makes a new one
+          if-no-files-found: error
+          # A release's bundle is what the next one is updated from (scripts/android-previous.sh).
+          retention-days: ${{ github.ref_type == 'tag' && 90 || 3 }}
+
+  # Exactly that bundle, installed on an emulator as Google Play would (signed with a key made there), against a Cloudy server
+  # of this commit: sign-in, list, viewer, upload, version, sign-out; then an update from the version before. No secrets here.
+  # The system image is fetched each time (a minute): it is larger than what a cache would save, and nothing old is left in it.
+  check:
+    name: Check the bundle on a phone
+    needs: bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # the bundle of the last release
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cloudy
+          POSTGRES_PASSWORD: cloudy
+          POSTGRES_DB: cloudy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cloudy" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the tags: which version came before
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: play-bundle
+          path: play
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools emulator platforms;android-37.1 build-tools;36.0.0 system-images;android-36;default;x86_64
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: The version before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/android-previous.sh "$RUNNER_TEMP/previous.aab"
+      - name: Start a Cloudy server
+        run: |
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy:cloudy@localhost:5432/cloudy \
+            ADMIN_USER=admin ADMIN_PASSWORD=ci-admin-password nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs http://localhost:8080/api/auth/options >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Start an emulator
+        timeout-minutes: 12
+        run: |
+          # GitHub's machines have KVM, but only root may use it.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name check --package 'system-images;android-36;default;x86_64' --device pixel_7
+          nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -camera-back none -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+            sleep 3
+          done
+      - name: Use it, and update to it
+        env:
+          VERSION: ${{ needs.bundle.outputs.version }}
+          CODE: ${{ needs.bundle.outputs.code }}
+          SHA256: ${{ needs.bundle.outputs.sha256 }}
+        run: |
+          # bundletool 1.18.3, with the SHA-256 that GitHub shows for the release file
+          curl -fsSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c
+          python3 tests/android_release.py --bundle "play/Cloudy-$VERSION.aab" --version "$VERSION" --code "$CODE" --sha256 "$SHA256" \
+            --previous "$RUNNER_TEMP/previous.aab" --bundletool "$RUNNER_TEMP/bundletool.jar" --device emulator-5554 \
+            --server http://127.0.0.1:8080 --user admin --password ci-admin-password --pictures pictures
+      - name: Logs on failure
+        if: failure()
+        run: tail -n 40 "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/emulator.log" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-pictures
+          path: pictures
+          overwrite: true
+          retention-days: 7
+
+  # The bundle that was checked, and no other: nothing is built or signed here. All jobs above must really have passed.
+  publish:
+    needs: [build, bundle, check]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Play key is handed only to the two steps that talk to Google Play.
+      - name: Already published? (a re-run after a partly failed release)
+        id: done
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          CODE: ${{ needs.bundle.outputs.code }}
+        run: |
+          rc=0; node scripts/published.mjs android "$CODE" || rc=$?
+          [ $rc != 2 ] || exit 1
+          [ $rc != 0 ] || echo "skip=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.done.outputs.skip != 'true'
         with:
           name: play-bundle
-          path: |
-            android/Cloudy-*.aab
-            android/app/build/outputs/mapping/release/mapping.txt
+          path: play
+      - name: It is the bundle that was checked
+        if: steps.done.outputs.skip != 'true'
+        env:
+          VERSION: ${{ needs.bundle.outputs.version }}
+          SHA256: ${{ needs.bundle.outputs.sha256 }}
+        run: |
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no checked bundle"; exit 1; }
+          echo "$SHA256  play/Cloudy-$VERSION.aab" | sha256sum -c
       - name: Upload to Google Play
-        if: steps.done.outputs.skip != 'true' && steps.v.outputs.play == 'true'
+        if: steps.done.outputs.skip != 'true'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: io.cloudy.app
-          releaseFiles: android/Cloudy-*.aab
-          mappingFile: android/app/build/outputs/mapping/release/mapping.txt
+          releaseFiles: play/Cloudy-${{ needs.bundle.outputs.version }}.aab
+          mappingFile: play/mapping.txt
           whatsNewDirectory: android/whatsnew # "What's new" per language: whatsnew-<locale>, max 500 characters
           tracks: ${{ vars.PLAY_TRACK || 'production' }}
           status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
-      - name: Not uploaded
-        if: steps.done.outputs.skip != 'true' && steps.v.outputs.play != 'true'
-        run: |
-          echo "::error::PLAY_SERVICE_ACCOUNT_JSON not set. The bundle is in the workflow artifacts; upload it in Play Console."
-          exit 1

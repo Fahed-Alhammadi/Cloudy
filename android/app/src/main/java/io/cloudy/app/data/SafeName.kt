@@ -27,3 +27,11 @@ object SafeName {
     /** An etag reduced to `[A-Za-z0-9_-]` (it names cache folders). */
     fun etag(etag: String): String = etag.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.take(64).ifEmpty { "0" }
 }
+
+private val DIRECTION_MARKS = Regex("[\u202A-\u202E\u2066-\u2069]")
+
+/**
+ * [name] as it is shown: a character that turns the writing direction becomes a visible sign, or "photo\u202Egpj.exe"
+ * reads as "photoexe.jpg". Only for drawing, reading aloud and sentences: what is stored, sent or saved keeps the name.
+ */
+fun shownName(name: String): String = name.replace(DIRECTION_MARKS, "\uFFFD")

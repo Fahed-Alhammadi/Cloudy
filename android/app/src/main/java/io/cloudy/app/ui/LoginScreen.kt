@@ -27,14 +27,12 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Pin
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,12 +44,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -73,8 +73,10 @@ import io.cloudy.app.data.TokenResponse
 import io.cloudy.app.work.BackupSettings
 import io.cloudy.app.work.Jobs
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Runs [work], trying again a few times when the connection itself failed (not when the server answered): on the
@@ -134,6 +136,9 @@ fun LoginScreen() {
         }
         Services.session.signIn(url, r.token, r.user)
         Jobs.schedule(context)
+        // Uploads that were waiting when the server ended the last sign-in go on; another account's go away.
+        val app = context.applicationContext
+        Services.appScope.launch { Uploads.resume(app) }
     }
 
     fun submit() {
@@ -179,7 +184,7 @@ fun LoginScreen() {
         scope.launch {
             try {
                 // A server before 2.7 has no /api/auth/options (or no appPasskeys in it).
-                val options = try { retryingConnection { Services.api.authOptions(url) } } catch (e: ApiException) { if (e.status == 404) null else throw e }
+                val options = try { retryingConnection { Services.api.authOptions(url) } } catch (e: ApiException) { if (e.status == 404 && e.said) null else throw e }
                 if (options?.appPasskeys != true) {
                     error = context.getString(R.string.login_passkey_old_server)
                     return@launch
@@ -276,26 +281,32 @@ fun LoginScreen() {
     // Board 01: the mark and the name, "Log in" and one line on what to enter, the three fields with their icons,
     // the button, then help for people without a server. No permission screen before it (store rules): the network
     // question some phones ask comes from the address probe above.
-    Scaffold { pad ->
+    GlassScaffold(above = true) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.padding(top = 32.dp).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 8.dp, top = 24.dp).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.ic_cloudy_logo), null, modifier = Modifier.width(46.dp))
                     Text("Cloudy", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
                 }
-                Text(stringResource(R.string.login_button), Modifier.padding(top = 36.dp).semantics { heading() }, style = MaterialTheme.typography.displaySmall)
-                Text(stringResource(R.string.login_intro), Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyLarge,
+                Text(stringResource(R.string.login_button), Modifier.padding(start = 8.dp, top = 20.dp).semantics { heading() }, style = MaterialTheme.typography.displaySmall)
+                Text(stringResource(R.string.login_intro), Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Looked at again and again: files that were still being copied when the sign-in ended are noted one after the other.
+                val waitingFiles by produceState(0) { while (true) { value = withContext(Dispatchers.IO) { Services.kept.waiting() }; delay(1000) } }
+                if (waitingFiles > 0) Text(pluralStringResource(R.plurals.login_uploads_wait, waitingFiles, waitingFiles),
+                    Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.bodyMedium)
+                // The form is one panel, up to the ways to sign in.
+                Column(Modifier.fillMaxWidth().panel(radius = 24.dp).padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(server, { server = it }, enabled = fieldsOn, label = { Text(stringResource(R.string.login_server)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     leadingIcon = { Icon(Icons.Outlined.Language, null) },
                     supportingText = { Text(stringResource(R.string.login_server_hint)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next))
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next), colors = fieldColors())
                 OutlinedTextField(user, { user = it }, enabled = fieldsOn, label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     leadingIcon = { Icon(Icons.Outlined.Person, null) },
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next), colors = fieldColors())
                 PasswordField(password, { password = it }, stringResource(R.string.login_password), Modifier.fillMaxWidth(), enabled = fieldsOn,
                     imeAction = ImeAction.Go,
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!locked) submit() }),
@@ -305,7 +316,7 @@ fun LoginScreen() {
                         leadingIcon = { Icon(Icons.Outlined.Pin, null) },
                         supportingText = { Text(stringResource(R.string.login_code_hint)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!locked) submit() }))
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!locked) submit() }), colors = fieldColors())
                 }
                 // The error opens in place (and is announced by TalkBack) instead of making the form jump.
                 androidx.compose.animation.AnimatedVisibility(error != null) {
@@ -317,9 +328,9 @@ fun LoginScreen() {
                         Text(shown[0], color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
                     }
                 }
-                Button(colors = cloudyButtonColors(), onClick = ::submit, enabled = !locked && user.isNotBlank() && password.isNotEmpty() && server.length > 8,
-                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 56.dp)) {
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = androidx.compose.ui.graphics.Color.White)
+                PrimaryButton(onClick = ::submit, enabled = !locked && user.isNotBlank() && password.isNotEmpty() && server.length > 8,
+                    modifier = Modifier.padding(top = 4.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else Text(stringResource(R.string.login_button), style = MaterialTheme.typography.titleMedium)
                 }
                 // Passkey sign-in through the server's own page (server 2.7+), once there is an address to open.
@@ -347,17 +358,18 @@ fun LoginScreen() {
                         TextButton(onClick = ::forgetAttempt, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.cancel)) }
                     }
                 }
+                }
                 // Password reset by email happens on the web (the link in the email opens the browser anyway).
                 TextButton(enabled = server.length > 8 && !locked, onClick = {
                     var url = server.trim().trimEnd('/')
                     if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$url/#/forgot"))) }
                 }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.login_forgot)) }
-                Text(stringResource(R.string.login_token_note), Modifier.fillMaxWidth(),
+                Text(stringResource(R.string.login_token_note), Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 // Cloudy is a client for your own server: new users land here without one, so point them at the install guide.
-                TextButton(onClick = { openUrl(context, INSTALL_URL) }, modifier = Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally)) {
+                TextButton(onClick = { openUrl(context, INSTALL_URL) }, modifier = Modifier.padding(top = 8.dp).align(Alignment.CenterHorizontally)) {
                     Text(stringResource(R.string.login_no_server), style = MaterialTheme.typography.titleSmall)
                 }
             }

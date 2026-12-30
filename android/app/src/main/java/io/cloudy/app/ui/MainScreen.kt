@@ -16,26 +16,26 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Image
@@ -49,7 +49,6 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,7 +58,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -101,27 +103,31 @@ private val TAB_ROUTES = setOf(HOME, FILES, PHOTOS, SHARED, MORE)
 
 private fun NavBackStackEntry.isTab(): Boolean = destination.route in TAB_ROUTES
 
+// The screens are see-through over the ground, so the old one has faded out before the new one appears (never both at
+// once, also under the finger in a predictive back): the first third of the time is the old one's, the rest the new one's.
 private fun NavScope.enter(back: Boolean, tabSwitch: Boolean): EnterTransition =
     if (tabSwitch || (initialState.isTab() && targetState.isTab()))
         fadeIn(tween(210, delayMillis = 90)) + scaleIn(tween(210, delayMillis = 90), initialScale = 0.97f)
     else slideIntoContainer(if (back) SlideDirection.End else SlideDirection.Start, tween(NAV_MS, easing = NavEasing)) { it / 5 } +
-        fadeIn(tween(NAV_MS * 2 / 3, delayMillis = NAV_MS / 6))
+        fadeIn(tween(NAV_MS * 2 / 3, delayMillis = NAV_MS / 3))
 
 private fun NavScope.exit(back: Boolean, tabSwitch: Boolean): ExitTransition =
     if (tabSwitch || (initialState.isTab() && targetState.isTab())) fadeOut(tween(90))
     else slideOutOfContainer(if (back) SlideDirection.End else SlideDirection.Start, tween(NAV_MS, easing = NavEasing)) { it / 5 } +
         fadeOut(tween(NAV_MS / 3))
 
-private class Tab(val route: String, val label: Int, val icon: ImageVector, val selectedIcon: ImageVector)
+private class Tab(val route: String, val label: Int, val icon: ImageVector)
 
-// Outlined at rest, filled when selected (Material): the current tab reads at a glance, not by color alone.
+// Line icons; the current tab is blue on a soft pill, so it reads at a glance and not by colour alone.
 private val TABS = listOf(
-    Tab(HOME, R.string.tab_home, Icons.Outlined.Home, Icons.Filled.Home),
-    Tab(FILES, R.string.tab_files, Icons.Outlined.Folder, Icons.Filled.Folder),
-    Tab(PHOTOS, R.string.tab_photos, Icons.Outlined.Image, Icons.Filled.Image),
-    Tab(SHARED, R.string.tab_shared, Icons.Outlined.People, Icons.Filled.People),
-    Tab(MORE, R.string.tab_more, Icons.Outlined.MoreHoriz, Icons.Filled.MoreHoriz),
+    Tab(HOME, R.string.tab_home, Icons.Outlined.Home),
+    Tab(FILES, R.string.tab_files, Icons.Outlined.Folder),
+    Tab(PHOTOS, R.string.tab_photos, Icons.Outlined.Image),
+    Tab(SHARED, R.string.tab_shared, Icons.Outlined.People),
+    Tab(MORE, R.string.tab_more, Icons.Outlined.MoreHoriz),
 )
+
+private val BarShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
 
 /** [shareArrivals] goes up with every share from another app that arrives while the app is open (see below). */
 @Composable
@@ -144,14 +150,19 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
     val route = entry?.destination?.route
     // On the tabs' first screens and in folders (a folder is a step inside Files, not a separate page); screens
     // opened on top (a file, settings pages, search) have the whole height.
-    val showBar = entry?.isTab() == true || route == "files/{id}"
+    // The first frame has no entry yet: bar and rail are then as they were before a rotation, and there at a start (without
+    // this the first frame, which stays for a moment on a slow start, had no tabs and jumped when they came).
+    var lastRoute by rememberSaveable { mutableStateOf(HOME) }
+    LaunchedEffect(route) { if (route != null) lastRoute = route }
+    val shown = route ?: lastRoute
+    val showBar = shown in TAB_ROUTES || shown == "files/{id}"
 
     // Wide windows (tablets, foldables, desktop) and phones in landscape get a navigation rail at the side: a bottom
     // bar would stretch three buttons across the width and take height that landscape doesn't have.
     // The rail stays while browsing (there is room for it), so tabs can be switched from inside a folder; only the
     // viewer hides it. Each tab keeps its own place: coming back to Files returns to the folder it was left in.
     val useRail = hasRail()
-    val showRail = useRail && route != null && route != "preview/{id}"
+    val showRail = useRail && shown != "preview/{id}"
     // The tab the current screen belongs to: the last tab screen passed on the way here.
     var currentTab by rememberSaveable { mutableStateOf(HOME) }
     val tabSwitch = remember { booleanArrayOf(false) } // the navigation under way was a tap on a tab (read by the transitions)
@@ -201,15 +212,16 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
     // Messages show as snackbars while this screen is on view (see Snacks), above the navigation bar; without the
     // bar (a file, a settings page) above the system's own.
     androidx.lifecycle.compose.LifecycleStartEffect(Unit) { Snacks.attached++; onStopOrDispose { Snacks.attached-- } }
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), snackbarHost = {
+    GlassScaffold(above = true, contentWindowInsets = WindowInsets(0, 0, 0, 0), snackbarHost = {
         CloudySnackbarHost(if (showBar && !useRail) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
     }, bottomBar = {
         AnimatedVisibility(showBar && !useRail, enter = if (navReady) expandVertically(tween(NAV_MS, easing = NavEasing)) + fadeIn(tween(NAV_MS)) else EnterTransition.None,
             exit = shrinkVertically(tween(NAV_MS, easing = NavEasing)) + fadeOut(tween(NAV_MS / 2))) {
-            NavigationBar {
+            // Solid, not see-through: glass over a scrolling list needs blur, which is slow or missing on many phones.
+            NavigationBar(Modifier.clip(BarShape).border(1.dp, glass.line, BarShape)) {
                 TABS.forEach { t ->
                     val selected = t.route == currentTab
-                    NavigationBarItem(selected = selected, icon = { Icon(if (selected) t.selectedIcon else t.icon, null) },
+                    NavigationBarItem(selected = selected, icon = { Icon(t.icon, null) },
                         label = { Text(stringResource(t.label), maxLines = 1, style = cappedText(MaterialTheme.typography.labelMedium)) }, onClick = { select(t.route) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
                             selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.secondaryContainer))
@@ -219,23 +231,32 @@ fun MainScreen(sharedUris: MutableState<List<Uri>>, shareArrivals: Int) {
     }) { pad ->
         Row(Modifier.padding(pad).consumeWindowInsets(pad)) {
             // The screens stop insetting for the start edge by exactly the width the rail has at this moment, also while it slides.
+            // Measured on a box that is always there: once the rail is gone it reports no size, and the viewer kept the last width
+            // (its back arrow and the text were then under a camera cutout at that side).
             var railWidth by remember { mutableStateOf(0.dp) }
             val density = LocalDensity.current
-            AnimatedVisibility(showRail, Modifier.onSizeChanged { railWidth = with(density) { it.width.toDp() } },
-                enter = if (navReady) expandHorizontally(tween(NAV_MS, easing = NavEasing)) + fadeIn(tween(NAV_MS)) else EnterTransition.None,
-                exit = shrinkHorizontally(tween(NAV_MS, easing = NavEasing)) + fadeOut(tween(NAV_MS / 2))) {
-                NavigationRail(containerColor = MaterialTheme.colorScheme.background,
-                    windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)) {
-                    // At the top, as on board 14 (they used to sit in the middle of the edge).
-                    Spacer(Modifier.height(12.dp))
-                    TABS.forEach { t ->
-                        val selected = t.route == currentTab
-                        NavigationRailItem(selected = selected, icon = { Icon(if (selected) t.selectedIcon else t.icon, null) },
-                            label = { Text(stringResource(t.label), maxLines = 1, style = cappedText(MaterialTheme.typography.labelMedium)) }, onClick = { select(t.route) },
-                            colors = NavigationRailItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.secondaryContainer))
+            Box(Modifier.onSizeChanged { railWidth = with(density) { it.width.toDp() } }) {
+                androidx.compose.animation.AnimatedVisibility(showRail,
+                    enter = if (navReady) expandHorizontally(tween(NAV_MS, easing = NavEasing)) + fadeIn(tween(NAV_MS)) else EnterTransition.None,
+                    exit = shrinkHorizontally(tween(NAV_MS, easing = NavEasing)) + fadeOut(tween(NAV_MS / 2))) {
+                    // A panel of its own at the edge. On a phone on its side the five tabs need the whole height.
+                    val short = shortWindow()
+                    Box(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+                        .padding(start = 12.dp, top = if (short) 2.dp else 12.dp, bottom = if (short) 2.dp else 12.dp).panel(radius = 24.dp)) {
+                        NavigationRail(containerColor = Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
+                            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = if (short) 0.dp else 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // At the top, as on board 14 (they used to sit in the middle of the edge).
+                                TABS.forEach { t ->
+                                    val selected = t.route == currentTab
+                                    NavigationRailItem(selected = selected, icon = { Icon(t.icon, null) },
+                                        label = { Text(stringResource(t.label), maxLines = 1, style = cappedText(MaterialTheme.typography.labelMedium)) }, onClick = { select(t.route) },
+                                        colors = NavigationRailItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = MaterialTheme.colorScheme.secondaryContainer))
+                                }
+                            }
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
                 }
             }
             NavHost(nav, startDestination = HOME, modifier = Modifier.weight(1f).consumeWindowInsets(PaddingValues(start = railWidth)),

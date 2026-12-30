@@ -1,6 +1,9 @@
 <resources>
     <color name="ic_launcher_background">#2563EB</color>
-    <color name="window_bg">#F8FAFC</color>
+    <!-- The ground's plain colour (theme/CloudyTokens.kt: background), until the app draws the ground itself. -->
+    <color name="window_bg">#E8F0FC</color>
+    <color name="window_bg_light">#E8F0FC</color>
+    <color name="window_bg_dark">#090E1C</color>
     <!-- Behind 3-button navigation on Android 8–9 (enableEdgeToEdge defaults). -->
     <color name="nav_scrim">#E6FFFFFF</color>
 </resources>

@@ -13,4 +13,24 @@
         <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
     </style>
     <style name="Theme.Cloudy" parent="Base.Theme.Cloudy" />
+    <!-- The start screen of Android 12 and later when Appearance is not the phone's own (values-v31). -->
+    <style name="Theme.Cloudy.Start.Light" parent="Theme.Cloudy" />
+    <style name="Theme.Cloudy.Start.Dark" parent="Theme.Cloudy" />
+    <style name="Calendar.Dark.Picker" parent="android:Widget.Material.DatePicker">
+        <item name="android:headerBackground">#2563EB</item>
+    </style>
+    <!-- The calendar for a link's end date. -->
+    <style name="Calendar.Light" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#1D4ED8</item>
+        <item name="android:colorBackgroundFloating">#FCFDFF</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+    </style>
+    <style name="Calendar.Dark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#7DB4FF</item>
+        <item name="android:colorBackgroundFloating">#172138</item>
+        <item name="android:datePickerStyle">@style/Calendar.Dark.Picker</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+    </style>
 </resources>

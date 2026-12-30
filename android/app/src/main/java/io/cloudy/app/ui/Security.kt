@@ -8,30 +8,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +51,7 @@ import io.cloudy.app.Services
 import io.cloudy.app.data.ApiException
 import io.cloudy.app.data.AppLock
 import io.cloudy.app.data.AppPassword
+import io.cloudy.app.data.shownName
 import kotlinx.coroutines.launch
 
 /** The activity behind a Compose context (needed for the biometric prompt). */
@@ -70,13 +68,13 @@ fun LockScreen() {
     val title = stringResource(R.string.locked_title)
     val subtitle = stringResource(R.string.unlock_subtitle)
     LaunchedEffect(Unit) { activity?.let { AppLock.unlock(it, title, subtitle) } }
-    Scaffold { pad ->
+    GlassScaffold(above = true) { pad ->
         Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
                 Text(title, style = MaterialTheme.typography.titleLarge)
-                Text(subtitle, color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center)
-                Button(colors = cloudyButtonColors(), onClick = { activity?.let { AppLock.unlock(it, title, subtitle) } }) { Text(stringResource(R.string.unlock)) }
+                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                PrimaryButton(onClick = { activity?.let { AppLock.unlock(it, title, subtitle) } }) { Text(stringResource(R.string.unlock)) }
             }
         }
     }
@@ -120,11 +118,8 @@ fun ChangePasswordScreen(nav: NavController) {
         }
     }
 
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.change_password)) },
-            navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
-    }) { pad ->
-        Column(Modifier.padding(pad).imePadding().fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth().padding(16.dp),
+    GlassScaffold(topBar = { BackTopBar(stringResource(R.string.change_password), nav) }) { pad ->
+        Column(Modifier.padding(pad).imePadding().fillMaxSize().verticalScroll(rememberScrollState()).wrapContentHeight(Alignment.Top).readableWidth().padding(16.dp).padding(bottom = LocalEndSpace.current).fillMaxWidth().panel().padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PasswordField(current, { current = it; currentError = null; error = null }, stringResource(R.string.current_password), Modifier.fillMaxWidth(),
                 enabled = !busy, isError = currentError != null, supportingText = currentError?.let { { Text(it) } }, imeAction = ImeAction.Next)
@@ -134,9 +129,9 @@ fun ChangePasswordScreen(nav: NavController) {
                 enabled = !busy, isError = mismatch, supportingText = if (mismatch) { { Text(stringResource(R.string.passwords_dont_match)) } } else null,
                 imeAction = ImeAction.Done, keyboardActions = KeyboardActions(onDone = { save() }))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-            Text(stringResource(R.string.change_password_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-            Button(colors = cloudyButtonColors(), onClick = { save() }, enabled = canSave, modifier = Modifier.align(Alignment.End)) {
-                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.change_password))
+            Text(stringResource(R.string.change_password_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PrimaryButton(onClick = { save() }, enabled = canSave, modifier = Modifier.align(Alignment.End)) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant) else Text(stringResource(R.string.change_password))
             }
         }
     }
@@ -158,23 +153,20 @@ fun DevicesScreen(nav: NavController) {
     }
     LaunchedEffect(Unit) { load() }
 
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.devices)) },
-            navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
-    }) { pad ->
+    GlassScaffold(topBar = { BackTopBar(stringResource(R.string.devices), nav) }) { pad ->
         Column(Modifier.padding(pad)) {
-            Text(stringResource(R.string.devices_intro), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+            Text(stringResource(R.string.devices_intro), Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val list = items
             when {
                 list == null && loadError != null -> EmptyState(Icons.Outlined.CloudOff, loadError!!) { loadError = null; scope.launch { load() } }
                 list == null -> Loading()
                 list.isEmpty() -> EmptyState(Icons.Outlined.Devices, stringResource(R.string.no_devices))
-                else -> LazyColumn {
-                    items(list, key = { it.id }) { p ->
-                        ListItem(
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalEndSpace.current)) {
+                    itemsIndexed(list, key = { _, it -> it.id }) { i, p ->
+                        ListItem(modifier = Modifier.panel(i == 0, i == list.lastIndex), colors = settingsRowColors(),
                             leadingContent = { Icon(if (p.current) Icons.Outlined.PhoneAndroid else Icons.Outlined.Devices, null) },
-                            headlineContent = { Text(if (p.current) "${p.name} · ${stringResource(R.string.this_device)}" else p.name) },
+                            headlineContent = { Text(if (p.current) "${shownName(p.name)} · ${stringResource(R.string.this_device)}" else shownName(p.name)) },
                             supportingContent = {
                                 Text(listOf(
                                     stringResource(R.string.device_added, formatDate(p.createdAt)),
@@ -190,7 +182,7 @@ fun DevicesScreen(nav: NavController) {
         }
     }
     revoking?.let { p ->
-        ConfirmDialog(stringResource(R.string.revoke_title), stringResource(R.string.revoke_text, p.name), stringResource(R.string.revoke), { revoking = null }) {
+        ConfirmDialog(stringResource(R.string.revoke_title), stringResource(R.string.revoke_text, shownName(p.name)), stringResource(R.string.revoke), { revoking = null }) {
             revoking = null
             scope.launch {
                 runCatching { Services.api.revokeAppPassword(p.id) }.onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }

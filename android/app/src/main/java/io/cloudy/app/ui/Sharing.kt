@@ -5,9 +5,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,19 +51,15 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
@@ -104,6 +103,7 @@ import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.Share
 import io.cloudy.app.data.Sharees
 import io.cloudy.app.data.SharingRules
+import io.cloudy.app.data.shownName
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -129,7 +129,7 @@ import kotlinx.coroutines.launch
 fun SharedScreen(nav: NavController) {
     var side by rememberSaveable { mutableIntStateOf(0) } // 0 with you, 1 by you, 2 links
     val selection = remember { SelectionHost() }
-    Scaffold(topBar = {
+    GlassScaffold(topBar = {
         selection.actions?.let { SelectionTopBar(it) } ?: TabHeader(stringResource(R.string.tab_shared)) {
             IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
         }
@@ -139,14 +139,16 @@ fun SharedScreen(nav: NavController) {
             Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), contentAlignment = Alignment.CenterStart) {
                 SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
                     listOf(R.string.shared_with_you_side, R.string.shared_by_you_side, R.string.links).forEachIndexed { i, label ->
-                        SegmentedButton(side == i, { side = i }, SegmentedButtonDefaults.itemShape(i, 3), Modifier.weight(1f)) {
+                        SegmentedButton(side == i, { side = i }, SegmentedButtonDefaults.itemShape(i, 3, RoundedCornerShape(24.dp)), Modifier.weight(1f),
+                            colors = SegmentedButtonDefaults.colors(inactiveContainerColor = glass.panel)) {
                             Text(stringResource(label), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
             // Each side is its own list with its own cache; switching sides starts the other at its top.
-            Crossfade(side, label = "shared side") { s ->
+            // One fades out before the next appears: the lists are see-through.
+            AnimatedContent(side, transitionSpec = { fadeIn(tween(210, delayMillis = 90)) togetherWith fadeOut(tween(90)) }, label = "shared side") { s ->
                 when (s) {
                     0 -> NodeListContent(nav, "shared-in", host = selection)
                     1 -> NodeListContent(nav, "shared-out", host = selection)
@@ -207,31 +209,30 @@ private fun SharedLinks(nav: NavController) {
             error != null && list == null -> EmptyState(Icons.Outlined.CloudOff, error!!) { scope.launch { load() } }
             list == null -> Loading()
             list.isEmpty() -> EmptyState(Icons.Outlined.Link, stringResource(R.string.links_empty_text), title = stringResource(R.string.links_empty_title))
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(list, key = { it.id }) { sh ->
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalEndSpace.current)) {
+                itemsIndexed(list, key = { _, it -> it.id }) { i, sh ->
                     val node = sh.node!!
                     val (summary, ended) = linkSummary(sh)
                     val files = stringResource(R.string.tab_files)
                     var menu by remember { mutableStateOf(false) }
-                    ListItem(
-                        modifier = Modifier.animateItem().clickable { openNode(nav, node) },
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                        leadingContent = { FileLead(node) },
-                        headlineContent = { Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = {
+                    PanelRow(
+                        modifier = Modifier.animateItem().panel(i == 0, i == list.lastIndex).clickable { openNode(nav, node) },
+                        leading = { FileLead(node) },
+                        title = { Text(shownName(node.name), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
+                        detail = {
                             Column {
                                 Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     color = if (ended) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                                val where = listOfNotNull(sh.label?.ifBlank { null }, node.location?.let { it.ifEmpty { files } })
+                                val where = listOfNotNull(sh.label?.ifBlank { null }, node.location?.let { it.ifEmpty { files } }).map(::shownName)
                                 if (where.isNotEmpty()) Text(where.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         },
-                        trailingContent = {
+                        trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                sh.url?.let { url -> IconButton(onClick = { copyText(context, Services.api.url(url)) }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link_of, node.name)) } }
+                                sh.url?.let { url -> IconButton(onClick = { copyText(context, Services.api.url(url)) }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link_of, shownName(node.name))) } }
                                 Box {
-                                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, node.name), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    DropdownMenu(menu, { menu = false }) {
+                                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions_for, shownName(node.name)), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                    GlassMenu(menu, { menu = false }) {
                                         DropdownMenuItem({ Text(stringResource(R.string.manage_link)) }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                                             onClick = { menu = false; manage = node })
                                         sh.url?.let { url ->
@@ -447,8 +448,9 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
     val scroll = rememberScrollState()
     val today = LocalDate.now()
     val latest = rules.maxExpiryDays.takeIf { it > 0 }?.let { today.plusDays(it.toLong()) }
+    val dark = isDarkTheme()
     fun pickDay(start: LocalDate, onPick: (LocalDate) -> Unit) =
-        DatePickerDialog(context, { _, y, m, d -> onPick(LocalDate.of(y, m + 1, d)) }, start.year, start.monthValue - 1, start.dayOfMonth).apply {
+        DatePickerDialog(context, if (dark) R.style.Calendar_Dark else R.style.Calendar_Light, { _, y, m, d -> onPick(LocalDate.of(y, m + 1, d)) }, start.year, start.monthValue - 1, start.dayOfMonth).apply {
             datePicker.minDate = System.currentTimeMillis()
             latest?.let { datePicker.maxDate = it.atTime(23, 59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }
         }.show()
@@ -464,8 +466,8 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { leading() }
             Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(shownName(title), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (detail.isNotEmpty()) Text(shownName(detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             end()
         }
@@ -475,14 +477,14 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
     fun AccessButton(edit: Boolean, enabled: Boolean, who: String, onEdit: (Boolean) -> Unit, onRemove: (() -> Unit)?) {
         var open by remember { mutableStateOf(false) }
         val label = stringResource(if (edit) R.string.can_edit else R.string.can_view)
-        val describe = stringResource(R.string.access_for, who, label)
+        val describe = stringResource(R.string.access_for, shownName(who), label)
         Box {
-            OutlinedButton(onClick = { open = true }, enabled = enabled, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(start = 12.dp, end = 8.dp),
+            OutlinedButton(onClick = { open = true }, enabled = enabled, contentPadding = PaddingValues(start = 12.dp, end = 8.dp),
                 modifier = Modifier.heightIn(min = 40.dp).semantics { contentDescription = describe }) {
                 Text(label, color = MaterialTheme.colorScheme.onSurface)
                 Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            DropdownMenu(open, { open = false }) {
+            GlassMenu(open, { open = false }) {
                 DropdownMenuItem({ Text(stringResource(R.string.can_view)) }, onClick = { open = false; if (edit) onEdit(false) })
                 DropdownMenuItem({ Text(stringResource(R.string.can_edit)) }, onClick = { open = false; if (!edit) onEdit(true) })
                 onRemove?.let { remove ->
@@ -528,7 +530,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                 FileLead(node, 40.dp)
                 Column(Modifier.padding(start = 16.dp)) {
                     Text(stringResource(R.string.share), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                    Text(node.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shownName(node.name), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             val list = shares
@@ -547,7 +549,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                 // ---- people and groups
                 Heading(R.string.people_and_groups)
                 OutlinedTextField(target, { target = it }, Modifier.fillMaxWidth(),
-                    placeholder = { Text(stringResource(R.string.add_people_or_groups)) }, singleLine = true, shape = RoundedCornerShape(8.dp),
+                    placeholder = { Text(stringResource(R.string.add_people_or_groups)) }, singleLine = true, colors = fieldColors(),
                     leadingIcon = { Icon(Icons.Outlined.PersonAdd, null) },
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
                 // People with their picture, then groups; five at most. Not the one already in the field.
@@ -556,19 +558,19 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                 users.forEach { u ->
                     Row(Modifier.fillMaxWidth().clickable { target = u.id }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(u.displayName.ifBlank { u.id }, 32.dp, u.id, u.avatar)
-                        Text(if (u.displayName.isBlank()) u.id else "${u.displayName} (${u.id})", Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(shownName(if (u.displayName.isBlank()) u.id else "${u.displayName} (${u.id})"), Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 suggestions?.groups.orEmpty().filter { "group:${it.id}" != typed }.take(5 - users.size).forEach { g ->
                     Row(Modifier.fillMaxWidth().clickable { target = "group:${g.id}" }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Groups, null) }
-                        Text(stringResource(R.string.group_name, g.id), Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(stringResource(R.string.group_name, shownName(g.id)), Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 // Who is being added may view or edit; Share sends it (disabled meanwhile: a second tap would share twice).
                 if (target.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                     AccessButton(canEdit, enabled = true, who = target.trim(), onEdit = { canEdit = it }, onRemove = null)
-                    Button(onClick = { SharingWork.shareWith(app, node.id, target.trim(), canEdit) }, enabled = !adding, colors = cloudyButtonColors(),
+                    PrimaryButton(onClick = { SharingWork.shareWith(app, node.id, target.trim(), canEdit) }, enabled = !adding,
                         modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.share)) }
                 }
                 // The owner first: you, or whoever shared it with you.
@@ -613,14 +615,14 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                     Text(stringResource(R.string.links_off), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
-                val card = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).padding(16.dp)
+                val card = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp))
+                    .background(glass.fill).padding(16.dp)
                 links.forEach { sh ->
                     val busy = sh.id in SharingWork.updating
                     val url = sh.url?.let { Services.api.url(it) }
                     Column(card) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(40.dp).clip(CircleShape).background(glass.selected), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.Link, null, tint = MaterialTheme.colorScheme.primary)
                             }
                             Column(Modifier.padding(start = 16.dp)) {
@@ -647,7 +649,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                             LaunchedEffect(sh.id) { runCatching { field.requestFocus() } } // the keyboard comes up with the field
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(passwordText, { passwordText = it }, Modifier.weight(1f).focusRequester(field), label = { Text(stringResource(R.string.link_password_new)) },
-                                    singleLine = true, isError = short, shape = RoundedCornerShape(8.dp),
+                                    singleLine = true, isError = short, colors = fieldColors(),
                                     supportingText = { Text(stringResource(R.string.link_password_short)) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                                 TextButton(enabled = passwordText.length >= 4 && !busy, onClick = { SharingWork.setPassword(app, node.id, sh, passwordText) },
@@ -677,7 +679,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                             Spacer(Modifier.weight(1f))
                             url?.let { u ->
                                 IconButton(onClick = { shareText(context, u) }) { Icon(Icons.Outlined.Share, stringResource(R.string.send_link)) }
-                                Button(onClick = { copyText(context, u) }, colors = cloudyButtonColors(), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                                PrimaryButton(onClick = { copyText(context, u) }, contentPadding = PaddingValues(horizontal = 20.dp)) {
                                     Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)); Text(stringResource(R.string.copy_link), Modifier.padding(start = 8.dp), maxLines = 1)
                                 }
                             }
@@ -693,7 +695,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                     if (rules.requirePassword || latest != null) {
                         Text(stringResource(R.string.link_rules), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (rules.requirePassword) OutlinedTextField(newPassword, { newPassword = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
-                            label = { Text(stringResource(R.string.password)) }, singleLine = true, isError = short, shape = RoundedCornerShape(8.dp),
+                            label = { Text(stringResource(R.string.password)) }, singleLine = true, isError = short, colors = fieldColors(),
                             supportingText = { Text(stringResource(R.string.link_password_short)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                         latest?.let { last ->
@@ -705,7 +707,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                         if (newLinkForm && links.isNotEmpty()) TextButton(onClick = { newLinkForm = false; newPassword = "" }) { Text(stringResource(R.string.cancel)) }
-                        Button(enabled = !creating && (!rules.requirePassword || newPassword.length >= 4), colors = cloudyButtonColors(), onClick = {
+                        PrimaryButton(enabled = !creating && (!rules.requirePassword || newPassword.length >= 4), onClick = {
                             SharingWork.createLink(app, node.id, if (rules.requirePassword) newPassword else "", latest?.let { (newEnd ?: it).toString() }, false)
                         }) { Text(stringResource(R.string.create_link)) }
                     }
@@ -726,7 +728,7 @@ fun SharingSheet(node: FileNode, onDismiss: () -> Unit) {
     stopping?.let { sh ->
         val link = sh.type == "link"
         ConfirmDialog(stringResource(if (link) R.string.delete_link else R.string.stop_sharing),
-            if (link) stringResource(R.string.stop_link_text) else stringResource(R.string.stop_user_text, sh.shareWithName?.ifBlank { null } ?: sh.shareWith ?: "", node.name),
+            if (link) stringResource(R.string.stop_link_text) else stringResource(R.string.stop_user_text, shownName(sh.shareWithName?.ifBlank { null } ?: sh.shareWith ?: ""), shownName(node.name)),
             stringResource(if (link) R.string.delete else R.string.remove), { stopping = null }) {
             stopping = null
             SharingWork.stop(app, node.id, sh)

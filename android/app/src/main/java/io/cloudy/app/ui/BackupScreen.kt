@@ -7,7 +7,6 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,14 +26,13 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -64,6 +63,7 @@ import androidx.navigation.NavController
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.cloudy.app.R
+import io.cloudy.app.data.shownName
 import io.cloudy.app.work.BackupSettings
 import io.cloudy.app.work.BackupWorker
 import io.cloudy.app.work.Jobs
@@ -156,13 +156,13 @@ fun BackupScreen(nav: NavController) {
     // Turned on in Cloudy, but access was taken away in the system settings since: the same card.
     val noAccess = denied || (enabled && !access)
 
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.photo_backup), nav) }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 24.dp)) {
+    GlassScaffold(topBar = { BackTopBar(stringResource(R.string.photo_backup), nav) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = 24.dp + LocalEndSpace.current)) {
             val colors = MaterialTheme.colorScheme
             val on = enabled && !noAccess
             // The main switch: a card that turns blue when on.
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(if (on) colors.primaryContainer else colors.surfaceContainerHigh)
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().panel()
+                .background(if (on) glass.selected else Color.Transparent)
                 .toggleRow(on) { want ->
                     if (want) {
                         enabled = true
@@ -181,14 +181,14 @@ fun BackupScreen(nav: NavController) {
 
             if (noAccess) {
                 // Board 11b: why, in one line, and the way to fix it. Never a prompt of our own before Android's.
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cloudy.warningSoft)
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(PanelRadius)).background(cloudy.warningSoft)
                     .padding(16.dp).semantics(mergeDescendants = false) { liveRegion = LiveRegionMode.Polite }) {
                     Icon(Icons.Outlined.WarningAmber, null, tint = cloudy.warning, modifier = Modifier.size(24.dp))
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text(stringResource(R.string.backup_no_access_title), style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                         Text(stringResource(R.string.backup_no_access_text), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurface)
-                        Button(colors = cloudyButtonColors(), modifier = Modifier.padding(top = 12.dp), onClick = {
+                        PrimaryButton(modifier = Modifier.padding(top = 12.dp), onClick = {
                             runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.fromParts("package", context.packageName, null))) }
                         }) {
@@ -199,8 +199,7 @@ fun BackupScreen(nav: NavController) {
                 }
             } else if (on && (run.running || run.waiting)) {
                 // What the backup is doing right now (board 11).
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp)).background(colors.surfaceContainerLowest).padding(16.dp)
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().panel().padding(16.dp)
                     .semantics(mergeDescendants = true) { }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (run.running) Icons.Outlined.Sync else Icons.Outlined.WifiOff, null, tint = colors.primary, modifier = Modifier.size(24.dp))
@@ -214,8 +213,8 @@ fun BackupScreen(nav: NavController) {
                         }
                     }
                     if (run.running) {
-                        if (run.total > 0) LinearProgressIndicator({ run.done.toFloat() / run.total }, Modifier.padding(top = 14.dp).fillMaxWidth(), color = cloudy.primaryFill)
-                        else LinearProgressIndicator(Modifier.padding(top = 14.dp).fillMaxWidth(), color = cloudy.primaryFill)
+                        if (run.total > 0) LinearProgressIndicator({ run.done.toFloat() / run.total }, Modifier.padding(top = 14.dp).fillMaxWidth())
+                        else LinearProgressIndicator(Modifier.padding(top = 14.dp).fillMaxWidth())
                     }
                 }
             }
@@ -224,29 +223,35 @@ fun BackupScreen(nav: NavController) {
             val usable = !noAccess
             Column(Modifier.alpha(if (usable) 1f else 0.45f)) {
                 SectionTitle(stringResource(R.string.backup_settings), usable)
+                PanelGroup {
                 ListItem(headlineContent = { Text(stringResource(R.string.backup_wifi)) }, supportingContent = { Text(stringResource(R.string.backup_wifi_summary)) },
                     colors = settingsRowColors(), modifier = Modifier.toggleRow(wifiOnly, usable) { wifiOnly = it; apply() },
                     trailingContent = { CheckSwitch(wifiOnly, null, enabled = usable) })
+                HorizontalDivider()
                 ListItem(headlineContent = { Text(stringResource(R.string.backup_videos)) }, supportingContent = { Text(stringResource(R.string.backup_videos_summary)) },
                     colors = settingsRowColors(), modifier = Modifier.toggleRow(videos, usable) { videos = it; apply() },
                     trailingContent = { CheckSwitch(videos, null, enabled = usable) })
+                HorizontalDivider()
                 ListItem(headlineContent = { Text(stringResource(R.string.backup_folder)) },
-                    supportingContent = { Text(stringResource(R.string.backup_folder_place, folder)) },
+                    supportingContent = { Text(stringResource(R.string.backup_folder_place, shownName(folder))) },
                     colors = settingsRowColors(), modifier = Modifier.clickable(enabled = usable) { editFolder = true })
+                }
             }
 
             SectionTitle(stringResource(R.string.backup_status), true)
+            PanelGroup {
             ListItem(headlineContent = { Text(stringResource(R.string.backup_last)) }, colors = settingsRowColors(),
                 supportingContent = {
                     Text(if (lastRun <= 0) stringResource(R.string.backup_never)
                         else formatWhenLong(context, java.time.Instant.ofEpochMilli(lastRun).toString()) + (if (lastResult.isNotEmpty()) "\n$lastResult" else ""))
                 })
             if (failed.isNotEmpty() && enabled) {
+                HorizontalDivider()
                 ListItem(colors = settingsRowColors(),
                     leadingContent = { Icon(Icons.Filled.Cancel, null, tint = cloudy.danger, modifier = Modifier.size(28.dp)) },
                     headlineContent = { Text(pluralStringResource(R.plurals.n_couldnt_upload, failed.size, failed.size)) },
                     supportingContent = {
-                        Text((names.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "$it · " } ?: "") + stringResource(R.string.backup_retry_daily))
+                        Text((names.takeIf { it.isNotEmpty() }?.joinToString(", ") { shownName(it) }?.let { "$it · " } ?: "") + stringResource(R.string.backup_retry_daily))
                     },
                     trailingContent = {
                         TextButton(enabled = usable, onClick = {
@@ -254,6 +259,7 @@ fun BackupScreen(nav: NavController) {
                             toast(context, context.getString(if (Jobs.waitsForWifi(context)) R.string.backup_waits_wifi else R.string.backup_started))
                         }) { Text(stringResource(R.string.retry)) }
                     })
+            }
             }
             // "Back up now" (it also tries the failed ones): the one button of the page.
             OutlinedButton(enabled = on && !run.running, onClick = {
@@ -293,6 +299,6 @@ fun BackupScreen(nav: NavController) {
 /** A section's title on a settings page (board 11: "Settings", "Status"), blue when its rows can be used. */
 @Composable
 private fun SectionTitle(text: String, active: Boolean) =
-    Text(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
+    Text(text, Modifier.padding(start = 22.dp, end = 22.dp, top = 16.dp).semantics { heading() },
         style = MaterialTheme.typography.titleSmall, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
 

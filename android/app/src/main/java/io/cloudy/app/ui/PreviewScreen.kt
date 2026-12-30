@@ -24,16 +24,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import io.cloudy.app.data.Office
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,15 +48,11 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -87,6 +88,7 @@ import coil3.compose.AsyncImage
 import io.cloudy.app.Services
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.TrashItem
+import io.cloudy.app.data.shownName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -120,6 +122,7 @@ fun PreviewScreen(nav: NavController, id: Long) {
     var canEdit by remember { mutableStateOf(false) }
     var dirty by remember { mutableStateOf(false) } // the text editor has unsaved changes
     var confirmLeave by remember { mutableStateOf(false) }
+    val barSave = remember { mutableStateOf<EditorSave?>(null) } // the text editor's Save, while it has no room for its own row
     var notedOpen by rememberSaveable { mutableStateOf(false) } // once per opening, not again after a rotation
     BackHandler(enabled = dirty) { confirmLeave = true }
     LaunchedEffect(id) {
@@ -141,11 +144,12 @@ fun PreviewScreen(nav: NavController, id: Long) {
             }
     }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(node?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    GlassScaffold(above = true, topBar = {
+        GlassTopBar(
+            title = { Text(shownName(node?.name ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = { if (dirty) confirmLeave = true else nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
             actions = {
+                barSave.value?.let { SaveButton(it) }
                 node?.let { IconButton(onClick = { sheet = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.actions)) } }
             },
         )
@@ -160,15 +164,15 @@ fun PreviewScreen(nav: NavController, id: Long) {
                     "media" -> MediaPlayer(n)
                     "pdf" -> PdfView(n)
                     "office" -> PdfView(n, preview = true)
-                    "text" -> TextView(n, canEdit, onDirty = { dirty = it }) { saved -> node = saved }
-                    else -> Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    "text" -> TextView(n, canEdit, barSave, onDirty = { dirty = it }) { saved -> node = saved }
+                    else -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) { Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().panel(radius = 24.dp).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         FileTile(n, 88.dp)
-                        Text(n.name, style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
+                        Text(shownName(n.name), style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
                         Text(formatSize(n.size), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                        Button(colors = cloudyButtonColors(), onClick = { scope.launch { runCatching { openExternally(context, n) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, actionError(context, it)) } } },
+                        PrimaryButton(onClick = { scope.launch { runCatching { openExternally(context, n) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; toast(context, actionError(context, it)) } } },
                             modifier = Modifier.padding(top = 16.dp)) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null); Text("  " + stringResource(R.string.open_with))
-                        }
+                        } }
                     }
                 }
             }
@@ -186,7 +190,7 @@ fun PreviewScreen(nav: NavController, id: Long) {
             scope.launch {
                 runCatching { Services.api.node(id) }
                     .onSuccess { if (it.node.parentId != n.parentId) nav.popBackStack() else node = it.node }
-                    .onFailure { if ((it as? io.cloudy.app.data.ApiException)?.status == 404) nav.popBackStack() }
+                    .onFailure { if (it is io.cloudy.app.data.ApiException && it.said && it.status == 404) nav.popBackStack() }
             }
         }, scope = scope) { sheet = false }
     }
@@ -202,7 +206,7 @@ private fun ZoomableImage(n: FileNode) {
     }
     val model: Any = Services.offline.localFile(n) ?: Services.api.downloadUrl(n.id, inline = true, version = n.etag)
     Box(Modifier.fillMaxSize().background(Color.Black).transformable(state)) {
-        AsyncImage(model = model, contentDescription = n.name, contentScale = ContentScale.Fit,
+        AsyncImage(model = model, contentDescription = shownName(n.name), contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))
     }
 }
@@ -271,7 +275,7 @@ private fun PdfView(n: FileNode, preview: Boolean = false) {
         else -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }.coerceIn(480, 1600)
             // Pages render on demand as they scroll into view, one at a time.
-            LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(d.pageCount) { i ->
                     var bmp by remember(i) { mutableStateOf<Bitmap?>(null) }
                     LaunchedEffect(i, widthPx) { bmp = d.render(i, widthPx) }
@@ -345,9 +349,20 @@ internal fun strictUtf8(bytes: ByteArray): String? = runCatching {
         .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
 }.getOrNull()
 
-/** Text file; editable (with Save) when the user may change it. Saving keeps the old content as a version. */
+/** What the Save button of the text editor needs, wherever it stands. */
+private class EditorSave(val enabled: Boolean, val saving: Boolean, val save: () -> Unit)
+
 @Composable
-private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, onSaved: (FileNode) -> Unit) {
+private fun SaveButton(s: EditorSave) = PrimaryButton(enabled = s.enabled && !s.saving, onClick = s.save) {
+    if (s.saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
+    Text(stringResource(R.string.save), Modifier.padding(start = 8.dp))
+}
+
+/** Text file; editable (with Save) when the user may change it. Saving keeps the old content as a version. */
+@kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TextView(n: FileNode, canEdit: Boolean, barSave: androidx.compose.runtime.MutableState<EditorSave?>, onDirty: (Boolean) -> Unit, onSaved: (FileNode) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf<String?>(null) }
@@ -401,7 +416,7 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
     if (changedElsewhere) androidx.compose.material3.AlertDialog(
         onDismissRequest = { changedElsewhere = false },
         title = { Text(stringResource(R.string.changed_elsewhere_title)) },
-        text = { Text(stringResource(R.string.changed_elsewhere_text, n.name)) },
+        text = { Text(stringResource(R.string.changed_elsewhere_text, shownName(n.name))) },
         confirmButton = { androidx.compose.material3.TextButton(onClick = { changedElsewhere = false; save(overwrite = true) }) { Text(stringResource(R.string.overwrite)) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { changedElsewhere = false }) { Text(stringResource(R.string.cancel)) } },
     )
@@ -409,6 +424,11 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
     val canEdit = canEdit && !notUtf8
     val changed = canEdit && original != null && text != original
     LaunchedEffect(changed) { onDirty(changed) }
+    // A phone on its side with the keyboard open has no height for a row under the text (no line of it was to be seen):
+    // Save then stands in the bar at the top.
+    val saveInBar = canEdit && original != null && shortWindow() && WindowInsets.isImeVisible
+    val button = EditorSave(changed, saving) { save(overwrite = false) }
+    androidx.compose.runtime.SideEffect { barSave.value = if (saveInBar) button else null }
     when {
         failed != null -> EmptyState(Icons.Outlined.CloudOff, failed!!)
         original == null -> Loading()
@@ -416,34 +436,26 @@ private fun TextView(n: FileNode, canEdit: Boolean, onDirty: (Boolean) -> Unit, 
             if (notUtf8) Text(stringResource(R.string.not_utf8_read_only), Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             Text(original, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(20.dp))
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).panel().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(18.dp))
         }
         // imePadding: edge-to-edge, so the editor must shrink above the keyboard itself (adjustResize no longer does it).
-        // The page is the text itself, edge to edge; its state and Save sit in a bar at the bottom, in reach of the
+        // The page is a panel with the text; its state and Save sit in a bar at the bottom, in reach of the
         // thumb and right above the keyboard. imePadding: edge-to-edge, so the editor shrinks above the keyboard itself.
         else -> Column(Modifier.fillMaxSize().imePadding()) {
-            val clear = androidx.compose.ui.graphics.Color.Transparent
-            androidx.compose.material3.TextField(
+            // Not Material's TextField: its fixed space above and below the text left one line on a phone on its side.
+            androidx.compose.foundation.text.BasicTextField(
                 value = text, onValueChange = { draft = it },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp),
-                colors = androidx.compose.material3.TextFieldDefaults.colors(focusedContainerColor = clear, unfocusedContainerColor = clear,
-                    focusedIndicatorColor = clear, unfocusedIndicatorColor = clear),
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).panel(),
+                decorationBox = { inner -> Box(Modifier.padding(horizontal = 16.dp, vertical = if (saveInBar) 6.dp else 16.dp), propagateMinConstraints = true) { inner() } },
             )
-            val dirty = text != original
-            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            run {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val dot by androidx.compose.animation.animateColorAsState(if (dirty) SettingColor.Orange.forTheme() else SettingColor.Green.forTheme(), label = "state")
-                    Box(Modifier.size(8.dp).background(dot, androidx.compose.foundation.shape.CircleShape))
-                    Text(stringResource(if (dirty) R.string.unsaved_changes else R.string.saved), Modifier.weight(1f).padding(start = 10.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-                    Button(colors = cloudyButtonColors(), enabled = dirty && !saving, onClick = { save(overwrite = false) }) {
-                        if (saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
-                        Text(stringResource(R.string.save), Modifier.padding(start = 8.dp))
-                    }
-                }
+            if (!saveInBar) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val dot by androidx.compose.animation.animateColorAsState(if (changed) SettingColor.Orange.forTheme() else SettingColor.Green.forTheme(), label = "state")
+                Box(Modifier.size(8.dp).background(dot, androidx.compose.foundation.shape.CircleShape))
+                Text(stringResource(if (changed) R.string.unsaved_changes else R.string.saved), Modifier.weight(1f).padding(start = 10.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                SaveButton(button)
             }
         }
     }
@@ -470,8 +482,8 @@ fun TrashScreen(nav: NavController) {
     LaunchedEffect(Unit) { load() }
     fun act(block: suspend () -> Unit) = scope.launch { runCatching { block() }.onFailure { toast(context, it.message ?: context.getString(R.string.failed)) }; load() }
 
-    Scaffold(topBar = {
-        TopAppBar(
+    GlassScaffold(topBar = {
+        GlassTopBar(
             title = { Text(stringResource(R.string.deleted_files)) },
             navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
             actions = { if (!items.isNullOrEmpty()) IconButton(onClick = { confirmEmpty = true }) { Icon(Icons.Outlined.DeleteSweep, stringResource(R.string.empty_trash)) } },
@@ -483,19 +495,19 @@ fun TrashScreen(nav: NavController) {
                 list == null && loadError != null -> EmptyState(Icons.Outlined.CloudOff, loadError!!) { loadError = null; scope.launch { load() } }
                 list == null -> Loading()
                 list.isEmpty() -> EmptyState(Icons.Outlined.DeleteSweep, stringResource(R.string.trash_empty_text), title = stringResource(R.string.trash_empty_title))
-                else -> LazyColumn {
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalEndSpace.current)) {
                     // Same note as on the web: how long deleted files are kept.
                     if (trashDays != null) item {
-                        Text(stringResource(R.string.trash_note, trashDays), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        Text(stringResource(R.string.trash_note, trashDays), Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 12.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    items(list, key = { it.id }) { t ->
-                        ListItem(
-                            modifier = Modifier.animateItem(),
-                            leadingContent = { FileTile(FileNode(t.id, t.name, t.isDir, mime = t.mime)) },
-                            headlineContent = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text("${t.originalPath ?: ""} · ${formatDate(t.deletedAt)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            trailingContent = {
+                    itemsIndexed(list, key = { _, it -> it.id }) { i, t ->
+                        PanelRow(
+                            modifier = Modifier.animateItem().panel(i == 0, i == list.lastIndex),
+                            leading = { FileTile(FileNode(t.id, t.name, t.isDir, mime = t.mime)) },
+                            title = { Text(shownName(t.name), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
+                            detail = { Text("${shownName(t.originalPath ?: "")} · ${formatDate(t.deletedAt)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailing = {
                                 androidx.compose.foundation.layout.Row {
                                     IconButton(onClick = { act { Services.api.restore(t.id) } }) { Icon(Icons.Outlined.Restore, stringResource(R.string.restore)) }
                                     IconButton(onClick = { purging = t }) { Icon(Icons.Outlined.DeleteForever, stringResource(R.string.delete_permanently)) }
@@ -508,7 +520,7 @@ fun TrashScreen(nav: NavController) {
         }
     }
     purging?.let { t ->
-        ConfirmDialog(stringResource(R.string.delete_permanently), stringResource(R.string.purge_confirm, t.name), stringResource(R.string.delete), { purging = null }) {
+        ConfirmDialog(stringResource(R.string.delete_permanently), stringResource(R.string.purge_confirm, shownName(t.name)), stringResource(R.string.delete), { purging = null }) {
             purging = null
             act { Services.api.purge(t.id) }
         }

@@ -4,18 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,7 +32,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -48,20 +48,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import io.cloudy.app.R
 import io.cloudy.app.Services
 import io.cloudy.app.data.ApiException
 import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.Live
+import io.cloudy.app.data.shownName
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -127,7 +130,7 @@ fun PhotosScreen(nav: NavController) {
             error = null; unsupported = false
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            if ((e as? ApiException)?.status == 404) unsupported = true
+            if (e is ApiException && e.said && e.status == 404) unsupported = true
             else if (items == null) error = e.message
         }
     }
@@ -154,7 +157,7 @@ fun PhotosScreen(nav: NavController) {
     val nearEnd by remember { derivedStateOf { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= grid.layoutInfo.totalItemsCount - 30 } == true } }
     LaunchedEffect(grid) { snapshotFlow { nearEnd }.distinctUntilChanged().filter { it }.collect { loadMore() } }
 
-    Scaffold(topBar = {
+    GlassScaffold(topBar = {
         TabHeader(stringResource(R.string.tab_photos)) {
             IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
         }
@@ -168,20 +171,25 @@ fun PhotosScreen(nav: NavController) {
                 list == null && error != null -> EmptyState(Icons.Outlined.CloudOff, error!!, onRetry = { scope.launch { loadFirst() } })
                 list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 list.isEmpty() -> Box(Modifier.fillMaxSize()) {
-                    BackupChip(nav)
+                    Box(Modifier.padding(horizontal = 16.dp)) { BackupChip(nav) }
                     EmptyState(Icons.Outlined.PhotoLibrary, stringResource(R.string.photos_empty_text), stringResource(R.string.photos_empty_title))
                 }
                 else -> {
                     val days = remember(list) { byDay(list) }
+                    // Counted here, not by the grid: the corner pictures of a day are rounded.
+                    BoxWithConstraints {
+                    val columns = if (wide) ((maxWidth - 32.dp + PhotoGap) / (140.dp + PhotoGap)).toInt().coerceAtLeast(3) else 3
                     LazyVerticalGrid(
-                        columns = if (wide) GridCells.Adaptive(140.dp) else GridCells.Fixed(3),
+                        columns = GridCells.Fixed(columns), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp + LocalEndSpace.current),
                         state = grid, modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(PhotoGap), verticalArrangement = Arrangement.spacedBy(PhotoGap),
                     ) {
                         item(key = "chip", span = { GridItemSpan(maxLineSpan) }, contentType = "chip") { BackupChip(nav) }
                         days.forEach { (day, photos) ->
                             item(key = "day-$day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") { DayHeader(day, photos.size) }
-                            items(photos, key = { it.id }, contentType = { "photo" }) { node -> PhotoTile(node) { nav.navigate("preview/${node.id}") } }
+                            itemsIndexed(photos, key = { _, it -> it.id }, contentType = { _, _ -> "photo" }) { i, node ->
+                                PhotoTile(node, dayCorners(i, photos.size, columns)) { nav.navigate("preview/${node.id}") }
+                            }
                         }
                         if (next != null) item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
                             Box(Modifier.fillMaxWidth().heightIn(min = 64.dp), contentAlignment = Alignment.Center) {
@@ -191,6 +199,7 @@ fun PhotosScreen(nav: NavController) {
                                 else CircularProgressIndicator(Modifier.size(24.dp))
                             }
                         }
+                    }
                     }
                 }
             }
@@ -221,19 +230,35 @@ private fun DayHeader(day: LocalDate, count: Int) {
             SimpleDateFormat(pattern, Locale.getDefault()).format(java.util.Date.from(day.atStartOfDay(ZoneId.systemDefault()).toInstant()))
         }
     }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold)
         Text(pluralStringResource(R.plurals.n_items, count, count), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
+private val PhotoGap = 4.dp
+private val DayRadius = 20.dp
+
+/** The shape of picture [i] of a day's [count]: rounded where it is at a corner of the day's block, else null (plain squares are the fastest). */
+private fun dayCorners(i: Int, count: Int, columns: Int): Shape? {
+    fun at(corner: Boolean) = if (corner) DayRadius else 0.dp
+    val lastRow = (count - 1) / columns * columns
+    val top = i < columns
+    val s = at(i == 0)
+    val e = at(top && i == minOf(columns, count) - 1)
+    val bs = at(i == lastRow)
+    // The end of the last row, and of the row above it where the last one is shorter.
+    val be = at(i == count - 1 || (i == lastRow - 1 && count % columns != 0))
+    return if (s + e + bs + be == 0.dp) null else RoundedCornerShape(s, e, be, bs)
+}
+
 /** One square: the picture (the server's preview, else the picture itself), or the type icon; videos show their length. */
 @Composable
-private fun PhotoTile(node: FileNode, onClick: () -> Unit) {
+private fun PhotoTile(node: FileNode, shape: Shape?, onClick: () -> Unit) {
     val length = node.duration?.takeIf { it > 0 }?.let { formatDuration(it) }
-    val label = if (length != null) "${node.name}, ${stringResource(R.string.video_length, length)}" else node.name
-    Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val label = if (length != null) "${shownName(node.name)}, ${stringResource(R.string.video_length, length)}" else shownName(node.name)
+    Box(Modifier.aspectRatio(1f).then(if (shape != null) Modifier.clip(shape) else Modifier).background(glass.panel)
         .clickable(role = Role.Image, onClick = onClick).semantics { contentDescription = label }) {
         NodePicture(node, Modifier.fillMaxSize(), iconFraction = 0.4f)
         if (length != null || node.mime.startsWith("video/")) Row(
@@ -269,9 +294,9 @@ private fun BackupChip(nav: NavController) {
         else -> line.icon
     }
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp)) {
-        Row(Modifier.clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainerHigh).clickable(role = Role.Button) { nav.navigate("backup") }
-            .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(Modifier.panel(radius = 20.dp).heightIn(min = 48.dp).clickable(role = Role.Button) { nav.navigate("backup") }
+            .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = if (line.good) colors.onSurfaceVariant else line.color, modifier = Modifier.size(18.dp))
             Text(text, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
         }

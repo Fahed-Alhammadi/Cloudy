@@ -43,7 +43,8 @@ object Live {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                if (e.status == 401 || e.status == 404) return // logged out, or a server without live updates
+                // Logged out, or a server without live updates. Anything else at that address: tried again below.
+                if (e.said && (e.status == 401 || e.status == 404)) return
             } catch (_: Exception) {
                 // network error: retry below
             }

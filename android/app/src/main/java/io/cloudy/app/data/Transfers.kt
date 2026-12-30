@@ -43,6 +43,8 @@ class Transfer(val upload: Boolean, name: String, private val knownMime: String?
     /** An upload's note on disk ([KeptUpload.id]), and what to do with it once the server has the file or it was cancelled. */
     @Volatile var kept: String? = null
     var onOver: (() -> Unit)? = null
+    /** The server ended the sign-in while it was open: its note and copy stay for the next one. */
+    @Volatile var left = false
     /** It failed only for want of a connection: tried again by itself ([io.cloudy.app.work.UploadWorker]). */
     var again = false
 

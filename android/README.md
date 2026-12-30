@@ -8,7 +8,9 @@ A native Android app (Kotlin, Jetpack Compose) for your Cloudy server. Requires 
 - Preview images, video, audio, PDF and text; open other files with any installed app.
 - Rename, move, copy, delete and favorite files, and use the trash.
 - An upload is noted on the phone until the server has the file (`KeptUploads`): it goes on when Android ended the app, by
-  itself (`UploadWorker`) or at the next start. Files shared from other apps are copied until then.
+  itself (`UploadWorker`) or at the next start. Files shared from other apps are copied until then. When the server ends the
+  sign-in (the device was revoked), waiting uploads stay and go on after the same user signs in to the same server; they are
+  deleted when you log out yourself or another account signs in.
 - Share by public link (with optional password) or with people and groups.
 - Keep files and folders **available offline**. They're downloaded and refreshed when they change.
 - **Photo backup:** new camera-roll photos and videos upload to a folder (default `Camera Uploads`), Wi-Fi only
@@ -51,4 +53,5 @@ cd android && ./gradlew assembleDebug   # debug build (io.cloudy.app.debug, inst
 | `data/Session.kt` | Server address, token and user |
 | `data/Offline.kt` | Pinned files and cached folder listings |
 | `work/Workers.kt` | Background jobs: photo backup, offline sync |
+| `ui/theme/CloudyTokens.kt`, `ui/Theme.kt`, `ui/Glass.kt` | Colours, Material roles, and the glass look: the still ground, panels, bars, buttons |
 | `ui/*Screen.kt` | Compose screens |

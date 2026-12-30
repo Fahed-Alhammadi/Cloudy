@@ -16,7 +16,7 @@ Upload the files in their numbered order. All of them are made by `render.py` fr
 | `foldable-screenshots/` | Phone assets → Foldable screenshots (Play Console only, not in the Play API) | 1:1 2160 × 2160, 4:3 2880 × 2160, 10:16 1350 × 2160 PNG | 7 |
 | `raw/{phone,tablet-7-inch,tablet-10-inch,desktop,xr,foldable}/` | *Not for Play.* The plain emulator captures (sources) | | 10 each (foldable 7) |
 
-Every set tells the same story (app 1.26, tabs Home · Files · Photos · Shared · More; captions in `SCREENS` in
+Every set tells the same story (app 1.34, tabs Home · Files · Photos · Shared · More; captions in `SCREENS` in
 `render.py`):
 
 | # | Capture | Headline | Subline |
@@ -32,8 +32,8 @@ Every set tells the same story (app 1.26, tabs Home · Files · Photos · Shared
 
 Two more captures are taken for the website only: `photos` (the Photos tab: every picture in the account by date; it
 shows one picture per day with the demo account, so the Photos folder grid makes the better slide) and `more` (the More
-tab). The phone, 7-inch, 10-inch and foldable sets were retaken on 2026-12-08 (the earlier ones are in
-`Store/Google Play/_previous/2026-12-08-before-redesign/`). The desktop and Android XR sets still show the app of version
+tab). The phone, 7-inch, 10-inch and foldable sets were retaken on 2026-12-30 with app 1.34, the glass look (the earlier
+ones are in `Store/Google Play/_previous/2026-12-30-before-glass/`). The desktop and Android XR sets still show the app of version
 1.19 (Files · Recent · Shared · More) and lack `home` and `backup`, so `render.py` skips them until they are retaken.
 
 The foldable set has 7 images in three shapes, as Play asks: unfolded screen at 1:1 (Photos grid, Shared, Dark theme)

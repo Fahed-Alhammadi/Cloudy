@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,10 +44,22 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState != null) {
             sharedUris.value = BundleCompat.getParcelableArrayList(savedInstanceState, "shared", Uri::class.java).orEmpty()
         } else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handleShare(intent)
+        if (!swept) {
+            swept = true
+            val offered = sharedUris.value.mapNotNull { it.path }
+            // (A share that just arrived clears them itself, see keepCopies.)
+            if (savedInstanceState != null || offered.isEmpty()) Services.appScope.launch(Dispatchers.IO) { sweepIncoming(File(cacheDir, INCOMING), offered) }
+        }
         setContent {
             CloudyTheme {
                 val user by Services.session.user.collectAsStateWithLifecycle()
                 val locked by AppLock.locked.collectAsStateWithLifecycle()
+                // The user's own sign-out took the copies along: what is not there any more is not offered.
+                LaunchedEffect(user?.id) {
+                    val offer = sharedUris.value
+                    val there = withContext(Dispatchers.IO) { offer.filter { it.scheme != "file" || File(it.path!!).exists() } }
+                    if (sharedUris.value == offer) sharedUris.value = there
+                }
                 when {
                     user == null || Services.session.token == null -> LoginScreen()
                     locked -> LockScreen()
@@ -116,7 +129,8 @@ class MainActivity : FragmentActivity() {
             }
             withContext(Dispatchers.Main) {
                 // Only if this share is still the one waiting (not uploaded, dismissed or replaced meanwhile).
-                if (sharedUris.value == uris) sharedUris.value = copies
+                if (sharedUris.value == uris) { sharedUris.value = copies; return@withContext }
+                launch(Dispatchers.IO) { dir.deleteRecursively() } // nobody was told of these copies
             }
         }
     }
@@ -124,5 +138,12 @@ class MainActivity : FragmentActivity() {
     companion object {
         /** Copies of shared files waiting to be uploaded (see keepCopies). */
         const val INCOMING = "incoming"
+        /** What an earlier run of the app left there was looked through. */
+        private var swept = false
     }
+}
+
+/** Copies in [all] that none of the [offered] files (their paths) belongs to go: an earlier run of the app left them. */
+internal fun sweepIncoming(all: File, offered: List<String>) {
+    all.listFiles()?.forEach { dir -> if (offered.none { it.startsWith(dir.path + File.separator) }) dir.deleteRecursively() }
 }

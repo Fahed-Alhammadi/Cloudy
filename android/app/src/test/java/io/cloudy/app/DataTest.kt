@@ -6,6 +6,7 @@ import io.cloudy.app.data.PrivateHost
 import io.cloudy.app.data.SafeName
 import io.cloudy.app.data.UploadBatch
 import io.cloudy.app.data.User
+import io.cloudy.app.data.shownName
 import io.cloudy.app.ui.formatSize
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -33,6 +34,13 @@ class DataTest {
     @Test fun `an etag names a folder`() {
         assertEquals("abcDEF-1_2", SafeName.etag("\"abc/DEF-1_2.\""))
         assertEquals("0", SafeName.etag("../"))
+    }
+
+    @Test fun `a name cannot disguise itself where it is shown`() {
+        assertEquals("photo\uFFFDgpj.exe", shownName("photo\u202Egpj.exe"))
+        for (c in ('\u202A'..'\u202E') + ('\u2066'..'\u2069')) assertEquals("a\uFFFDb", shownName("a${c}b"))
+        // Everything else stays as it is: Arabic, emoji (with their joiners) and accents.
+        for (name in listOf("صورة.jpg", "👩\u200D👧.png", "L'été.txt", "")) assertEquals(name, shownName(name))
     }
 
     @Test fun `plain http only to local addresses`() {

@@ -1,0 +1,20 @@
+<resources>
+    <style name="Theme.Cloudy" parent="Base.Theme.Cloudy">
+        <item name="android:windowLightNavigationBar">@bool/light_system_bars</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">true</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <!-- The start screen in the ground's plain colour, so the first picture of the app does not flash. -->
+        <item name="android:windowSplashScreenBackground">@color/window_bg</item>
+    </style>
+    <!-- For a start with Appearance set to Light or Dark, whatever the phone's own is. -->
+    <style name="Theme.Cloudy.Start.Light" parent="Theme.Cloudy">
+        <item name="android:windowSplashScreenBackground">@color/window_bg_light</item>
+        <item name="android:windowBackground">@color/window_bg_light</item>
+    </style>
+    <style name="Theme.Cloudy.Start.Dark" parent="Theme.Cloudy">
+        <item name="android:windowSplashScreenBackground">@color/window_bg_dark</item>
+        <item name="android:windowBackground">@color/window_bg_dark</item>
+    </style>
+</resources>

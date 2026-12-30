@@ -31,6 +31,8 @@ data class KeptUpload(
     /** The server's upload session, and whether its last chunk went out (then it may be stored already). */
     val session: String? = null,
     val last: Boolean = false,
+    /** When that chunk went out (0: an older version of the app did not note it). */
+    val lastAt: Long = 0,
     /** When it was sent together with other files (its answer may have been lost with the app), else 0. */
     val batch: Long = 0,
     val paused: Boolean = false,
@@ -44,20 +46,42 @@ data class KeptUpload(
     val tree: Boolean = false,
     val top: Long = 0,
     val asked: String? = null,
-    /** The order they were picked in. */
+    /** The order they were picked in: microseconds. */
     val at: Long = 0,
-)
+) {
+    /** Goes on by itself when its account is signed in: neither paused nor failed for a reason of its own. */
+    val waiting get() = !paused && (failed == null || again)
 
-/** The notes ([KeptUpload]) as one small file each in [dir], and the copies in [copies]. Reads and writes the disk. */
+    /**
+     * When its last chunk went out so long ago that the server's upload session has expired: "no such session" then no
+     * longer means that the file was stored (the server forgets a session a day after its last chunk). Null: it still does.
+     */
+    fun unsureSince(now: Long): Long? =
+        if (!last) null else (if (lastAt > 0) lastAt else at / 1000).takeIf { now - it > SURE_MS }
+}
+
+/** So long after its last chunk the server surely still knows an upload session (it drops them after a day). */
+private const val SURE_MS = 20 * 60 * 60 * 1000L
+
+/**
+ * The notes ([KeptUpload]) as one small file each in [dir], and the copies in [copies]. Reads and writes the disk.
+ *
+ * They stay when the server ends the sign-in (the device was removed, the password reset), and go on once the same
+ * account is signed in again ([of]). They go when the user signs out ([clear]) or another account signs in.
+ */
 class KeptUploads(private val dir: File) {
     val copies = File(dir, "copies")
     private val all = LinkedHashMap<String, KeptUpload>()
     private var seq = 0L
+    private var cleaned = false
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun file(id: String) = File(dir, "$id.json")
 
-    /** What an earlier run of the app left, in order. Copies nobody has a note of go. Call it once, before [save]. */
+    /**
+     * What an earlier run of the app or an ended sign-in left, in order. Copies nobody has a note of go, the first time
+     * only: later on one may belong to an upload that is just being noted.
+     */
     @Synchronized fun load(): List<KeptUpload> {
         val found = dir.listFiles().orEmpty().filter { it.name.endsWith(".json") }.mapNotNull { f ->
             runCatching { json.decodeFromString<KeptUpload>(f.readText()) }.getOrNull()?.takeIf { it.id == f.name.removeSuffix(".json") }
@@ -65,9 +89,23 @@ class KeptUploads(private val dir: File) {
         }.sortedBy { it.at }
         found.forEach { all[it.id] = it }
         val named = found.mapNotNull { it.copy?.let { c -> File(c).name } }.toSet()
-        copies.listFiles().orEmpty().filter { it.name !in named }.forEach { it.delete() }
+        if (!cleaned) copies.listFiles().orEmpty().filter { it.name !in named }.forEach { it.delete() }
+        cleaned = true
         return found
     }
+
+    /**
+     * [load], split: what goes on for the account signed in now, and what must go (another account's or server's, and the
+     * files of a folder that was still being listed: its listing starts again).
+     */
+    fun of(server: String, user: String): Pair<List<KeptUpload>, List<KeptUpload>> {
+        val all = load()
+        val trees = all.filter { it.tree }.mapNotNull { it.grant }.toSet()
+        return all.partition { it.user == user && Session.sameServer(it.server, server) && (it.tree || it.grant == null || it.grant !in trees) }
+    }
+
+    /** How many wait for their account to sign in again (the sign-in page says so; never which). */
+    fun waiting(): Int = load().count { it.waiting }
 
     @Synchronized fun save(e: KeptUpload): KeptUpload {
         val kept = if (e.at != 0L) e else e.copy(at = maxOf(seq + 1, System.currentTimeMillis() * 1000).also { seq = it })
@@ -93,7 +131,7 @@ class KeptUploads(private val dir: File) {
         return old.grant?.takeIf { g -> all.values.none { it.grant == g } }
     }
 
-    /** Signed out: all of them. Answers the permissions they held. */
+    /** The user signed out: all of them. Answers the permissions they held. */
     @Synchronized fun clear(): Set<String> {
         val grants = all.values.mapNotNull { it.grant }.toSet()
         all.clear()

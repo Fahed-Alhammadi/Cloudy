@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -30,17 +30,13 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -67,6 +62,8 @@ import io.cloudy.app.data.FileNode
 import io.cloudy.app.data.Transfer
 import io.cloudy.app.data.Transfer.Status
 import io.cloudy.app.data.Transfers
+import io.cloudy.app.data.shownName
+import io.cloudy.app.ui.theme.CloudyTokens
 import java.time.Instant
 import kotlinx.coroutines.delay
 
@@ -92,7 +89,7 @@ fun TransfersScreen(nav: NavController) {
     var tick by remember { mutableIntStateOf(0) }
     val anyActive = moving.any { it.status == Status.ACTIVE }
     LaunchedEffect(anyActive) { while (anyActive) { delay(1000); tick++ } }
-    Scaffold(topBar = {
+    GlassScaffold(topBar = {
         Column {
             BackTopBar(stringResource(R.string.transfers), nav) {
                 var menu by remember { mutableStateOf(false) }
@@ -100,7 +97,7 @@ fun TransfersScreen(nav: NavController) {
                 val resumable = Transfers.all.filter { it.resume != null }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
-                    DropdownMenu(menu, { menu = false }) {
+                    GlassMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text(stringResource(R.string.pause_all)) }, leadingIcon = { Icon(Icons.Filled.Pause, null) },
                             enabled = pausable.isNotEmpty(), onClick = { menu = false; pausable.forEach { it.pause?.invoke() } })
                         DropdownMenuItem({ Text(stringResource(R.string.resume_all)) }, leadingIcon = { Icon(Icons.Filled.PlayArrow, null) },
@@ -111,11 +108,9 @@ fun TransfersScreen(nav: NavController) {
                     }
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 4.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.clearSides().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 4.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 listOf(R.string.filter_all, R.string.uploads, R.string.downloads).forEachIndexed { i, label ->
-                    FilterChip(filter == i, { filter = i }, label = { Text(stringResource(label), maxLines = 1) },
-                        leadingIcon = if (filter == i) ({ Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) }) else null,
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer))
+                    GlassChip(filter == i, stringResource(label), tick = true) { filter = i }
                 }
             }
         }
@@ -124,18 +119,18 @@ fun TransfersScreen(nav: NavController) {
             Box(Modifier.padding(pad)) {
                 EmptyState(Icons.Outlined.SwapVert, stringResource(R.string.transfers_empty_text), title = stringResource(R.string.transfers_empty))
             }
-            return@Scaffold
+            return@GlassScaffold
         }
-        LazyColumn(Modifier.padding(pad).fillMaxSize().readableWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.padding(pad).fillMaxSize().readableWidth(), contentPadding = PaddingValues(bottom = 24.dp + LocalEndSpace.current)) {
             if (moving.isNotEmpty() || showBackup) {
                 item(key = "h-moving") { Section(stringResource(R.string.in_progress_n, moving.size + if (showBackup) 1 else 0)) }
-                items(moving, key = { it.id }) { tick; TransferRow(it) }
-                if (showBackup) item(key = "backup") { BackupRow(backup) { nav.navigate("backup") } }
+                itemsIndexed(moving, key = { _, it -> it.id }) { i, it -> tick; TransferRow(it, Modifier.section(i == 0, i == moving.lastIndex && !showBackup)) }
+                if (showBackup) item(key = "backup") { BackupRow(backup, Modifier.section(moving.isEmpty(), true)) { nav.navigate("backup") } }
             }
             if (failed.isNotEmpty() || backupTrouble) {
                 item(key = "h-failed") { Section(stringResource(R.string.failed_n, failed.size + if (backupTrouble) 1 else 0)) }
-                items(failed, key = { it.id }) { TransferRow(it) }
-                if (backupTrouble) item(key = "backup") { BackupRow(backup) { nav.navigate("backup") } }
+                itemsIndexed(failed, key = { _, it -> it.id }) { i, it -> TransferRow(it, Modifier.section(i == 0, i == failed.lastIndex && !backupTrouble)) }
+                if (backupTrouble) item(key = "backup") { BackupRow(backup, Modifier.section(failed.isEmpty(), true)) { nav.navigate("backup") } }
             }
             if (finished.isNotEmpty()) {
                 item(key = "h-done") {
@@ -143,15 +138,19 @@ fun TransfersScreen(nav: NavController) {
                         TextButton(onClick = { Transfers.clearCompleted() }) { Text(stringResource(R.string.clear)) }
                     }
                 }
-                items(finished, key = { it.id }) { TransferRow(it) }
+                itemsIndexed(finished, key = { _, it -> it.id }) { i, it -> TransferRow(it, Modifier.section(i == 0, i == finished.lastIndex)) }
             }
         }
     }
 }
 
+/** A row's part of its section's panel. */
+@Composable
+private fun Modifier.section(first: Boolean, last: Boolean) = padding(horizontal = 16.dp).panel(first, last)
+
 @Composable
 private fun Section(title: String, action: @Composable () -> Unit = {}) =
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 22.dp, end = 10.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         action()
     }
@@ -167,7 +166,7 @@ private fun amounts(t: Transfer): String = buildList {
 private fun percent(t: Transfer) = if (t.size > 0) (t.sent * 100 / t.size).toInt().coerceIn(0, 100) else null
 
 @Composable
-private fun TransferRow(t: Transfer) {
+private fun TransferRow(t: Transfer, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val c = cloudy
     val node = FileNode(id = -t.id, name = t.name, isDir = false, size = t.size.coerceAtLeast(0), mime = t.mime)
@@ -179,17 +178,17 @@ private fun TransferRow(t: Transfer) {
         if (t.ended) R.string.remove_from_list to { Transfers.forget(t) } else null,
     )
     ListItem(
-        modifier = Modifier.clickable(enabled = choices.isNotEmpty(), role = Role.Button) { menu = true },
+        modifier = modifier.clickable(enabled = choices.isNotEmpty(), role = Role.Button) { menu = true },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { FileTile(node, 40.dp) },
-        headlineContent = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(shownName(t.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
                 val pct = percent(t)
                 val (icon, text, color) = when (t.status) {
                     Status.ACTIVE -> Triple(if (t.upload) Icons.Outlined.ArrowUpward else Icons.Outlined.ArrowDownward,
                         listOfNotNull(
-                            if (t.upload) t.folder?.let { stringResource(R.string.uploading_to, it) } ?: stringResource(R.string.uploading)
+                            if (t.upload) t.folder?.let { stringResource(R.string.uploading_to, shownName(it)) } ?: stringResource(R.string.uploading)
                             else stringResource(R.string.downloading),
                             pct?.let { "$it%" }).joinToString(" · "), colors.onSurfaceVariant)
                     Status.WAITING -> Triple(Icons.Outlined.Schedule, stringResource(R.string.waiting), colors.onSurfaceVariant)
@@ -197,7 +196,7 @@ private fun TransferRow(t: Transfer) {
                     Status.FAILED -> Triple(Icons.Outlined.ErrorOutline, t.error ?: stringResource(R.string.failed), c.danger)
                     Status.CANCELLED -> Triple(Icons.Outlined.RemoveCircleOutline, stringResource(R.string.cancelled), colors.onSurfaceVariant)
                     Status.DONE -> Triple(null, listOfNotNull(
-                        if (t.upload) t.folder?.let { stringResource(R.string.uploaded_to, it) } ?: stringResource(R.string.uploaded)
+                        if (t.upload) t.folder?.let { stringResource(R.string.uploaded_to, shownName(it)) } ?: stringResource(R.string.uploaded)
                         else stringResource(R.string.downloaded),
                         t.size.takeIf { it >= 0 }?.let { formatSize(it) },
                         formatWhen(Instant.ofEpochMilli(t.endedAt).toString())).joinToString(" · "), colors.onSurfaceVariant)
@@ -218,14 +217,14 @@ private fun TransferRow(t: Transfer) {
         trailingContent = {
             Box {
                 when {
-                    t.pause != null -> IconButton(onClick = { t.pause?.invoke() }) { Icon(Icons.Filled.Pause, stringResource(R.string.pause_name, t.name), tint = colors.onSurfaceVariant) }
-                    t.resume != null -> IconButton(onClick = { t.resume?.invoke() }) { Icon(Icons.Filled.PlayArrow, stringResource(R.string.resume_name, t.name), tint = colors.primary) }
-                    t.retry != null -> IconButton(onClick = { t.retry?.invoke() }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.retry_name, t.name), tint = colors.onSurfaceVariant) }
-                    t.cancel != null -> IconButton(onClick = { t.cancel?.invoke() }) { Icon(Icons.Outlined.Close, stringResource(R.string.cancel_name, t.name), tint = colors.onSurfaceVariant) }
+                    t.pause != null -> IconButton(onClick = { t.pause?.invoke() }) { Icon(Icons.Filled.Pause, stringResource(R.string.pause_name, shownName(t.name)), tint = colors.onSurfaceVariant) }
+                    t.resume != null -> IconButton(onClick = { t.resume?.invoke() }) { Icon(Icons.Filled.PlayArrow, stringResource(R.string.resume_name, shownName(t.name)), tint = colors.primary) }
+                    t.retry != null -> IconButton(onClick = { t.retry?.invoke() }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.retry_name, shownName(t.name)), tint = colors.onSurfaceVariant) }
+                    t.cancel != null -> IconButton(onClick = { t.cancel?.invoke() }) { Icon(Icons.Outlined.Close, stringResource(R.string.cancel_name, shownName(t.name)), tint = colors.onSurfaceVariant) }
                     t.status == Status.DONE -> Icon(Icons.Filled.CheckCircle, stringResource(R.string.done), tint = c.success, modifier = Modifier.padding(12.dp))
-                    t.status == Status.FAILED -> IconButton(onClick = { Transfers.forget(t) }) { Icon(Icons.Outlined.Close, stringResource(R.string.remove_name, t.name), tint = colors.onSurfaceVariant) }
+                    t.status == Status.FAILED -> IconButton(onClick = { Transfers.forget(t) }) { Icon(Icons.Outlined.Close, stringResource(R.string.remove_name, shownName(t.name)), tint = colors.onSurfaceVariant) }
                 }
-                DropdownMenu(menu, { menu = false }) {
+                GlassMenu(menu, { menu = false }) {
                     choices.forEach { (label, run) -> DropdownMenuItem({ Text(stringResource(label)) }, onClick = { menu = false; run() }) }
                 }
             }
@@ -235,12 +234,12 @@ private fun TransferRow(t: Transfer) {
 
 /** Camera backup while it runs or needs attention; it has its own screen with the details. */
 @Composable
-private fun BackupRow(status: BackupStatus, onClick: () -> Unit) {
+private fun BackupRow(status: BackupStatus, modifier: Modifier, onClick: () -> Unit) {
     val line = status.line()
     ListItem(
-        modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
+        modifier = modifier.clickable(role = Role.Button, onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        leadingContent = { ColorTile(Icons.Outlined.PhotoCamera, MaterialTheme.colorScheme.primary) },
+        leadingContent = { ColorTile(Icons.Outlined.PhotoCamera, CloudyTokens.tileBackup, 36.dp) },
         headlineContent = { Text(stringResource(R.string.photo_backup)) },
         supportingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {

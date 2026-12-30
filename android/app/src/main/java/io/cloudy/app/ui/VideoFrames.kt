@@ -62,7 +62,7 @@ object VideoFrames {
             try {
                 if (local != null) mmr.setDataSource(local.path)
                 // Read through the app's own HTTP client, not setDataSource(url, headers): Android's player follows
-                // redirects to any host and sent our sign-in along; OkHttp drops it when a redirect leaves the server.
+                // redirects to any host and sent our sign-in along; the app's client follows none.
                 else mmr.setDataSource(RangeSource(Services.api.downloadUrl(node.id, inline = true)))
                 // A second in (the first frame is often black); short clips fall back to their start.
                 val at = 1_000_000L
