@@ -15,9 +15,10 @@ on:
 permissions:
   contents: read
 
-# One at a time for a commit; of several that wait only the newest is kept, and it sees everything before it.
+# One at a time for a commit; of several that wait only the newest is kept, and it sees everything before it. Runs for a
+# push wait apart: they do nothing here, and after a merge they have the same commit.
 concurrency:
-  group: ci-passed-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+  group: ci-passed-${{ github.event.workflow_run.event || 'pull_request' }}-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
 
 jobs:
   status:
