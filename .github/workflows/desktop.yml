@@ -27,8 +27,7 @@
 # step by step: desktop/app/README.md.
 # Release secrets live in the `desktop-release` environment (only desktop-* tags may use it; no approval step, owner
 # decision 2026-11-20): UPDATE_SIGNING_KEY (Ed25519, PEM), and for the Mac job MACOS_CERTIFICATE_P12 (Developer ID
-# Application, base64 .p12) and MACOS_CERTIFICATE_PASSWORD (MACOS_INSTALLER_CERTIFICATE_P12 is no longer used: there
-# is no .pkg). Repository secrets: the App Store Connect API key APP_STORE_CONNECT_API_KEY_ID / _ISSUER_ID / _KEY_P8
+# Application, base64 .p12) and MACOS_CERTIFICATE_PASSWORD. Repository secrets: the App Store Connect API key APP_STORE_CONNECT_API_KEY_ID / _ISSUER_ID / _KEY_P8
 # (Mac notarization, given to that step only). Windows and Linux packages are not code-signed (owner decision: cost).
 name: Desktop
 
