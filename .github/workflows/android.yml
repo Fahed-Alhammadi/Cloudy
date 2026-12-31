@@ -10,7 +10,6 @@
 # Secrets: ANDROID_KEYSTORE_BASE64 (base64 of android/cloudy-release.keystore), ANDROID_KEYSTORE_PASSWORD,
 #   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, PLAY_SERVICE_ACCOUNT_JSON (Play Developer API service account key).
 # Release notes: android/whatsnew/whatsnew-en-US (one file per Play listing language; update it with each version bump).
-# Variables (optional): PLAY_TRACK (default "production"; "alpha" = closed testing, "internal" = internal testing), PLAY_RELEASE_STATUS (default "completed").
 # Without the secrets a release fails before anything is built.
 name: Android
 
@@ -23,7 +22,6 @@ on:
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - '.github/workflows/android.yml'
-      - 'scripts/ci-proof*.sh'
       - 'scripts/android-previous.sh'
       - 'tests/android_release.py'
       # The readme and the store pictures are not in the app.
@@ -59,10 +57,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh scripts/android-previous.sh
-      - run: scripts/ci-proof-test.sh
       - name: A release holds only what is on main
         run: scripts/ci-proof.sh on-main
+      - name: Release tag matches the version in the files
+        if: github.ref_type == 'tag'
+        run: python3 scripts/version.py check "$GITHUB_REF_NAME"
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,9 +77,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Release tag matches the version in the files
-        if: github.ref_type == 'tag'
-        run: python3 scripts/version.py check "$GITHUB_REF_NAME"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -111,9 +107,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Release tag matches the version in the files
-        if: github.ref_type == 'tag'
-        run: python3 scripts/version.py check "$GITHUB_REF_NAME"
       - name: The secrets a release needs are there
         if: github.ref_type == 'tag'
         env:
@@ -296,5 +289,5 @@ jobs:
           releaseFiles: play/Cloudy-${{ needs.bundle.outputs.version }}.aab
           mappingFile: play/mapping.txt
           whatsNewDirectory: android/whatsnew # "What's new" per language: whatsnew-<locale>, max 500 characters
-          tracks: ${{ vars.PLAY_TRACK || 'production' }}
-          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
+          tracks: production
+          status: completed # full rollout

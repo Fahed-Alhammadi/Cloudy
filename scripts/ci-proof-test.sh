@@ -19,6 +19,7 @@ mkdir "$WORK/bin" "$WORK/repo"
 cat >"$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
+  *"/t.yml/runs?event=pull_request&status=success&head_sha=$(git rev-parse HEAD)&"*) answer="$FAKE_RUN" ;;
   *"/t.yml/runs?event=pull_request&status=success"*)
     # The question must be about the files that are checked out.
     [[ "$4" == *"$(git rev-parse 'HEAD^{tree}')"* ]] || exit 2
@@ -31,7 +32,7 @@ printf '%s\n' "$answer"
 FAKE
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$WORK/out"
-export FAKE_PR="" FAKE_COMPARE=ahead GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch
+export FAKE_RUN="" FAKE_PR="" FAKE_COMPARE=ahead GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch
 export BEFORE=1111111111111111111111111111111111111111 PR_HEAD=2222222222222222222222222222222222222222
 
 cd "$WORK/repo"
@@ -99,6 +100,31 @@ g checkout -q HEAD~2
 on_main "an older commit of main" yes
 g checkout -q main
 GITHUB_REF_TYPE=branch on_main "a branch is not asked" yes
+
+# A release whose tests are long: did the pull request of this very commit pass?
+this() { # NAME WANT
+  : >"$GITHUB_OUTPUT"
+  bash "$PROOF" this-commit t.yml >"$WORK/log" 2>&1 || true
+  expect "$1" "tested=$2" "$(cat "$GITHUB_OUTPUT")"
+}
+GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=push
+g update-ref refs/remotes/origin/main HEAD
+this "a tag whose commit no pull request run passed" false
+FAKE_RUN=4711
+this "a tag whose commit passed in its pull request" true
+for FAKE_RUN in error '{"message":"Not Found"}'; do this "an error is no yes for a tag" false; done
+FAKE_RUN=4711
+GITHUB_REF_TYPE=branch this "not for a branch" false
+GITHUB_EVENT_NAME=workflow_dispatch this "not for a run by hand" false
+g checkout -q -b side HEAD~1
+commit server/c.ts >/dev/null
+this "not for a commit main does not have" false
+g checkout -q main
+g merge -q --no-ff -m merge side
+g update-ref refs/remotes/origin/main HEAD
+g checkout -q side
+this "not for a commit that came in through a merge" false
+g checkout -q main
 
 [ "$failed" = 0 ] || { echo "ci-proof test failed" >&2; exit 1; }
 echo "ci-proof test passed"

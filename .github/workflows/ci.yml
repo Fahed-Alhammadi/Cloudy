@@ -1,0 +1,35 @@
+# The parts of CI that every product's workflow uses, tested here once: the scripts that decide whether tests are skipped
+# (scripts/ci-proof.sh) and whether main takes a change (scripts/ci-passed.sh), and the lint of all workflow files. Only
+# for pull requests: main takes nothing else.
+name: CI scripts
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - '.github/actionlint.yaml'
+      - 'scripts/ci-*.sh'
+      - 'scripts/android-previous.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/ci-*.sh scripts/android-previous.sh
+      - run: scripts/ci-proof-test.sh
+      - run: scripts/ci-passed-test.sh
+      - name: Workflow files (actionlint 1.7.12)
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color

@@ -2,12 +2,11 @@
 #   - core: rustfmt, clippy, the Rust core's tests against a real Cloudy server run from server/ (the sync tests
 #     skip themselves without one, so this job makes sure they ran), the Tauri crate's tests, the node tests of
 #     desktop/app/scripts and the Linux package scripts.
-#   - audit: cargo audit of desktop/Cargo.lock and npm audit of every package-lock.json, on every run and weekly; the weekly run opens one issue when it finds
+#   - audit: cargo audit of desktop/Cargo.lock and npm audit of desktop/app, on every run and weekly; the weekly run opens one issue when it finds
 #     an advisory. Ignored advisories, each with its reason: desktop/.cargo/audit.toml.
 #   - windows: clippy and the tests on Windows (server in the same step), the File Explorer badge DLL and the
 #     Tauri NSIS installer (x64).
-#   - linux: the Dolphin plugin, AppImage and .deb for x64 and arm64; the AppImage must start and keep running, the
-#     .deb must install and remove cleanly.
+#   - linux: the Dolphin plugin, AppImage and .deb for x64 and arm64 (check-linux installs, opens and removes them).
 #   - mac: the Tauri app for macOS with its Finder extension (desktop/app/macos/build.sh), universal; on a tag
 #     Developer ID signed, notarized and stapled, as a dmg and Cloudy-X.Y.Z-mac.app.tar.gz for the Tauri updater.
 #   - sign: the updater signatures (*.sig) of every package (Windows, Linux, the Mac .app.tar.gz) and latest.json. On a desktop-X.Y.Z
@@ -44,7 +43,6 @@ on:
       - 'scripts/github-release*.sh'
       - 'scripts/tauri-update-key.mjs'
       - '.github/workflows/desktop.yml'
-      - 'scripts/ci-proof*.sh'
       # The guides and the scripts run by hand on the Windows test machine are not in the app.
       - '!desktop/**/*.md'
       - '!desktop/app/scripts/windows-update-test.mjs'
@@ -86,10 +84,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the history and the tags
-      - run: shellcheck scripts/ci-proof.sh scripts/ci-proof-test.sh
-      - run: scripts/ci-proof-test.sh
       - name: A release holds only what is on main
         run: scripts/ci-proof.sh on-main
+      - name: Release tag matches the version in the files
+        if: github.ref_type == 'tag'
+        run: python3 scripts/version.py check "$GITHUB_REF_NAME"
       - id: proof
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,9 +118,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Release tag matches the version in the files
-        if: github.ref_type == 'tag'
-        run: python3 scripts/version.py check "$GITHUB_REF_NAME"
       - name: Linux build dependencies (Tauri)
         run: |
           sudo apt-get update
@@ -217,14 +213,12 @@ jobs:
         id: cargo
         working-directory: desktop
         run: cargo audit --no-fetch --deny warnings
-      # The JavaScript packages of all of Cloudy, so that the weekly run covers the server too (from the lock files).
+      # The build tools (from the lock file). The server's packages: server.yml.
       - name: npm audit
         id: npm
         if: always()
-        run: |
-          rc=0
-          for d in desktop/app server tests/web; do echo "== $d"; (cd "$d" && npm audit --package-lock-only) || rc=1; done
-          exit $rc
+        working-directory: desktop/app
+        run: npm audit --package-lock-only
       # The advisory RUSTSEC-2026-0724 is accepted in audit.toml because no build contains the old version: checked here.
       - name: No old zbus in a Linux build
         working-directory: desktop
@@ -396,11 +390,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Linux build dependencies (Tauri, the start check)
+      - name: Linux build dependencies (Tauri)
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential file libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libsecret-1-dev libdbus-1-dev libxdo-dev patchelf xvfb dbus-daemon
+            librsvg2-dev libsecret-1-dev libdbus-1-dev libxdo-dev patchelf
       # Dolphin (KDE) plugin, built natively for this architecture in Debian 13 (linux/dolphin/build.sh).
       - name: Dolphin plugin
         run: desktop/linux/dolphin/build.sh ${{ matrix.arch }}
@@ -462,36 +456,6 @@ jobs:
           file -L "${appimages[0]}" "$b"/../cloudy
           mkdir -p "$RUNNER_TEMP/packages" && cp "${appimages[0]}" "${debs[0]}" "$RUNNER_TEMP/packages/"
           ls -l "$RUNNER_TEMP/packages"
-      # The AppImage must start (window, tray, web view, core) on a virtual display with a session bus and keep
-      # running; nothing else in CI runs a package. Own data and home folders.
-      - name: The AppImage starts and keeps running
-        run: |
-          app=$(ls "$RUNNER_TEMP"/packages/*.AppImage)
-          chmod +x "$app"
-          Xvfb :99 -screen 0 1280x800x24 > /dev/null 2>&1 &
-          export DISPLAY=:99
-          DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
-          export DBUS_SESSION_BUS_ADDRESS
-          sleep 1
-          CLOUDY_USER_DATA="$RUNNER_TEMP/cloudy-data" CLOUDY_HOME="$RUNNER_TEMP/cloudy-home" "$app" > "$RUNNER_TEMP/start.log" 2>&1 &
-          pid=$!
-          sleep 15
-          if kill -0 "$pid" 2>/dev/null; then
-            kill "$pid"; wait "$pid" 2>/dev/null || true
-            echo "The AppImage started and kept running for 15 s."
-            cat "$RUNNER_TEMP/start.log"
-          else
-            echo "::error::The AppImage stopped right after starting"
-            cat "$RUNNER_TEMP/start.log"
-            exit 1
-          fi
-      - name: The .deb installs and removes cleanly
-        run: |
-          deb=$(ls "$RUNNER_TEMP"/packages/*.deb)
-          sudo apt-get install -y "$deb"
-          test -x /usr/bin/cloudy && test -f /usr/lib/Cloudy/linux/dolphin/cloudyoverlay.so
-          sudo apt-get remove -y cloudy
-          if test -e /usr/bin/cloudy; then echo "::error::/usr/bin/cloudy is still there after removal"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-linux-${{ matrix.arch }}
@@ -594,7 +558,7 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      # The packaged app must start: nothing else in CI runs it. Throwaway data and home folders (CLOUDY_USER_DATA /
+      # The packaged app must start on the newest macOS (check-mac opens it on an older one). Throwaway data and home folders (CLOUDY_USER_DATA /
       # CLOUDY_HOME work in release builds too), so it never sees a real install's data.
       - name: The app starts and keeps running
         run: |

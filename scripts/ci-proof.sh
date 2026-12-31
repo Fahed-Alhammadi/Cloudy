@@ -8,6 +8,10 @@
 #       - a pull request run of WORKFLOW passed with exactly these files, or
 #       - this commit has a release tag like TAGS ("desktop-[0-9]*"): the run of the tag tests it.
 #       Always false for a tag, a pull request and a run by hand: a release tests everything itself.
+#   scripts/ci-proof.sh this-commit WORKFLOW
+#       For a release tag whose tests are long. Writes tested=true when a pull request run of WORKFLOW passed for this very
+#       commit and main took it as it is (its own line of commits has it, so that run already held all of main). A run by
+#       hand of the tag tests everything.
 #   scripts/ci-proof.sh on-main
 #       Fails for a tag on a commit that main does not have: a release holds only what was merged. An older commit of
 #       main is fine. Asks nothing on a branch.
@@ -37,6 +41,18 @@ same_files() { # WORKFLOW TAGS
   esac
 }
 
+this_commit() { # WORKFLOW
+  local head id
+  [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ] || return 1
+  head="$(git rev-parse HEAD)" || return 1
+  git rev-list --first-parent refs/remotes/origin/main | grep -x "$head" >/dev/null || return 1
+  id="$(runs "$1" "event=pull_request&status=success&head_sha=$head&per_page=1" \
+    "[.workflow_runs[] | select(.head_sha == \"$head\") | .id] | first // empty")" || return 1
+  # Only a number is a yes: on an error gh prints GitHub's answer here too.
+  [[ "$id" =~ ^[0-9]+$ ]] || return 1
+  echo "Pull request run $id passed with this very commit."
+}
+
 on_main() {
   [ "$GITHUB_REF_TYPE" = tag ] || return 0
   if git merge-base --is-ancestor HEAD refs/remotes/origin/main; then return 0; fi
@@ -48,6 +64,10 @@ case "${1:-}" in
   on-main) on_main ;;
   same-files)
     if same_files "$2" "$3"; then tested=true; else tested=false; fi
+    echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"
+    ;;
+  this-commit)
+    if this_commit "$2"; then tested=true; else tested=false; fi
     echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"
     ;;
   *)

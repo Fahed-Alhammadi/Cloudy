@@ -9,7 +9,7 @@ name: CI passed
 
 on:
   workflow_run:
-    workflows: [Pull request, Server, Desktop, Android, iOS]
+    workflows: [Pull request, Server, Desktop, Android, iOS, CI scripts, Released apps with the new server]
     types: [requested, completed]
 
 permissions:

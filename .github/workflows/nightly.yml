@@ -1,0 +1,272 @@
+# The one test across products: the apps people have now, against the server of main. It catches a server change that would
+# break them. Each app is taken from its newest release tag, with the tests of that tag; the server is always main's. It
+# blocks no product and no release. Each app has its own job, so a fault in one does not hide the others.
+#   - every night, when server/ changed since the last night that passed; else only job plan runs
+#   - by hand, always all of it: before a server release
+#   - for a change of this file
+# An app's own workflow tests its newest code against the server of the same commit.
+name: Released apps with the new server
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/nightly.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # which night passed last
+    outputs:
+      changed: ${{ steps.server.outputs.changed }}
+      desktop: ${{ steps.tags.outputs.desktop }}
+      android: ${{ steps.tags.outputs.android }}
+      ios: ${{ steps.tags.outputs.ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the history and the tags
+      - id: tags
+        name: The newest release of each app
+        run: |
+          for app in desktop android ios; do
+            tag=$(git tag --list "$app-[0-9]*" --sort=-version:refname | head -n 1)
+            [ -n "$tag" ] || { echo "::error::No release tag of $app"; exit 1; }
+            echo "$app=$tag" | tee -a "$GITHUB_OUTPUT"
+          done
+      # When unsure, it runs: no answer, an unknown commit and an error all count as a change.
+      - id: server
+        name: Did the server change since the last night that passed?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=main&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty') || last=
+            if [[ "$last" =~ ^[0-9a-f]{40}$ ]] && git diff --quiet "$last" HEAD -- server; then changed=false; fi
+          fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+
+  desktop:
+    name: Desktop
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40 # a stuck step ends here instead of holding a runner for six hours
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cloudy
+          POSTGRES_PASSWORD: cloudy
+          POSTGRES_DB: cloudy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cloudy" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.desktop }}
+          path: app
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (branch, 2026-12-10)
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/desktop
+      - name: Start a Cloudy server
+        run: |
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy:cloudy@localhost:5432/cloudy \
+            ADMIN_USER=admin ADMIN_PASSWORD=ci-admin-password nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs http://localhost:8080/api/auth/options >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      # The tests skip themselves without a server; that would be no test, so it fails here.
+      - name: Sync and account tests of the released app
+        working-directory: app/desktop
+        timeout-minutes: 25 # a hanging test ends here, with its output in the log
+        env:
+          CLOUDY_TEST_URL: http://localhost:8080
+          CLOUDY_TEST_USER: admin
+          CLOUDY_TEST_PASSWORD: ci-admin-password
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/core-tests.log"
+          if ! cargo test -p cloudy-core --locked -- --nocapture 2>&1 | tee "$log"; then
+            echo "--- server log"; tail -50 "$RUNNER_TEMP/server.log"; exit 1
+          fi
+          if grep -q 'CLOUDY_TEST_URL not set' "$log"; then echo "::error::Server tests were skipped"; exit 1; fi
+
+  android:
+    name: Android
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45 # a stuck step ends here instead of holding a runner for six hours
+    permissions:
+      contents: read
+      actions: read # the bundle of the last release
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cloudy
+          POSTGRES_PASSWORD: cloudy
+          POSTGRES_DB: cloudy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cloudy" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the tags: scripts/android-previous.sh looks for the newest one
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.android }}
+          path: app
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools emulator platforms;android-37.1 build-tools;36.0.0 system-images;android-36;default;x86_64
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: The bundle people have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/android-previous.sh "$RUNNER_TEMP/released.aab"
+      - name: Start a Cloudy server
+        run: |
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy:cloudy@localhost:5432/cloudy \
+            ADMIN_USER=admin ADMIN_PASSWORD=ci-admin-password nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs http://localhost:8080/api/auth/options >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Start an emulator
+        timeout-minutes: 12
+        run: |
+          # GitHub's machines have KVM, but only root may use it.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name check --package 'system-images;android-36;default;x86_64' --device pixel_7
+          nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -camera-back none -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+            sleep 3
+          done
+      - name: Use it
+        run: |
+          # bundletool 1.18.3, with the SHA-256 that GitHub shows for the release file
+          curl -fsSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c
+          python3 app/tests/android_release.py --bundle "$RUNNER_TEMP/released.aab" --version "$(python3 app/scripts/version.py get android)" \
+            --code "$(python3 app/scripts/version.py build android)" --bundletool "$RUNNER_TEMP/bundletool.jar" --device emulator-5554 \
+            --server http://127.0.0.1:8080 --user admin --password ci-admin-password
+      - name: Logs on failure
+        if: failure()
+        run: tail -n 40 "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/emulator.log" || true
+
+  # The app must be built with the newest Xcode; the test runs on iOS 18, as in ios.yml.
+  ios-build:
+    name: iPhone (build)
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.ios }}
+          path: app
+      - name: Build the released app for a simulator
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          (cd app/ios && xcodegen generate --quiet)
+          xcodebuild -project app/ios/Cloudy.xcodeproj -scheme Cloudy -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath app/ios/build-signed CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build | grep -E "error:|BUILD"
+          tar -C app/ios/build-signed/Build/Products/Debug-iphonesimulator -czf Cloudy.app.tar.gz Cloudy.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-app
+          path: Cloudy.app.tar.gz
+          retention-days: 3
+
+  ios:
+    name: iPhone
+    needs: [plan, ios-build]
+    runs-on: macos-15
+    timeout-minutes: 45 # a stuck step ends here instead of holding a runner for six hours
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.ios }}
+          path: app
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: simulator-app
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Start a Cloudy server
+        run: |
+          brew install --quiet postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U cloudy --auth=trust >/dev/null
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -o "-c unix_socket_directories=" -w start
+          "$PG/createdb" -h localhost -U cloudy cloudy
+          cd server && npm ci --omit=dev
+          mkdir -p "$RUNNER_TEMP/data"
+          PORT=8080 DATA_DIR="$RUNNER_TEMP/data" DATABASE_URL=postgres://cloudy@localhost:5432/cloudy \
+            ADMIN_USER=admin ADMIN_PASSWORD=ci-admin-password nohup node src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do curl -fs http://localhost:8080/api/auth/options >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Sign in, uploads and Camera Backup
+        run: |
+          tar -xzf Cloudy.app.tar.gz
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS-18" in r for d in l if d["name"].startswith("iPhone 16")))')
+          xcrun simctl list devices | grep -B30 "$UDID" | grep -E "^--|$UDID" | tail -2
+          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" | tail -1
+          python3 app/tests/ios_uploads.py "$UDID" Cloudy.app http://127.0.0.1:8080 admin ci-admin-password
