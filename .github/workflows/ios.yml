@@ -131,7 +131,7 @@ jobs:
         with:
           name: simulator-app
           path: Cloudy.app.tar.gz
-          retention-days: 3
+          retention-days: 90 # nightly.yml takes the released app from here
 
   # The newest iOS 18 on GitHub's older image: the app starts there, and uploads go on when it is left. (iOS 17, the
   # oldest one Cloudy supports, is on no GitHub image any more.)
