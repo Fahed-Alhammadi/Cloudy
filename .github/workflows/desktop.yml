@@ -42,6 +42,7 @@ on:
       - 'scripts/github-release*.sh'
       - 'scripts/tauri-update-key.mjs'
       - '.github/workflows/desktop.yml'
+      - '.gitattributes' # the line endings of what is checked out
       # The guides and the scripts run by hand on the Windows test machine are not in the app.
       - '!desktop/**/*.md'
       - '!desktop/app/scripts/windows-update-test.mjs'

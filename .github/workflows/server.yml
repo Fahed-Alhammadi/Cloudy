@@ -21,6 +21,7 @@ on:
       - 'docker-compose.yml'
       - '.env.example'
       - 'LICENSE' # a test compares it with the web app's copy
+      - 'CHANGELOG.md' # a test reads it, as the server's own update check does
       - 'tests/e2e.py'
       - 'tests/passkeys.mjs'
       - 'tests/web/**'
@@ -29,6 +30,7 @@ on:
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - '.github/workflows/server.yml'
+      - '.gitattributes' # the line endings of what is checked out
   pull_request:
     branches: [main]
     paths: *paths

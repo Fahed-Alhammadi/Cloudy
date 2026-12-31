@@ -35,6 +35,7 @@ on:
       - 'tests/ios_uploads.py'
       - 'tests/ios_pictures.py'
       - '.github/workflows/ios.yml'
+      - '.gitattributes' # the line endings of what is checked out
       # The readme and the store pictures are not in the app.
       - '!ios/README.md'
       - '!ios/appstore/**'

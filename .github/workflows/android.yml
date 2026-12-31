@@ -23,6 +23,7 @@ on:
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - '.github/workflows/android.yml'
+      - '.gitattributes' # the line endings of what is checked out
       - 'scripts/android-previous.sh'
       - 'tests/android_release.py'
       # The readme and the store pictures are not in the app.
