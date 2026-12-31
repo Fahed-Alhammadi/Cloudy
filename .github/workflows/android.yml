@@ -1,4 +1,4 @@
-# Android app (Google Play). Runs when android/ changes.
+# Android app (Google Play). Runs when android/ or LICENSE changes.
 #   - every push / pull request: unit tests and debug build (job build); beside them the release bundle, minified as in a
 #     release but not signed (job bundle), and that bundle used on an emulator (job check, tests/android_release.py)
 #   - tag android-X.Y.Z (must match versionName, scripts/version.py check): the same three jobs, with the bundle signed with
@@ -19,6 +19,7 @@ on:
     tags: ['android-[0-9]*'] # a release (path filters don't apply to tags)
     paths: &paths
       - 'android/**'
+      - 'LICENSE' # built into the app
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - '.github/workflows/android.yml'
@@ -42,7 +43,7 @@ permissions:
   contents: read
 
 jobs:
-  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag and a
+  # Was this already tested? What passed with the same files of this app is not tested again (scripts/ci-proof.sh). A release tag and a
   # run by hand always run everything.
   plan:
     runs-on: ubuntu-24.04

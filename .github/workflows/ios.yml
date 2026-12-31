@@ -1,4 +1,4 @@
-# iOS app (App Store). Runs when ios/ changes.
+# iOS app (App Store). Runs when ios/ or LICENSE changes.
 #   - every push / pull request: the unit tests, the start of the release build, and on iOS 18
 #     uploads when the app is left (tests/ios_uploads.py) and pictures of the main screens to look at (tests/ios_pictures.py)
 #   - tag ios-X.Y.Z (must match MARKETING_VERSION, scripts/version.py check): the same tests, unless the pull request of
@@ -27,6 +27,7 @@ on:
     tags: ['ios-[0-9]*'] # a release (path filters don't apply to tags)
     paths: &paths
       - 'ios/**'
+      - 'LICENSE' # built into the app
       - 'scripts/version.py'
       - 'scripts/published.mjs'
       - 'scripts/appstore-whatsnew.mjs'
@@ -55,7 +56,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 jobs:
-  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag is
+  # Was this already tested? What passed with the same files of this app is not tested again (scripts/ci-proof.sh). A release tag is
   # tested again only when the pull request of exactly this commit did not pass: the tests hold two Macs for 45 minutes. A
   # run by hand always runs everything.
   plan:
