@@ -3,7 +3,7 @@
 #     skip themselves without one, so this job makes sure they ran), the Tauri crate's tests, the node tests of
 #     desktop/app/scripts and the Linux package scripts.
 #   - audit: cargo audit of desktop/Cargo.lock and npm audit of desktop/app, on every run and weekly; the weekly run opens one issue when it finds
-#     an advisory. Ignored advisories, each with its reason: desktop/.cargo/audit.toml.
+#     an advisory or a withdrawn (yanked) crate. Ignored advisories, each with its reason: desktop/.cargo/audit.toml.
 #   - windows: clippy and the tests on Windows (server in the same step), the File Explorer badge DLL and the
 #     Tauri NSIS installer (x64).
 #   - linux: the Dolphin plugin, AppImage and .deb for x64 and arm64 (check-linux installs, opens and removes them).
@@ -206,14 +206,24 @@ jobs:
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-audit
-      # The advisory database is fetched first, so a fetch failure does not count as an advisory below.
-      - name: Fetch the advisory database
-        run: git clone --depth 1 https://github.com/rustsec/advisory-db.git ~/.cargo/advisory-db
-      # Fails on any advisory, "unmaintained" notices included, except those in desktop/.cargo/audit.toml.
+      # Fails on any advisory, "unmaintained" notices included, except those in desktop/.cargo/audit.toml, and on any withdrawn
+      # (yanked) crate. Never with --no-fetch: it also keeps cargo audit from reading the crates.io index, and then no crate is
+      # checked for being withdrawn. cargo audit only prints that and ends green, so its output is read here. `found` keeps a
+      # failed download from opening an issue below.
       - name: cargo audit
         id: cargo
         working-directory: desktop
-        run: cargo audit --no-fetch --deny warnings
+        run: |
+          code=0
+          cargo audit --color never --deny warnings > "$RUNNER_TEMP/audit.txt" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/audit.txt"
+          if [ "$code" != 0 ] && grep -q 'Scanning .* for vulnerabilities' "$RUNNER_TEMP/audit.txt"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq "^ *(error|warning): couldn't" "$RUNNER_TEMP/audit.txt" || ! grep -q 'Updating crates.io index' "$RUNNER_TEMP/audit.txt"; then
+            echo "::error::cargo audit could not check everything (advisories or withdrawn crates), see its output"; exit 1
+          fi
+          exit "$code"
       # The build tools (from the lock file). The server's packages: server.yml.
       - name: npm audit
         id: npm
@@ -234,7 +244,7 @@ jobs:
           done
       # One open issue at a time: a later weekly failure with the issue still open adds nothing.
       - name: Open an issue for the advisory
-        if: always() && github.event_name == 'schedule' && (steps.cargo.outcome == 'failure' || steps.npm.outcome == 'failure')
+        if: always() && github.event_name == 'schedule' && (steps.cargo.outputs.found == 'true' || steps.npm.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -243,7 +253,7 @@ jobs:
           title="Security audit: dependency"
           open="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length')"
           if [ "$open" != "0" ]; then echo "An audit issue is already open"; exit 0; fi
-          gh issue create --title "$title" --body "The weekly \`cargo audit\` and \`npm audit\` found an advisory: $RUN_URL"
+          gh issue create --title "$title" --body "The weekly \`cargo audit\` and \`npm audit\` found an advisory or a withdrawn crate: $RUN_URL"
 
   windows:
     name: Windows (tests, NSIS x64)
