@@ -59,6 +59,10 @@ const kinds = {
     const root = join(env.LOCALAPPDATA, 'Cloudy');
     const program = join(root, 'cloudy.exe');
     const ps = (cmd) => run('pwsh', '-NoProfile', '-Command', cmd).trim();
+    // Where the installer writes down its folder. The key above it is shared with other apps of the publisher.
+    const { publisher } = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).bundle;
+    const has = (key) => spawnSync('reg', ['query', key], { stdio: 'ignore' }).status === 0;
+    const note = `HKCU\\Software\\${publisher}\\Cloudy`;
     return {
       program,
       names: (v) => [`Cloudy_${v}_x64-setup.exe`],
@@ -71,10 +75,14 @@ const kinds = {
       kill: (pid) => spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }),
       uninstall: async () => {
         const un = join(root, 'uninstall.exe');
+        const noted = has(note);
         if (existsSync(un)) run(un, '/S');
         for (let i = 0; i < 30 && existsSync(program); i++) await sleep(1000); // it goes on after its first process ended
         need(!existsSync(program), 'the uninstaller left cloudy.exe');
         spawnSync('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'Cloudy', '/f'], { stdio: 'ignore' });
+        need(noted, `the installer wrote no ${note}: this check looks at the wrong key`);
+        for (let i = 0; i < 30 && has(note); i++) await sleep(1000); // removed after cloudy.exe (hooks.nsh)
+        need(!has(note), `the uninstaller left ${note}`);
       },
       // Its name there: secrets.rs. On Linux the keyring is the throwaway desktop's own (check-desktop.sh).
       forget: (id) => spawnSync('cmdkey', [`/delete:${id}.io.cloudy.desktop`], { stdio: 'ignore' }),

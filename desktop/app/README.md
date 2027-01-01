@@ -94,7 +94,8 @@ node desktop/app/scripts/latest-json.mjs --dir <folder with the packages> --vers
 ```
 
 The Windows installer's uninstall step removes the Explorer handlers (asks for administrator permission when they
-were turned on); the .deb installs Dolphin's plugin and removes it again.
+were turned on) and the installer's own registry key (`HKCU\Software\Fahed Alhammadi\Cloudy`, its folder and language;
+`check-package.mjs` looks for it); the .deb installs Dolphin's plugin and removes it again.
 
 ## Release
 
