@@ -1,4 +1,4 @@
-# cargo audit (CI: .github/workflows/desktop.yml, job `audit`, run from desktop/ with --deny warnings).
+# cargo audit (CI: .github/workflows/desktop.yml, job `audit`, run from desktop/ with --deny unmaintained --deny unsound).
 # Every ignored advisory has a reason. No build contains code with a known flaw; review them when the crate
 # that pulls them in is updated, and drop an entry once it is gone from Cargo.lock.
 [advisories]

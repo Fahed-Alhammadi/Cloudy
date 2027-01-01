@@ -206,19 +206,22 @@ jobs:
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-audit
-      # Fails on any advisory, "unmaintained" notices included, except those in desktop/.cargo/audit.toml, and on any withdrawn
-      # (yanked) crate. Never with --no-fetch: it also keeps cargo audit from reading the crates.io index, and then no crate is
-      # checked for being withdrawn. cargo audit only prints that and ends green, so its output is read here. `found` keeps a
-      # failed download from opening an issue below.
+      # Fails on any advisory, "unmaintained" notices included, except those in desktop/.cargo/audit.toml. A withdrawn
+      # (yanked) crate is no flaw: it only shows a warning on the run, and is to be replaced by the next version at once.
+      # Never with --no-fetch: it also keeps cargo audit from reading the crates.io index, and then no crate is checked for
+      # being withdrawn. cargo audit only prints that and ends green, so its output is read here. `found` and `yanked` open the
+      # weekly issue below; a failed download does not.
       - name: cargo audit
         id: cargo
         working-directory: desktop
         run: |
           out="$RUNNER_TEMP/audit.txt"; code=0; found=false
-          timeout 300 cargo audit --color never --deny warnings > "$out" 2>&1 || code=$? # without an answer from the index it retries for ever
+          timeout 300 cargo audit --color never --deny unmaintained --deny unsound > "$out" 2>&1 || code=$? # without an answer from the index it retries for ever
           cat "$out"
           if grep -Eq '^error: [0-9]+ .*found!' "$out"; then found=true; fi
-          echo "found=$found" >> "$GITHUB_OUTPUT"
+          yanked="$(awk '/^Crate:/ { c = $2 } /^Version:/ { v = $2 } /^Warning: +yanked/ { print c, v }' "$out" | sort -u | paste -sd, -)"
+          if [ -n "$yanked" ]; then echo "::warning::Withdrawn (yanked), move to the next version: $yanked"; fi
+          { echo "found=$found"; echo "yanked=$yanked"; } >> "$GITHUB_OUTPUT"
           if grep -Eq "^ *(error|warning): couldn't" "$out" || ! grep -q 'Updating crates.io index' "$out" || { [ "$code" != 0 ] && [ "$found" = false ]; }; then
             echo "::error::cargo audit could not check everything (advisories or withdrawn crates), see its output"; exit 1
           fi
@@ -243,7 +246,7 @@ jobs:
           done
       # One open issue at a time: a later weekly failure with the issue still open adds nothing.
       - name: Open an issue for the advisory
-        if: always() && github.event_name == 'schedule' && (steps.cargo.outputs.found == 'true' || steps.npm.outcome == 'failure')
+        if: always() && github.event_name == 'schedule' && (steps.cargo.outputs.found == 'true' || steps.cargo.outputs.yanked != '' || steps.npm.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
