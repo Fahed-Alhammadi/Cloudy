@@ -214,13 +214,12 @@ jobs:
         id: cargo
         working-directory: desktop
         run: |
-          code=0
-          cargo audit --color never --deny warnings > "$RUNNER_TEMP/audit.txt" 2>&1 || code=$?
-          cat "$RUNNER_TEMP/audit.txt"
-          if [ "$code" != 0 ] && grep -q 'Scanning .* for vulnerabilities' "$RUNNER_TEMP/audit.txt"; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          fi
-          if grep -Eq "^ *(error|warning): couldn't" "$RUNNER_TEMP/audit.txt" || ! grep -q 'Updating crates.io index' "$RUNNER_TEMP/audit.txt"; then
+          out="$RUNNER_TEMP/audit.txt"; code=0; found=false
+          timeout 300 cargo audit --color never --deny warnings > "$out" 2>&1 || code=$? # without an answer from the index it retries for ever
+          cat "$out"
+          if grep -Eq '^error: [0-9]+ .*found!' "$out"; then found=true; fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+          if grep -Eq "^ *(error|warning): couldn't" "$out" || ! grep -q 'Updating crates.io index' "$out" || { [ "$code" != 0 ] && [ "$found" = false ]; }; then
             echo "::error::cargo audit could not check everything (advisories or withdrawn crates), see its output"; exit 1
           fi
           exit "$code"
