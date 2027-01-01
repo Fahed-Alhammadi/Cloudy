@@ -5,9 +5,10 @@
 #   scripts/ci-proof.sh same-files WORKFLOW TAGS
 #       Writes tested=true|false to GITHUB_OUTPUT. Reads BEFORE, what main was before a push. True:
 #       - a pull request run of WORKFLOW really ran its tests and passed with the same files of this product, and main
-#         gained no commit since then that touches them. Other files may differ: main takes only a pull request that holds
-#         all of main, so one that waits is put on top of every other product's change and would be tested again each time.
-#         The product's files are the "paths" of WORKFLOW, read from there.
+#         gained no commit since then that touches them. Only a run from before this one counts. Other
+#         files may differ: main takes only a pull request that holds all of main, so one that waits is put on top of every
+#         other product's change and would be tested again each time. The product's files are the "paths" of WORKFLOW, read
+#         from there.
 #       - or this commit has a release tag like TAGS ("desktop-[0-9]*"): the run of the tag tests it.
 #       Always false for a tag, a run by hand and the weekly run: a release tests everything itself.
 #   scripts/ci-proof.sh this-commit WORKFLOW
@@ -69,7 +70,7 @@ paths() { # WORKFLOW
 }
 
 same_files() { # WORKFLOW TAGS
-  local base list line found head id touched
+  local base list line found head id number touched
   local files=()
   case "$GITHUB_EVENT_NAME/$GITHUB_REF_TYPE" in
     push/branch)
@@ -88,14 +89,19 @@ same_files() { # WORKFLOW TAGS
   esac
   [[ "$base" =~ ^[0-9a-f]{40}$ ]] || return 1
 
+  [[ "${GITHUB_RUN_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || return 1
+
   list="$(paths "$1")" || { echo "The paths of $1 cannot be read."; return 1; }
   while IFS= read -r line; do files+=("$line"); done <<<"$list"
 
   found="$(runs "$1" "event=pull_request&status=success&per_page=30" \
-    '.workflow_runs[] | "\(.head_sha) \(.id)"')" || return 1
-  while read -r head id; do
+    '.workflow_runs[] | "\(.head_sha) \(.id) \(.run_number)"')" || return 1
+  while read -r head id number; do
     # On an error gh prints GitHub's answer here too.
-    [[ "$head" =~ ^[0-9a-f]{40}$ && "$id" =~ ^[0-9]+$ ]] || continue
+    [[ "$head" =~ ^[0-9a-f]{40}$ && "$id" =~ ^[0-9]+$ && "$number" =~ ^[1-9][0-9]*$ ]] || continue
+    # A run made after this one was tested with a later main, which may hold changes of the product that are missing here.
+    # It is there to be found when an old run is started again; that one keeps its number.
+    [ "$number" -lt "$GITHUB_RUN_NUMBER" ] || continue
     # The commit of a deleted or rewritten branch is not in the clone.
     git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$head" 2>/dev/null || continue
     git diff --quiet "$head" HEAD -- "${files[@]}" 2>/dev/null || continue

@@ -16,7 +16,7 @@ expect() { # NAME WANT GOT
 }
 
 mkdir "$WORK/bin" "$WORK/repo"
-# The fake gh: FAKE_PR ("commit run" lines), FAKE_RUN and FAKE_JOBS are the filtered answers, "error" a failed call.
+# The fake gh: FAKE_PR ("commit run number" lines), FAKE_RUN and FAKE_JOBS are the filtered answers, "error" a failed call.
 cat >"$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
@@ -33,7 +33,7 @@ printf '%s\n' "$answer"
 FAKE
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$WORK/out"
-export FAKE_RUN="" FAKE_PR="" FAKE_JOBS=1 GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch BEFORE=""
+export FAKE_RUN="" FAKE_PR="" FAKE_JOBS=1 GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch BEFORE="" GITHUB_RUN_NUMBER=8
 
 # "origin" is what GitHub has: also the commits of deleted branches.
 git init -q -b main "$WORK/origin"
@@ -79,7 +79,7 @@ g checkout -q main
 g merge -q --ff-only pr
 BEFORE=$START
 same "no pull request run" false
-FAKE_PR="$PR 4711"
+FAKE_PR="$PR 4711 7"
 same "a pull request merged as it is" true
 for GITHUB_EVENT_NAME in workflow_dispatch schedule; do same "never for $GITHUB_EVENT_NAME" false; done
 GITHUB_EVENT_NAME=push
@@ -89,9 +89,9 @@ BEFORE="" same "not without knowing what main was before" false
 BEFORE=0000000000000000000000000000000000000000 same "not when main before is not there" false
 for FAKE_JOBS in 0 error ""; do same "not when its tests did not run or GitHub does not say ($FAKE_JOBS)" false; done
 FAKE_JOBS=1
-FAKE_PR="$PR 4712" same "not a run whose tests were skipped" false
-FAKE_PR="$PR 4712
-$PR 4711" same "but the run before it that tested" true
+FAKE_PR="$PR 4712 7" same "not a run whose tests were skipped" false
+FAKE_PR="$PR 4712 7
+$PR 4711 7" same "but the run before it that tested" true
 
 # The pull request waits while main moves on, and is then put on top of it. MOVED: what main gained.
 onto() { # COMMAND that changes main
@@ -126,6 +126,15 @@ taken_back_by_merge() { # a side line changes the product, the merge drops it
 }
 onto other_change
 both "other files changed in between" true
+GITHUB_RUN_NUMBER=7
+both "not the run itself" false
+GITHUB_RUN_NUMBER=6
+both "not a run made later, when an old one is started again" false
+GITHUB_RUN_NUMBER=10
+both "numbers are compared as numbers" true
+GITHUB_RUN_NUMBER=""
+both "not without knowing which run asks" false
+GITHUB_RUN_NUMBER=8
 onto product_change
 both "the product's files changed in between" false
 onto taken_back
@@ -154,10 +163,10 @@ g -C "$WORK/away" pull -q "$WORK/repo" pr
 echo gone >>"$WORK/away/server/a.ts"
 g -C "$WORK/away" commit -qam "other files"
 AWAY=$(g -C "$WORK/away" rev-parse HEAD)
-FAKE_PR="$AWAY 4711"
+FAKE_PR="$AWAY 4711 7"
 same "the commit is nowhere" false
-FAKE_PR="$AWAY 4711
-$PR 4711" same "the next run counts when a commit is nowhere" true
+FAKE_PR="$AWAY 4711 7
+$PR 4711 7" same "the next run counts when a commit is nowhere" true
 g -C "$WORK/away" push -q origin HEAD:refs/heads/kept
 same "the commit is fetched" true
 
