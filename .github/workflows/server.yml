@@ -3,9 +3,9 @@
 #     Playwright) and end-to-end tests against the built container (started from .env.example with the hardened flags),
 #     container smoke test (tests/docker_smoke.sh); beside them the audit of the server's and the browser tests' packages,
 #     also weekly, when it opens one issue if it finds an advisory. The apps against this server: nightly.yml.
-#   - tag server-X.Y.Z (scripts/version.py bump X.Y.Z server, CHANGELOG.md section, commit, tag, push): the tests, and
-#     beside them the image is built once and pushed without a version tag (job image), so nobody gets it yet; exactly
-#     that image is started and checked on Intel and ARM (job check); only when all of it passed do the tags
+#   - tag server-X.Y.Z (scripts/version.py bump X.Y.Z server, CHANGELOG.md section, commit, tag, push): the tests,
+#     unless a pull request run passed with the same files, and beside them the image is built once and pushed without a
+#     version tag (job image), so nobody gets it yet; exactly that image is started and checked on Intel and ARM (job check); only when all of it passed do the tags
 #     ghcr.io/<owner>/cloudy:X.Y.Z and :latest point at it, without a new build (job publish). No GitHub release: what
 #     changed for admins is in CHANGELOG.md. The tag must match server/package.json (scripts/version.py check).
 #     A job that failed for an outside reason: re-run the failed jobs. A real fault: fix it, use the next version number.
@@ -48,8 +48,9 @@ permissions:
   contents: read
 
 jobs:
-  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag and a
-  # run by hand always run everything.
+  # Was this already tested? What passed with the same files of this product is not tested again (scripts/ci-proof.sh), on a
+  # release tag too: that run then leaves out job test, never the audit, the image and its check. A run by hand always
+  # runs everything.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
@@ -132,7 +133,7 @@ jobs:
   # Known holes in the packages the server ships, and in those the browser tests run with (from the lock files).
   audit:
     needs: plan
-    if: needs.plan.outputs.tested == 'false'
+    if: github.ref_type == 'tag' || needs.plan.outputs.tested == 'false' # a release asks for the advisories of the day
     runs-on: ubuntu-24.04
     timeout-minutes: 10 # a stuck step ends here instead of holding a runner for six hours
     permissions:
@@ -254,10 +255,14 @@ jobs:
         if: failure()
         run: docker logs cloudy
 
-  # The tags point at the image that was checked. Nothing is built here. All jobs above must really have passed.
+  # The tags point at the image that was checked. Nothing is built here. The jobs above must really have passed;
+  # job test in this run or, with the same files, in a pull request. Skipped for another reason is no yes.
   publish:
-    needs: [test, audit, image, check]
-    if: github.ref_type == 'tag'
+    needs: [plan, test, audit, image, check]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.plan.result == 'success' &&
+      needs.audit.result == 'success' && needs.image.result == 'success' && needs.check.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.plan.outputs.tested == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10 # a stuck step ends here instead of holding a runner for six hours
     permissions:

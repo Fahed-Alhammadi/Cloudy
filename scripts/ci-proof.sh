@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Finds out whether a pull request or a push to main still has to be tested, so that nothing is tested twice. When
-# unsure, it has to be. Needs bash, git (with the whole history and the tags) and gh with a token that may read Actions.
+# Finds out whether a pull request, a push to main or a release tag still has to be tested, so that nothing is tested
+# twice. When unsure, it has to be. Needs bash, git (with the whole history and the tags) and gh with a token that may read Actions.
 #
 #   scripts/ci-proof.sh same-files WORKFLOW TAGS
-#       Writes tested=true|false to GITHUB_OUTPUT. Reads BEFORE, what main was before a push. True:
+#       Writes tested=true|false to GITHUB_OUTPUT. Reads BEFORE, what main was before a push to it. True:
 #       - a pull request run of WORKFLOW really ran its tests and passed with the same files of this product, and main
 #         gained no commit since then that touches them. Only a run from before this one counts. Other
 #         files may differ: main takes only a pull request that holds all of main, so one that waits is put on top of every
 #         other product's change and would be tested again each time. The product's files are the "paths" of WORKFLOW, read
 #         from there.
-#       - or this commit has a release tag like TAGS ("desktop-[0-9]*"): the run of the tag tests it.
-#       Always false for a tag, a run by hand and the weekly run: a release tests everything itself.
+#       - or, on main, this commit has a release tag like TAGS ("desktop-[0-9]*"): the run of the tag answers for it.
+#       A release tag asks the same question about the files it releases, the new version number included: so only a run from
+#       after the version was raised can match, as a rule that of the pull request that raised it. What the release then does
+#       not skip: building from nothing, the audit, the check of the built files.
+#       Always false for a run by hand and the weekly run.
 #   scripts/ci-proof.sh this-commit WORKFLOW
 #       For a release tag whose tests are long. Writes tested=true when a pull request run of WORKFLOW really ran its tests
 #       and passed for this very commit and main took it as it is (its own line of commits has it, so that run already held
@@ -18,7 +21,9 @@
 #   scripts/ci-proof.sh paths WORKFLOW
 #       Prints the product's files as git takes them. Fails when it cannot read them for sure.
 #   scripts/ci-proof.sh test-job WORKFLOW
-#       Prints the job that shows whether a run tested. All test jobs of a workflow run or are skipped together.
+#       Prints the job that shows whether a run tested.
+#   scripts/ci-proof.sh release-jobs WORKFLOW
+#       Prints the jobs only a release has. Any other job that was skipped makes a run no proof.
 #   scripts/ci-proof.sh on-main
 #       Fails for a tag on a commit that main does not have: a release holds only what was merged. An older commit of
 #       main is fine. Asks nothing on a branch.
@@ -36,13 +41,30 @@ test_job() { # WORKFLOW
   esac
 }
 
-# A run whose tests were skipped passes too, but proves nothing.
+# As GitHub names a skipped job: a matrix is not filled in. A job missing here only means that more is tested.
+release_jobs() { # WORKFLOW
+  case "$1" in
+    android.yml | ios.yml) echo publish ;;
+    desktop.yml) printf '%s\n' 'Draft release' 'Publish the checked files' 'Delete the draft after a failure' ;;
+    server.yml) printf '%s\n' image "Check the image (\${{ matrix.arch }})" publish ;;
+    *) return 1 ;;
+  esac
+}
+
+# A run whose tests were skipped passes too, but proves nothing: every job must have passed, except those of a release.
 really_ran() { # WORKFLOW RUN
-  local job count
-  job="$(test_job "$1")" || return 1
-  count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$2/jobs?per_page=100" \
-    --jq "[.jobs[] | select(.name == \"$job\" and .conclusion == \"success\")] | length")" || return 1
-  [[ "$count" =~ ^[1-9][0-9]*$ ]]
+  local job release jobs conclusion name ran=no
+  job="$(test_job "$1")" && release="$(release_jobs "$1")" || return 1
+  jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$2/jobs?per_page=100" \
+    --jq '.jobs[] | "\(.conclusion) \(.name)"')" || return 1
+  while read -r conclusion name; do
+    if [ "$conclusion" = success ]; then
+      if [ "$name" = "$job" ]; then ran=yes; fi
+    elif [ "$conclusion" != skipped ] || ! grep -qxF -- "$name" <<<"$release"; then
+      return 1
+    fi
+  done <<<"$jobs"
+  [ "$ran" = yes ]
 }
 
 # The list under "paths: &paths", which pushes and pull requests share. Only the forms that mean the same to GitHub and to
@@ -75,10 +97,16 @@ same_files() { # WORKFLOW TAGS
   case "$GITHUB_EVENT_NAME/$GITHUB_REF_TYPE" in
     push/branch)
       if [ -n "$(git tag --points-at HEAD --list "$2")" ]; then
-        echo "This commit has a release tag: the run of the tag tests everything."
+        echo "This commit has a release tag: the run of the tag answers for it."
         return 0
       fi
       base="${BEFORE:-}"
+      ;;
+    push/tag)
+      # All that main has by now, not only up to this commit: the run may have been tested with any of it. on-main has
+      # its own message for a commit that main does not have.
+      git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null || return 1
+      base="$(git rev-parse refs/remotes/origin/main)" || return 1
       ;;
     pull_request/*)
       # GitHub checks out the pull request merged into main: the first parent is main.
@@ -143,6 +171,7 @@ case "${1:-}" in
   on-main) on_main ;;
   paths) paths "$2" ;;
   test-job) test_job "$2" ;;
+  release-jobs) release_jobs "$2" ;;
   same-files)
     if same_files "$2" "$3"; then tested=true; else tested=false; fi
     echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"

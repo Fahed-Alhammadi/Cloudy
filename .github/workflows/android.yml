@@ -1,9 +1,9 @@
 # Android app (Google Play). Runs when android/ or LICENSE changes.
 #   - every push / pull request: unit tests and debug build (job build); beside them the release bundle, minified as in a
 #     release but not signed (job bundle), and that bundle used on an emulator (job check, tests/android_release.py)
-#   - tag android-X.Y.Z (must match versionName, scripts/version.py check): the same three jobs, with the bundle signed with
-#     the upload key; only when all of them passed does exactly that file (its SHA-256 is compared) go to Google Play, to the
-#     production track (job publish; full rollout, Google reviews it before it goes live). No GitHub release. A
+#   - tag android-X.Y.Z (must match versionName, scripts/version.py check): the same three jobs (job build only when no
+#     pull request run passed with the same files), with the bundle signed with the upload key; only when all of them
+#     passed does exactly that file (its SHA-256 is compared) go to Google Play, to the production track (job publish; full rollout, Google reviews it before it goes live). No GitHub release. A
 #     versionCode already on Play is skipped.
 #     A job that failed for an outside reason: "Re-run failed jobs" (the bundle stays the same). A real fault: fix it, use
 #     the next version number.
@@ -44,8 +44,8 @@ permissions:
   contents: read
 
 jobs:
-  # Was this already tested? What passed with the same files of this app is not tested again (scripts/ci-proof.sh). A release tag and a
-  # run by hand always run everything.
+  # Was this already tested? What passed with the same files of this app is not tested again (scripts/ci-proof.sh), on a
+  # release tag too: that run then leaves out job build, never the bundle and its check. A run by hand always runs everything.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
@@ -98,7 +98,7 @@ jobs:
   bundle:
     name: Release bundle
     needs: plan
-    if: needs.plan.outputs.tested == 'false'
+    if: github.ref_type == 'tag' || needs.plan.outputs.tested == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 30 # a stuck step ends here instead of holding a runner for six hours
     outputs:
@@ -247,10 +247,14 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # The bundle that was checked, and no other: nothing is built or signed here. All jobs above must really have passed.
+  # The bundle that was checked, and no other: nothing is built or signed here. The jobs above must really have
+  # passed; job build in this run or, with the same files, in a pull request. Skipped for another reason is no yes.
   publish:
-    needs: [build, bundle, check]
-    if: github.ref_type == 'tag'
+    needs: [plan, build, bundle, check]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.plan.result == 'success' &&
+      needs.bundle.result == 'success' && needs.check.result == 'success' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.tested == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20 # a stuck step ends here instead of holding a runner for six hours
     permissions:

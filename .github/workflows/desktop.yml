@@ -69,8 +69,9 @@ env:
   AWS_LC_SYS_PREBUILT_NASM: 1
 
 jobs:
-  # Was this already tested? After a merge the same files are not tested again (scripts/ci-proof.sh). A release tag and a
-  # run by hand always run everything.
+  # Was this already tested? What passed with the same files of this app is not tested again (scripts/ci-proof.sh), on a
+  # release tag too: that run then leaves out job core and the tests in job windows, never the audit, the packages and
+  # their checks. A run by hand always runs everything.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # a stuck step ends here instead of holding a runner for six hours
@@ -192,7 +193,7 @@ jobs:
 
   audit:
     needs: plan
-    if: needs.plan.outputs.tested == 'false'
+    if: github.ref_type == 'tag' || needs.plan.outputs.tested == 'false' # a release asks for the advisories of the day
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # a stuck step ends here instead of holding a runner for six hours
     permissions:
@@ -247,7 +248,7 @@ jobs:
   windows:
     name: Windows (tests, NSIS x64)
     needs: plan
-    if: github.event_name != 'schedule' && needs.plan.outputs.tested == 'false'
+    if: github.event_name != 'schedule' && (github.ref_type == 'tag' || needs.plan.outputs.tested == 'false')
     runs-on: windows-2025
     timeout-minutes: 120 # a stuck step ends here instead of holding a runner for six hours
     defaults:
@@ -277,10 +278,13 @@ jobs:
         with:
           tool: cargo-about@0.9.3
       # The Windows-only code (badges, secrets, tray panel) is linted nowhere else.
+      # A release whose files passed in a pull request leaves out the tests of this job (job plan) and only builds.
       - name: clippy (Windows code)
+        if: needs.plan.outputs.tested == 'false'
         working-directory: desktop
         run: cargo clippy -p cloudy-core -p cloudy-desktop --all-targets --locked -- -D warnings
       - name: Start PostgreSQL (preinstalled on the runner)
+        if: needs.plan.outputs.tested == 'false'
         shell: pwsh
         run: |
           $pg = Get-Service -Name postgresql*
@@ -290,6 +294,7 @@ jobs:
       # The server runs inside the test step: the Windows runner ends what a step leaves running when the step
       # finishes (a server started in its own step answered, then was gone for the tests; 2026-12-16).
       - name: Tests against a server (in the same step)
+        if: needs.plan.outputs.tested == 'false'
         timeout-minutes: 30 # a hanging test ends here, with its output in the log
         env:
           PORT: '8080'
@@ -319,12 +324,16 @@ jobs:
           passed=$(grep -oE '[0-9]+ passed;' "$log" | awk '{ s += $1 } END { print s + 0 }') # cargo's own lines can land inside "test result: ok."
           echo "$passed tests passed"
           if [ "$passed" -lt "$MIN_TESTS" ]; then echo "::error::Only $passed tests passed (at least $MIN_TESTS expected)"; exit 1; fi
-      # The DLL itself against the badge server: badges shown, and nothing when it cannot prove the app knows the key.
-      - name: File Explorer badges (CloudyBadges.dll, tried against the badge server)
+      - name: File Explorer badges (CloudyBadges.dll)
         working-directory: desktop
         run: |
           node explorer/build.mjs --test
           test -s explorer/build/CloudyBadges.dll
+      # The DLL itself against the badge server: badges shown, and nothing when it cannot prove the app knows the key.
+      - name: File Explorer badges (tried against the badge server)
+        if: needs.plan.outputs.tested == 'false'
+        working-directory: desktop
+        run: |
           CLOUDY_TEST_EXPLORER="$(cygpath -w "$PWD/explorer/build")" \
             cargo test -p cloudy-core --locked --test finder the_explorer_dll -- --nocapture 2>&1 | tee "$RUNNER_TEMP/dll.log"
           grep -q 'the_explorer_dll_proves_itself_and_shows_the_badges ... ok' "$RUNNER_TEMP/dll.log" \
@@ -362,7 +371,7 @@ jobs:
   linux:
     name: Linux ${{ matrix.arch }} (AppImage, .deb)
     needs: plan
-    if: github.event_name != 'schedule' && needs.plan.outputs.tested == 'false'
+    if: github.event_name != 'schedule' && (github.ref_type == 'tag' || needs.plan.outputs.tested == 'false')
     strategy:
       fail-fast: false
       matrix:
@@ -471,7 +480,7 @@ jobs:
   mac:
     name: macOS (universal app, dmg, update files)
     needs: plan
-    if: github.event_name != 'schedule' && needs.plan.outputs.tested == 'false'
+    if: github.event_name != 'schedule' && (github.ref_type == 'tag' || needs.plan.outputs.tested == 'false')
     # Xcode 27 like ios.yml (the Finder extension is Swift).
     runs-on: xcode-27
     timeout-minutes: 90 # a stuck step ends here instead of holding a runner for six hours
@@ -642,10 +651,16 @@ jobs:
           name: desktop-mac-updater
           path: ${{ runner.temp }}/updater
           if-no-files-found: error
+
+  # Job core passed in this run or, with the same files, in a pull request. Skipped for another reason is no yes. The
+  # jobs after this one name their results too: a skipped job anywhere before them would skip them as well.
   sign:
     name: Updater signatures and latest.json
-    needs: [core, windows, linux, mac]
-    if: github.event_name != 'schedule'
+    needs: [plan, core, windows, linux, mac]
+    if: >-
+      !cancelled() && github.event_name != 'schedule' && needs.plan.result == 'success' &&
+      needs.windows.result == 'success' && needs.linux.result == 'success' && needs.mac.result == 'success' &&
+      (needs.core.result == 'success' || (needs.core.result == 'skipped' && needs.plan.outputs.tested == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # a stuck step ends here instead of holding a runner for six hours
     # Tag runs only: the environment holds UPDATE_SIGNING_KEY. Other runs use no environment and a throwaway key.
@@ -937,7 +952,8 @@ jobs:
   draft:
     name: Draft release
     needs: [sign, mac]
-    if: github.ref_type == 'tag'
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.sign.result == 'success' && needs.mac.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # a stuck step ends here instead of holding a runner for six hours
     permissions:
@@ -976,7 +992,9 @@ jobs:
   publish:
     name: Publish the checked files
     needs: [audit, draft, check-windows, check-linux, check-mac]
-    if: github.ref_type == 'tag'
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.audit.result == 'success' && needs.draft.result == 'success' &&
+      needs.check-windows.result == 'success' && needs.check-linux.result == 'success' && needs.check-mac.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20 # a stuck step ends here instead of holding a runner for six hours
     permissions:

@@ -16,16 +16,14 @@ expect() { # NAME WANT GOT
 }
 
 mkdir "$WORK/bin" "$WORK/repo"
-# The fake gh: FAKE_PR ("commit run number" lines), FAKE_RUN and FAKE_JOBS are the filtered answers, "error" a failed call.
+# The fake gh: FAKE_PR ("commit run number" lines), FAKE_RUN and FAKE_JOBS ("conclusion name" lines) are the filtered answers, "error" a failed call.
 cat >"$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 case "$2" in
   *"/desktop.yml/runs?event=pull_request&status=success&head_sha=$(git rev-parse HEAD)&"*) answer="$FAKE_RUN" ;;
   *"/desktop.yml/runs?event=pull_request&status=success&per_page"*) answer="$FAKE_PR" ;;
-  "repos/o/r/actions/runs/4711/jobs?"*)
-    [[ "$4" == *'"Core and checks (Linux)"'* ]] || exit 2
-    answer="$FAKE_JOBS" ;;
-  "repos/o/r/actions/runs/4712/jobs?"*) answer=0 ;; # a run whose tests were skipped
+  "repos/o/r/actions/runs/4711/jobs?"*) answer="$FAKE_JOBS" ;;
+  "repos/o/r/actions/runs/4712/jobs?"*) answer=$'success plan\nskipped Core and checks (Linux)' ;; # tested nothing
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 if [ "$answer" = error ]; then echo '{"message":"Server Error"}'; exit 1; fi
@@ -33,7 +31,15 @@ printf '%s\n' "$answer"
 FAKE
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$WORK/out"
-export FAKE_RUN="" FAKE_PR="" FAKE_JOBS=1 GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch BEFORE="" GITHUB_RUN_NUMBER=8
+# As GitHub names the jobs of a pull request that was tested.
+TESTED='success plan
+success Core and checks (Linux)
+success audit
+success Windows (tests, NSIS x64)
+skipped Draft release
+skipped Publish the checked files
+skipped Delete the draft after a failure'
+export FAKE_RUN="" FAKE_PR="" FAKE_JOBS="$TESTED" GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch BEFORE="" GITHUB_RUN_NUMBER=8
 
 # "origin" is what GitHub has: also the commits of deleted branches.
 git init -q -b main "$WORK/origin"
@@ -87,8 +93,12 @@ FAKE_PR=error same "an error is no yes" false
 FAKE_PR='{"message":"Not Found"}' same "an error text is no yes" false
 BEFORE="" same "not without knowing what main was before" false
 BEFORE=0000000000000000000000000000000000000000 same "not when main before is not there" false
-for FAKE_JOBS in 0 error ""; do same "not when its tests did not run or GitHub does not say ($FAKE_JOBS)" false; done
-FAKE_JOBS=1
+for FAKE_JOBS in "success plan" error ""; do same "not when its tests did not run or GitHub does not say ($FAKE_JOBS)" false; done
+for end in skipped failure cancelled null; do
+  FAKE_JOBS="${TESTED/success Windows/$end Windows}" same "not when another test job was: $end" false
+done
+FAKE_JOBS="${TESTED/skipped Draft release/failure Draft release}" same "nor when a release job failed" false
+FAKE_JOBS="$TESTED"
 FAKE_PR="$PR 4712 7" same "not a run whose tests were skipped" false
 FAKE_PR="$PR 4712 7
 $PR 4711 7" same "but the run before it that tested" true
@@ -199,6 +209,18 @@ for file in android desktop ios server; do
   got=no
   if grep -qxF "    name: $job" "$ROOT/.github/workflows/$file.yml" || grep -qxF "  $job:" "$ROOT/.github/workflows/$file.yml"; then got=yes; fi
   expect "the job \"$job\" of $file.yml" yes "$got"
+  # Skipped in a pull request: only jobs that are there and ask for a tag, or wait for one that does.
+  while IFS= read -r job; do
+    got=$(awk -v job="$job" '
+      /^  [a-z-]+:$/ { name = substr($1, 1, length($1) - 1); on = (name == job); found = 0 }
+      /^    name: / { on = (substr($0, 11) == job) }
+      on && /^    if: / { found = 1 }
+      on && found && /^    runs-on:/ { found = 0 }
+      on && /^    needs: image$/ && FILENAME ~ /server.yml$/ { print "yes"; exit }
+      on && found && index($0, "github.ref_type == \047tag\047") { print "yes"; exit }
+    ' "$ROOT/.github/workflows/$file.yml")
+    expect "only a release has the job \"$job\" of $file.yml" yes "${got:-no}"
+  done < <(bash "$PROOF" release-jobs "$file.yml")
 done
 
 g checkout -q -B main "$START"
@@ -208,7 +230,7 @@ g tag android-1.0.0
 same "a tag of another app is not this one" false
 g tag desktop-1.0.0
 same "a commit with a release tag is left to the tag's run" true
-GITHUB_REF_TYPE=tag same "never for the tag itself" false
+GITHUB_REF_TYPE=tag same "the tag itself without a pull request run" false
 GITHUB_REF_TYPE=branch
 GITHUB_EVENT_NAME=workflow_dispatch same "nor for a run by hand of a tagged commit" false
 GITHUB_EVENT_NAME=push
@@ -231,6 +253,35 @@ g checkout -q HEAD~2
 on_main "an older commit of main" yes
 g checkout -q main
 GITHUB_REF_TYPE=branch on_main "a branch is not asked" yes
+
+# A release tag asks for the files it releases. MAIN: what main has when the tag's run asks.
+tag() { # NAME WANT [MAIN]
+  g update-ref refs/remotes/origin/main "${3:-HEAD}"
+  BEFORE=0000000000000000000000000000000000000000 GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag same "tag: $1" "$2"
+}
+g checkout -q -B main "$START"
+RAISED=$(commit desktop/version) # the pull request that raised the version, merged as it is
+FAKE_PR="$RAISED 4711 7"
+tag "the pull request that raised the version passed" true
+GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_TYPE=tag same "tag: a run by hand tests everything" false
+FAKE_JOBS="${TESTED/success Windows/skipped Windows}" tag "a test job was skipped" false
+FAKE_PR="$RAISED 4712 7" tag "the run tested nothing" false
+FAKE_PR=error tag "an error is no yes" false
+GITHUB_RUN_NUMBER=7 tag "not a run made later" false
+tag "a commit main does not have" false "$START"
+other_change >/dev/null
+tag "other files changed after it" true
+OTHER=$(g rev-parse HEAD)
+taken_back >/dev/null
+tag "the product changed after it and was taken back" false
+g checkout -q --detach "$OTHER"
+tag "an older commit, main changed the product since" false main
+g checkout -q -B main "$OTHER"
+commit desktop/version >/dev/null
+tag "the version was raised after the last tested run" false
+g update-ref -d refs/remotes/origin/main
+BEFORE="" GITHUB_REF_TYPE=tag same "tag: main is not there to look at" false
+FAKE_PR=""
 
 # A release whose tests are long: did the pull request of this very commit pass?
 this() { # NAME WANT

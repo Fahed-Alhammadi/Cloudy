@@ -101,8 +101,8 @@ were turned on); the .deb installs Dolphin's plugin and removes it again.
 Push the tag `desktop-X.Y.Z` on a commit of `main` whose files have that version. `.github/workflows/desktop.yml` then does
 the rest, and nothing is public before its exact files were installed and opened:
 
-1. **Build and sign, once.** All tests, then the packages from nothing (the Mac app signed, notarized and stapled), then
-   the updater signatures and `latest.json`.
+1. **Build and sign, once.** All tests, unless a pull request passed them with the same files, then the
+   packages from nothing (the Mac app signed, notarized and stapled), then the updater signatures and `latest.json`.
 2. **Draft.** All files go into a draft release `vX.Y.Z`. Installed apps read the latest public release and do not see it.
 3. **Check.** On clean runners (Windows, Linux x64 and arm64, macOS) `check-package.mjs` installs each package, signs in to a
    throwaway Cloudy server, syncs a file in both directions, looks at the version and that Cloudy keeps running. Then it does
